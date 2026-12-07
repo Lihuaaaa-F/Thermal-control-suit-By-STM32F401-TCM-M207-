@@ -352,6 +352,32 @@ int main(void)
         }
     }
 
+    /* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页的发送入口 ======
+     * 屏侧没有泵，三个设置一律经 0x15（cmd 12..17）交主控执行；台架 / 仿真档也一样（没有本地泵可直控，
+     * 这一点与风扇不同）。命令码 = 该泵的首码 + 设置：泵1 自动 / 开 / 关 = 12 / 13 / 14，泵2 = 15 / 16 / 17。*/
+    {
+        control_set_cmd_hook(hook_cb);
+        enter_auto_healthy();
+        hook_calls = 0; hook_last = 0;
+        CHECK(control_pump_set(1, TCS_PUMP_MODE_AUTO) == 0 && hook_calls == 1 && hook_last == TCS_CMD_P1_AUTO,
+              "WP-PUMP pump1 auto -> cmd 12");
+        CHECK(control_pump_set(1, TCS_PUMP_MODE_ON) == 0 && hook_last == TCS_CMD_P1_ON, "WP-PUMP pump1 on -> cmd 13");
+        CHECK(control_pump_set(1, TCS_PUMP_MODE_OFF) == 0 && hook_last == TCS_CMD_P1_OFF, "WP-PUMP pump1 off -> cmd 14");
+        CHECK(control_pump_set(2, TCS_PUMP_MODE_AUTO) == 0 && hook_last == TCS_CMD_P2_AUTO, "WP-PUMP pump2 auto -> cmd 15");
+        CHECK(control_pump_set(2, TCS_PUMP_MODE_ON) == 0 && hook_last == TCS_CMD_P2_ON, "WP-PUMP pump2 on -> cmd 16");
+        CHECK(control_pump_set(2, TCS_PUMP_MODE_OFF) == 0 && hook_last == TCS_CMD_P2_OFF, "WP-PUMP pump2 off -> cmd 17");
+        CHECK(hook_calls == 6, "WP-PUMP each call sends exactly one frame");
+        CHECK(TCS_CMD_P1_AUTO == 12 && TCS_CMD_P2_OFF == 17, "WP-PUMP pump command codes are 12..17");
+        hook_calls = 0;
+        CHECK(control_pump_set(0, TCS_PUMP_MODE_ON) == -1 && control_pump_set(3, TCS_PUMP_MODE_ON) == -1,
+              "WP-PUMP bad channel rejected");
+        CHECK(control_pump_set(1, 3) == -1 && control_pump_set(2, 255) == -1, "WP-PUMP bad setting rejected");
+        CHECK(hook_calls == 0, "WP-PUMP rejected calls send nothing");
+        CHECK(tec_calls == 0 && fan_calls == 0, "WP-PUMP never drives a local actuator");
+        control_set_cmd_hook(0);
+        CHECK(control_pump_set(1, TCS_PUMP_MODE_ON) == -1, "WP-PUMP without the link hook: -1 (nothing is sent)");
+    }
+
     printf("test_control: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

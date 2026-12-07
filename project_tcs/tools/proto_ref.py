@@ -129,23 +129,28 @@ def dec_reg_entry(b: bytes) -> dict:
 D_TC1_SET, D_TC2_SET, D_TEC, D_FAN, D_MODE, D_ALARM, D_BODY, D_BADGE =     1 << 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 7
 # m1"模式"页（2026-11-26，TCS_PROTO_VER 2）：mask 高 8 位里的两位
 D_TEC_DIR, D_ELEC = 1 << 8, 1 << 9
+# WP-PUMP（2026-12-07）：mask bit10，1B 泵状态（与 0x20 偏移 39 的 pump 字节同构）
+D_PUMP = 1 << 10
 TEC_DIR_PAUSE, TEC_DIR_COOL, TEC_DIR_HEAT, TEC_DIR_EXT = 0, 1, 2, 3
 ELEC_V_UNKNOWN, ELEC_I_UNKNOWN = -32768, 0xFFFF     # 0x8000 / 0xFFFF
 
 
 def enc_snapshot(ver=3, seq=0, ms=0, tc1_act=0.0, tc2_act=0.0, body=0.0,
                  tc1_set=0.0, tc2_set=0.0, tec1=0, tec2=0, fan=0, mode=0,
-                 alarm=0, online=0, fresh_ms=0xFFFF, badge=0, rfu=0,
+                 alarm=0, online=0, fresh_ms=0xFFFF, badge=0, pump=0, rfu=None,
                  tec_dir=0, tec1_v=ELEC_V_UNKNOWN, tec1_i=ELEC_I_UNKNOWN,
                  tec2_v=ELEC_V_UNKNOWN, tec2_i=ELEC_I_UNKNOWN,
                  tec_cmd=0, tec_act=0, tec_known=0) -> bytes:
-    """0x20 载荷（52B，TCS_PROTO_VER 3）。偏移 40 起的 9B（m1"模式"页）：tec_dir（低半字节第一路、
-    高半字节第二路）、tec1_v（i16，0.01 V，制热为负）、tec1_i（u16，0.01 A）、tec2_v、tec2_i。
+    """0x20 载荷（52B，TCS_PROTO_VER 3）。偏移 39（原 rfu）起复用为 WP-PUMP 泵状态字节。
+    偏移 40 起的 9B（m1"模式"页）：tec_dir（低半字节第一路、高半字节第二路）、
+    tec1_v（i16，0.01 V，制热为负）、tec1_i（u16，0.01 A）、tec2_v、tec2_i。
     偏移 49 起的 3B（S 线 i3，P1-09 / X03-F-08 收口）：tec_cmd 命令意图、tec_act 模块回显、
     tec_known 开关状态是否可信（各 bit0=tec1 bit1=tec2；known=0 的那一路界面显示"未知"，不是"已关"）。"""
+    if rfu is not None:
+        pump = rfu
     b = struct.pack("<BIIfffff BBBBHBHBB", ver, seq, ms,
                     tc1_act, tc2_act, body, tc1_set, tc2_set,
-                    tec1, tec2, fan, mode, alarm, online, fresh_ms, badge, rfu)
+                    tec1, tec2, fan, mode, alarm, online, fresh_ms, badge, pump & 0xFF)
     assert len(b) == 40, len(b)
     # 电压 / 电流是定点原值（0.01 V / 0.01 A）；超出定点范围按"未知"（与 C 的 tcs_elec_pack_* 同口径：
     # |V| ≤ 32000（320 V）、I ≤ 60000（600 A））
@@ -162,11 +167,11 @@ def enc_snapshot(ver=3, seq=0, ms=0, tc1_act=0.0, tc2_act=0.0, body=0.0,
 
 def dec_snapshot(b: bytes) -> dict:
     (ver, seq, ms, tc1_act, tc2_act, body, tc1_set, tc2_set,
-     tec1, tec2, fan, mode, alarm, online, fresh_ms, badge, rfu) =         struct.unpack("<BIIfffff BBBBHBHBB", b[:40])
+     tec1, tec2, fan, mode, alarm, online, fresh_ms, badge, pump) =         struct.unpack("<BIIfffff BBBBHBHBB", b[:40])
     d = dict(ver=ver, seq=seq, ms=ms, tc1_act=tc1_act, tc2_act=tc2_act,
              body=body, tc1_set=tc1_set, tc2_set=tc2_set, tec1=tec1,
              tec2=tec2, fan=fan, mode=mode, alarm=alarm, online=online,
-             fresh_ms=fresh_ms, badge=badge, rfu=rfu)
+             fresh_ms=fresh_ms, badge=badge, pump=pump, rfu=pump)
     if len(b) >= 49:
         # m1"模式"页追加段：tec_dir + 两路电压（i16）/ 电流（u16），单位 0.01
         (tec_dir, tec1_v, tec1_i, tec2_v, tec2_i) = struct.unpack_from("<BhHhH", b, 40)
@@ -190,6 +195,7 @@ def enc_delta(mask: int, d: dict) -> bytes:
     if mask & D_BADGE:   b += struct.pack("<B", d["badge"])
     if mask & D_TEC_DIR: b += struct.pack("<B", d["tec_dir"])
     if mask & D_ELEC:    b += struct.pack("<hHhH", d["tec1_v"], d["tec1_i"], d["tec2_v"], d["tec2_i"])
+    if mask & D_PUMP:    b += struct.pack("<B", d["pump"])
     return b
 
 
@@ -208,6 +214,7 @@ def dec_delta(b: bytes):
     if mask & D_TEC_DIR: d["tec_dir"] = b[o]; o += 1
     if mask & D_ELEC:
         d["tec1_v"], d["tec1_i"], d["tec2_v"], d["tec2_i"] = struct.unpack_from("<hHhH", b, o); o += 8
+    if mask & D_PUMP:    d["pump"] = b[o]; o += 1
     return mask, d
 
 
@@ -345,6 +352,20 @@ def cmd_selftest():
     if low != bytes.fromhex("8801" + "01" + "02" + "30"):
         fails += 1
         print(f"FAIL delta (m1) field order: {low.hex()}")
+    # WP-PUMP（2026-12-07）：0x20 偏移 39 泵字节与 0x21 的 D_PUMP（bit10，排在 bit9 之后）
+    sp = enc_snapshot(pump=0x99)
+    if len(sp) != 52 or sp[39] != 0x99 or dec_snapshot(sp)["pump"] != 0x99:
+        fails += 1
+        print(f"FAIL snapshot (pump@39): len={len(sp)} b39={sp[39]:#x}")
+    dp = enc_delta(D_FAN | D_PUMP, dict(fan=1, pump=0x67))
+    if dp != bytes.fromhex("0804" + "01" + "67") or dec_delta(dp) != (0x0408, dict(fan=1, pump=0x67)):
+        fails += 1
+        print(f"FAIL delta (pump): {dp.hex()}")
+    dp2 = enc_delta(D_BADGE | D_ELEC | D_PUMP,
+                    dict(badge=1, tec1_v=-823, tec1_i=310, tec2_v=0, tec2_i=0, pump=0x59))
+    if len(dp2) != 12 or dp2[-1] != 0x59 or dec_delta(dp2)[1]["pump"] != 0x59:
+        fails += 1
+        print(f"FAIL delta (pump after elec): {dp2.hex()}")
     print("proto_ref selftest:", "OK" if fails == 0 else f"{fails} FAILS")
     return fails
 

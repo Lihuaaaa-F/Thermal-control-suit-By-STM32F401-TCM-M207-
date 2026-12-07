@@ -86,6 +86,9 @@ void  control_manual_fan(uint8_t on);
 /* 风扇切换：PROD（v2 纯显示终端）下发 0x15 CMD 5 由 ESP32 执行；
  * BENCH/SIM 保持本地直控（台架没有对端也能驱动）。*/
 void  control_fan_toggle(void);
+/* WP-PUMP（2026-12-07）：双水泵三态控制（ch = 1/2，mode = TCS_PUMP_MODE_AUTO/ON/OFF）。
+ * 屏侧无本地水泵硬件，统一经 0x15 CMD 12..17 下发主控执行；0 = 已下发，-1 = 坏参数或无命令钩子。*/
+int   control_pump_set(uint8_t ch, uint8_t mode);
 /* 超温判据（PROD 由主循环用快照温度调用；BENCH 由 control_poll 调用）。*/
 void  control_observe_temp(float tc1_act);
 /* mode 切换通知（param on_mode_change 钩子转发）；退出自动时保持当前输出 */

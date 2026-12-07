@@ -428,9 +428,18 @@ static tcs_link_tec_t s_tec;
  * 语义与显示规则见 link_snap.h；界面层怎么画不在本批次（方案见 results 文档）。*/
 static tcs_link_fresh_t s_fresh;
 
+/* WP-PUMP（2026-12-07）：两路水泵的开关 / 模式 / 告警镜像（0x20 偏移 39 的 1 字节 / 0x21 的 TCS_D_PUMP）。
+ * 主页每张水箱卡的"泵开 / 泵关"胶囊与模式页"水泵"标签页读这一份；界面只读。*/
+static tcs_link_pump_t s_pump;
+
 void tcs_link_tec_copy(tcs_link_tec_t *out)
 {
     if (out) *out = s_tec;
+}
+
+void tcs_link_pump_copy(tcs_link_pump_t *out)
+{
+    if (out) *out = s_pump;
 }
 
 void tcs_link_fresh_copy(tcs_link_fresh_t *out)
@@ -486,6 +495,7 @@ static void snap_apply(const tcs_snap_pl_t *s)
     tcs_link_tec_set_dirs(&s_tec, s->tec_dir);                       /* m1（模式页）：末尾追加的 9 字节 */
     tcs_link_tec_set_elec(&s_tec, s->tec1_v, s->tec1_i, s->tec2_v, s->tec2_i);
     tcs_link_tec_set_state(&s_tec, s->tec_cmd, s->tec_act, s->tec_known);   /* S 线 i3：末尾追加的 3 字节 */
+    tcs_link_pump_set(&s_pump, s->pump);                                   /* WP-PUMP：两路水泵的开关 / 模式 / 告警 */
     tcs_link_fresh_apply(&s_fresh, s->fresh_ms, s->badge);                  /* X01-F-04：数据龄 + 布防角标 */
     s_last_snap = *s;
 }
@@ -645,7 +655,8 @@ void on_frame(const uint8_t *payload, size_t len)
         if (s_snap_have && (s_last_snap.mode != s.mode || s_last_snap.fan != s.fan ||
                             s_last_snap.tec1 != s.tec1 || s_last_snap.tec2 != s.tec2 ||
                             s_last_snap.alarm != s.alarm || s_last_snap.online != s.online ||
-                            s_last_snap.tec_dir != s.tec_dir))   /* m1（模式页）：输出方向变了也是看得见的状态变化 */
+                            s_last_snap.tec_dir != s.tec_dir ||   /* m1（模式页）：输出方向变了也是看得见的状态变化 */
+                            s_last_snap.pump != s.pump))         /* WP-PUMP：泵的开关 / 模式 / 告警变了同样是 */
             tcs_lvgl_note_state_change();
 #endif
         s_snap_have = 1;
@@ -674,6 +685,7 @@ void on_frame(const uint8_t *payload, size_t len)
         if (mask & TCS_D_BADGE)   tcs_link_fresh_badge(&s_fresh, d.badge);   /* X01-F-04：布防角标（增量）*/
         if (mask & TCS_D_TEC_DIR) tcs_link_tec_set_dirs(&s_tec, d.tec_dir);                              /* m1（模式页）*/
         if (mask & TCS_D_ELEC)    tcs_link_tec_set_elec(&s_tec, d.tec1_v, d.tec1_i, d.tec2_v, d.tec2_i); /* m1（模式页）*/
+        if (mask & TCS_D_PUMP)  { s_last_snap.pump = d.pump; tcs_link_pump_set(&s_pump, d.pump); }     /* WP-PUMP：同步 s_last_snap 防 snap_reassert 回盖 */
         break;
     }
     case MT_TCS_CMD: {

@@ -323,6 +323,16 @@ void control_fan_toggle(void)
 #endif
 }
 
+int control_pump_set(uint8_t ch, uint8_t mode)
+{
+    uint8_t cmd;
+    if ((ch != 1u && ch != 2u) || mode > TCS_PUMP_MODE_OFF) return -1;
+    if (!s_cmd_hook) return -1;
+    cmd = (uint8_t)((ch == 1u ? TCS_CMD_P1_AUTO : TCS_CMD_P2_AUTO) + mode);
+    s_cmd_hook(cmd);
+    return 0;
+}
+
 void control_on_mode_change(uint8_t m)
 {
     (void)m;   /* 手动进出不强制改输出；自动评估在下一拍 control_poll 接管 */

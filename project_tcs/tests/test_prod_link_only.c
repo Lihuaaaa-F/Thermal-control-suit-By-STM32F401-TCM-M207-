@@ -126,6 +126,18 @@ static void test_manual_and_overtemp(void)
     CHECK(act_calls() == 0, "manual controls: no local actuator call");
     CHECK(cmd_count(TCS_CMD_FAN_TOGGLE) == 1 && cmd_n == 1, "fan toggle: one cmd to the master, nothing else");
 
+    /* WP-PUMP（2026-12-07）：水泵设置同样只发给主控——交付档没有本地泵，台架档也没有（屏侧无泵硬件）*/
+    {
+        int n0 = cmd_n;
+        CHECK(control_pump_set(1, TCS_PUMP_MODE_OFF) == 0 && cmd_n == n0 + 1 && cmd_log[n0] == TCS_CMD_P1_OFF,
+              "pump: pump1 off -> one cmd 14 to the master");
+        CHECK(control_pump_set(2, TCS_PUMP_MODE_AUTO) == 0 && cmd_n == n0 + 2 && cmd_log[n0 + 1] == TCS_CMD_P2_AUTO,
+              "pump: pump2 auto -> cmd 15");
+        CHECK(control_pump_set(1, 7) == -1 && control_pump_set(0, TCS_PUMP_MODE_ON) == -1 && cmd_n == n0 + 2,
+              "pump: bad arguments send nothing");
+        CHECK(act_calls() == 0, "pump: no local actuator call");
+    }
+
     /* 超温兜底（交付档主循环每拍用快照温度调它）：请求对端停机，不碰执行器 */
     boot_prod();
     g_tcs.tc1_act = 50.0f;

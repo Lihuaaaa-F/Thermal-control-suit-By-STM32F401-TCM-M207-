@@ -3,7 +3,7 @@
 m207	35
 m207golden	16
 registry	84
-control	86
+control	99
 post	81
 site_logic	119
 proto_comm	46
@@ -18,7 +18,7 @@ link_send	30
 m207txq	30
 auditring	46
 perfhist	29
-proto_m1	45
+proto_m1	56
 ui_known	19
 ui_svc	15
 ui_mismatch	18

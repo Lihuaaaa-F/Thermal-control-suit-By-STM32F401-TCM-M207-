@@ -130,6 +130,29 @@ static inline void tcs_link_tec_set_state(tcs_link_tec_t *t, uint8_t cmd, uint8_
     t->known = (uint8_t)(known & 0x03u);
 }
 
+/* ====== WP-PUMP（2026-12-07）：两路水泵的开关 / 模式 / 告警 ======
+ * 取自 0x20 快照偏移 39 的 1 字节（原 rfu，恒 0）/ 0x21 增量的 TCS_D_PUMP 位（同 1 字节）。
+ * 位定义与取值函数在 protocol/tcs_proto.h（tcs_pump_byte / tcs_pump_on / tcs_pump_mode / tcs_pump_warn），
+ * 屏端不重复定义。main.c 维护，界面只读；链路断了由界面整体转灰——这里留下的是最后一帧的旧值。*/
+typedef struct {
+    uint8_t on1, on2;      /* 1 = 泵在转（主控回读的实际输出）*/
+    uint8_t mode1, mode2;  /* TCS_PUMP_MODE_AUTO / ON / OFF */
+    uint8_t warn;          /* bit0 = 泵1 告警（TEC 在转却被强制关）、bit1 = 泵2 */
+    uint8_t raw;           /* 线上原字节（诊断用）*/
+} tcs_link_pump_t;
+void tcs_link_pump_copy(tcs_link_pump_t *out);
+
+/* 0x20.pump / 0x21 的 TCS_D_PUMP 字段整字节落镜像（纯逻辑，用例 tests/test_proto_m1.c 直接编）*/
+static inline void tcs_link_pump_set(tcs_link_pump_t *p, uint8_t pump)
+{
+    p->raw   = pump;
+    p->on1   = tcs_pump_on(pump, 1);
+    p->on2   = tcs_pump_on(pump, 2);
+    p->mode1 = tcs_pump_mode(pump, 1);
+    p->mode2 = tcs_pump_mode(pump, 2);
+    p->warn  = tcs_pump_warn(pump);
+}
+
 #ifdef __cplusplus
 }
 #endif

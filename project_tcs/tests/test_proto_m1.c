@@ -130,6 +130,39 @@ int main(void)
               "mirror: TEC1 unknown, TEC2 known");
     }
 
+    /* WP-PUMP（2026-12-07）：泵状态打包字节（0x20 偏移 39）+ 0x21 TCS_D_PUMP + 屏端镜像 tcs_link_pump_set */
+    {
+        tcs_link_pump_t pm;
+        uint8_t pb = tcs_pump_byte(1, 0, TCS_PUMP_MODE_OFF, TCS_PUMP_MODE_ON, 0x02u);
+        CHECK(TCS_D_PUMP == 0x0400, "delta mask bit10 = TCS_D_PUMP");
+        CHECK(TCS_CMD_P1_AUTO == 12 && TCS_CMD_P1_ON == 13 && TCS_CMD_P1_OFF == 14
+              && TCS_CMD_P2_AUTO == 15 && TCS_CMD_P2_ON == 16 && TCS_CMD_P2_OFF == 17,
+              "pump cmd codes 12..17");
+        CHECK(pb == 0x99u, "pump byte pack 0x99");
+        CHECK(tcs_pump_byte(1, 1, TCS_PUMP_MODE_ON, TCS_PUMP_MODE_OFF, 0x01u) == 0x67u, "pump byte pack 0x67");
+        s.pump = pb;
+        n = tcs_pl_snapshot(buf, sizeof buf, &s);
+        CHECK(n == 52 && buf[39] == 0x99u, "snap pump@39");
+        memset(&d, 0, sizeof d);
+        CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.pump == 0x99u, "snap pump roundtrip");
+        memset(&e, 0, sizeof e);
+        e.fan = 1; e.pump = 0x67u;
+        dn = tcs_pl_delta(db, sizeof db, (uint16_t)(TCS_D_FAN | TCS_D_PUMP), &e);
+        CHECK(dn == 4 && db[0] == 0x08u && db[1] == 0x04u && db[2] == 1 && db[3] == 0x67u, "delta fan+pump bytes");
+        memset(&e, 0, sizeof e);
+        CHECK(tcs_scan_delta(db, dn, &e, &emask) == 0 && emask == 0x0408u && e.pump == 0x67u, "delta fan+pump decode");
+        CHECK(tcs_scan_delta(db, 3, &e, &emask) == -1, "delta truncated pump rejected");
+        memset(&pm, 0xAA, sizeof pm);
+        tcs_link_pump_set(&pm, 0x99u);
+        CHECK(pm.raw == 0x99u && pm.on1 == 1 && pm.on2 == 0
+              && pm.mode1 == TCS_PUMP_MODE_OFF && pm.mode2 == TCS_PUMP_MODE_ON && pm.warn == 0x02u,
+              "mirror: tcs_link_pump_set unpacks on/mode/warn");
+        tcs_link_pump_set(&pm, 0x00u);
+        CHECK(pm.raw == 0 && pm.on1 == 0 && pm.on2 == 0
+              && pm.mode1 == TCS_PUMP_MODE_AUTO && pm.mode2 == TCS_PUMP_MODE_AUTO && pm.warn == 0,
+              "mirror: zero byte = both off, both auto, no warn");
+    }
+
     printf("test_proto_m1: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

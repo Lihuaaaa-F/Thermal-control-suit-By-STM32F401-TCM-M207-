@@ -1,0 +1,413 @@
+# 真机取证过程的原样输出（临时脚本的 stdout；按时间顺序分节）
+
+======================== stim.txt ========================
+00:52:15 esp pump (read-only, before)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+00:52:16 cmd 17 + cmd 19 (pump tab)
+g_ui_cmd @0x20012D4C = 0x00000000  (read-back mismatch, wanted 0x00000011)
+g_ui_cmd @0x20012D4C = 0x00000000  (read-back mismatch, wanted 0x00000013)
+00:52:25 [A] 水泵页：pump 1 on 6s
+fb=0xC0000000 row=180 x=504..968 words=232  before[0..3]=['231D231D', '231D231D', '231D231D', '231D231D']
+probe read takes ~0.41s per sample
+CHANGED  cmd="pump 1 on 6"  first-seen-at 0.84s  latency in [0.41, 0.84] s   now[0..3]=['F79E231D', 'F79EF79E', 'F79EF79E', 'F79EF79E']
+  g_lvgl_freeze=1 written at 2.31s
+00:52:28 cap fx_pump_p1on
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/fx_pump_p1on.png (1024x600, y0=0)
+cap fx_pump_p1on: 49s  00:53:17
+00:53:17 unfreeze
+g_lvgl_freeze @0x20012B84 = 0x00000000
+00:53:21 esp pump (expect p1 auto again)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+00:53:22 [B] 水泵页：pump 1 off 60s
+fb=0xC0000000 row=180 x=504..968 words=232  before[0..3]=['231D231D', '231D231D', '231D231D', '231D231D']
+probe read takes ~0.41s per sample
+CHANGED  cmd="pump 1 off 60"  first-seen-at 0.83s  latency in [0.41, 0.83] s   now[0..3]=['231D231D', '231D231D', '231D231D', '231D231D']
+  g_lvgl_freeze=1 written at 2.32s
+00:53:26 cap fx_pump_p1off
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/fx_pump_p1off.png (1024x600, y0=0)
+cap fx_pump_p1off: 49s  00:54:15
+00:54:15 unfreeze
+g_lvgl_freeze @0x20012B84 = 0x00000000
+00:54:19 esp: pump 1 auto (restore)
+I (1038781) pump: ch1 mode=AUTO ttl=0ms
+pump1 auto ttl=0s -> 0
+00:54:21 esp pump (expect both auto)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+00:54:22 cmd 13 (home)
+g_ui_cmd @0x20012D4C = 0x00000000  (read-back mismatch, wanted 0x0000000D)
+00:54:27 [C] 主页：pump 1 on 6s
+fb=0xC0000000 row=176 x=378..468 words=45  before[0..3]=['F79EF79E', 'F79EF79E', 'F79EF79E', 'F79EF79E']
+probe read takes ~0.38s per sample
+CHANGED  cmd="pump 1 on 6"  first-seen-at 1.15s  latency in [0.76, 1.15] s   now[0..3]=['F79EF79E', 'F79EF79E', 'F79EF79E', 'F79EF79E']
+  g_lvgl_freeze=1 written at 2.66s
+00:54:31 cap fx_home_p1on
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/fx_home_p1on.png (1024x600, y0=0)
+cap fx_home_p1on: 49s  00:55:20
+00:55:20 unfreeze
+g_lvgl_freeze @0x20012B84 = 0x00000000
+00:55:25 [D] 主页：pump 2 on 4s (on + revert)
+fb=0xC0000000 row=176 x=878..968 words=45  before[0..3]=['F79EF79E', 'F79EF79E', 'F79EF79E', 'F79EF79E']
+probe read takes ~0.36s per sample
+CHANGED  cmd="pump 2 on 4"  first-seen-at 1.17s  latency in [0.77, 1.17] s   now[0..3]=['F79EF79E', 'F79EF79E', 'F79EF79E', 'F79EF79E']
+NO REVERT within 32.0s (cmd="pump 2 on 4")
+00:56:01 esp pump (expect both auto, off)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+00:56:02 cap fx_home_end
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/fx_home_end.png (1024x600, y0=0)
+cap fx_home_end: 49s  00:56:51
+00:56:51 esp status
+tc1=0.00 tc2=0.00 body=17.48(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=0 alarm=0x0002 armed=0 state=0 sim=0 latch=0x00 heap=8467828 up=1190s rst=11 prst=11 pup=7s palm=0x0002 plat=0x00 pseq=
+00:56:52 done
+rc=0
+
+======================== verify.txt ========================
+01:24:33 == 0 状态
+tc1=0.00 tc2=0.00 body=17.38(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=0 alarm=0x0002 armed=0 state=0 sim=0 latch=0x00 heap=8476608 up=161s rst=11 prst=11 pup=12s palm=0x0002 plat=0x00 pseq=
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+01:24:34 == A 水泵页：键高亮跟设置
+01:24:43 [A1] pump 1 on 8s
+cmd="pump 1 on 8"  log: I (173421) pump: ch1 mode=FORCE_ON ttl=8000ms
+   log line seen at 0.43s after the command was dropped
+   SCREEN CHANGE after the output change: [0.00, 0.82] s   (probe read ~0.39s)
+01:24:49 [A2] pump 1 off 8s
+cmd="pump 1 off 8"  log: I (178931) pump: ch1 mode=FORCE_OFF ttl=8000ms
+   log line seen at 0.25s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.25, 0.15] s   (probe read ~0.40s)
+01:25:01 esp pump (expect p1 auto)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+01:25:01 == B 水泵页：设成'开'的状态文字
+01:25:01 [B] pump 1 on 6s + freeze
+fb=0xC0000000 row=180 x=504..968 words=232  before[0..3]=['231D231D', '231D231D', '231D231D', '231D231D']
+probe read takes ~0.40s per sample
+CHANGED  cmd="pump 1 on 6"  first-seen-at 0.83s  latency in [0.40, 0.83] s   now[0..3]=['F79E231D', 'F79EF79E', 'F79EF79E', 'F79EF79E']
+  g_lvgl_freeze=1 written at 2.34s
+01:25:05 cap f2_pump_p1on
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/f2_pump_p1on.png (1024x600, y0=0)
+cap f2_pump_p1on: 49s  01:25:54
+01:25:54 unfreeze
+g_lvgl_freeze @0x20012B84 = 0x00000000
+01:25:56 pump 1 off 8s (让泵尽快停)
+I (244991) pump: ch1 mode=FORCE_OFF ttl=8000ms
+pump1 off ttl=8s -> 0
+01:26:07 esp pump (expect p1 auto, off)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+01:26:07 == C 主页：泵胶囊跟实际输出
+01:26:12 [C1.1 on]
+cmd="pump 1 on 6"  log: tcs I (262481) PUMP: ch1 ON (gpio6)
+   log line seen at 0.32s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.32, 0.45] s   (probe read ~0.38s)
+01:26:17 [C1.1 off]
+cmd="pump 1 off 8"  log: tcs I (266481) PUMP: ch1 OFF (gpio6)
+   log line seen at 0.23s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.23, 0.51] s   (probe read ~0.36s)
+01:26:29 [C1.2 on]
+cmd="pump 2 on 6"  log: tcs I (278681) PUMP: ch2 ON (gpio7)
+   log line seen at 0.24s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.24, 0.49] s   (probe read ~0.36s)
+01:26:33 [C1.2 off]
+cmd="pump 2 off 8"  log: tcs I (282881) PUMP: ch2 OFF (gpio7)
+   log line seen at 0.41s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.04, 0.68] s   (probe read ~0.35s)
+01:26:45 [C2.1 on]
+cmd="pump 1 on 6"  log: tcs I (295181) PUMP: ch1 ON (gpio6)
+   log line seen at 0.30s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.30, 0.44] s   (probe read ~0.36s)
+01:26:49 [C2.1 off]
+cmd="pump 1 off 8"  log: tcs I (299181) PUMP: ch1 OFF (gpio6)
+   log line seen at 0.23s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.23, 0.49] s   (probe read ~0.35s)
+01:27:01 [C2.2 on]
+cmd="pump 2 on 6"  log: tcs I (311381) PUMP: ch2 ON (gpio7)
+   log line seen at 0.27s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.27, 0.45] s   (probe read ~0.35s)
+01:27:05 [C2.2 off]
+cmd="pump 2 off 8"  log: tcs I (315381) PUMP: ch2 OFF (gpio7)
+   log line seen at 0.25s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.25, 0.46] s   (probe read ~0.35s)
+01:27:17 [C3.1 on]
+cmd="pump 1 on 6"  log: tcs I (327481) PUMP: ch1 ON (gpio6)
+   log line seen at 0.26s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.26, 0.48] s   (probe read ~0.36s)
+01:27:22 [C3.1 off]
+cmd="pump 1 off 8"  log: tcs I (331681) PUMP: ch1 OFF (gpio6)
+   log line seen at 0.41s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.04, 0.68] s   (probe read ~0.35s)
+01:27:34 [C3.2 on]
+cmd="pump 2 on 6"  log: tcs I (344081) PUMP: ch2 ON (gpio7)
+   log line seen at 0.27s after the command was dropped
+   SCREEN CHANGE after the output change: [0.10, 0.84] s   (probe read ~0.35s)
+01:27:38 [C3.2 off]
+cmd="pump 2 off 8"  log: tcs I (348481) PUMP: ch2 OFF (gpio7)
+   log line seen at 0.26s after the command was dropped
+   SCREEN CHANGE after the output change: [-0.26, 0.47] s   (probe read ~0.36s)
+01:27:51 esp pump (expect both auto, off)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+01:27:51 == D 修正后的静态帧
+01:27:51 cap f2_home
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/f2_home.png (1024x600, y0=0)
+cap f2_home: 49s  01:28:40
+01:28:45 cap f2_mode_manual
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/f2_mode_manual.png (1024x600, y0=0)
+cap f2_mode_manual: 50s  01:29:35
+01:29:40 cap f2_pump
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/f2_pump.png (1024x600, y0=0)
+cap f2_pump: 49s  01:30:29
+01:30:36 esp status
+tc1=0.00 tc2=0.00 body=17.39(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=0 alarm=0x0002 armed=0 state=0 sim=0 latch=0x00 heap=8462492 up=523s rst=11 prst=11 pup=12s palm=0x0002 plat=0x00 pseq=
+01:30:36 done
+rc=0
+
+======================== lat_once.txt ========================
+01:40:09 == 主页（胶囊跟实际输出）
+01:40:14 [home ch1 on  @0.30]
+cmd="pump 1 on 6"  log: tcs I (1105781) PUMP: ch1 ON (gpio6)
+   probe read started 0.301s after the log line, process 0.350s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.651
+01:40:20 [home ch1 off @0.30]
+cmd="pump 1 off 8"  log: tcs I (1111281) PUMP: ch1 OFF (gpio6)
+   probe read started 0.300s after the log line, process 0.351s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.651
+01:40:33 [home ch1 on  @0.20]
+cmd="pump 1 on 6"  log: tcs I (1124781) PUMP: ch1 ON (gpio6)
+   probe read started 0.201s after the log line, process 0.348s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.549
+01:40:39 [home ch1 off @0.20]
+cmd="pump 1 off 8"  log: tcs I (1130381) PUMP: ch1 OFF (gpio6)
+   probe read started 0.201s after the log line, process 0.347s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.548
+01:40:52 [home ch1 on  @0.15]
+cmd="pump 1 on 6"  log: tcs I (1143981) PUMP: ch1 ON (gpio6)
+   probe read started 0.150s after the log line, process 0.347s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.497
+01:40:58 [home ch1 off @0.15]
+cmd="pump 1 off 8"  log: tcs I (1149481) PUMP: ch1 OFF (gpio6)
+   probe read started 0.151s after the log line, process 0.360s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.511
+01:41:12 [home ch1 on  @0.10]
+cmd="pump 1 on 6"  log: tcs I (1163081) PUMP: ch1 ON (gpio6)
+   probe read started 0.102s after the log line, process 0.350s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.452
+01:41:17 [home ch1 off @0.10]
+cmd="pump 1 off 8"  log: tcs I (1168581) PUMP: ch1 OFF (gpio6)
+   probe read started 0.101s after the log line, process 0.365s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.466
+01:41:31 [home ch1 on  @0.05]
+cmd="pump 1 on 6"  log: tcs I (1181981) PUMP: ch1 ON (gpio6)
+   probe read started 0.051s after the log line, process 0.356s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.407
+01:41:36 [home ch1 off @0.05]
+cmd="pump 1 off 8"  log: tcs I (1187281) PUMP: ch1 OFF (gpio6)
+   probe read started 0.051s after the log line, process 0.358s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.409
+01:41:49 [home ch1 on  @0.00]
+cmd="pump 1 on 6"  log: tcs I (1200681) PUMP: ch1 ON (gpio6)
+   probe read started 0.002s after the log line, process 0.359s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.361
+01:41:55 [home ch1 off @0.00]
+cmd="pump 1 off 8"  log: tcs I (1205981) PUMP: ch1 OFF (gpio6)
+   probe read started 0.002s after the log line, process 0.342s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.344
+01:42:08 [home ch2 on  @0.15]
+cmd="pump 2 on 6"  log: tcs I (1219281) PUMP: ch2 ON (gpio7)
+   probe read started 0.151s after the log line, process 0.348s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.499
+01:42:13 [home ch2 off @0.15]
+cmd="pump 2 off 8"  log: tcs I (1224881) PUMP: ch2 OFF (gpio7)
+   probe read started 0.150s after the log line, process 0.364s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.514
+01:42:27 [home ch2 on  @0.10]
+cmd="pump 2 on 6"  log: I (1238481) PUMP: ch2 ON (gpio7)
+   probe read started 0.101s after the log line, process 0.365s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.465
+01:42:33 [home ch2 off @0.10]
+cmd="pump 2 off 8"  log: tcs I (1243981) PUMP: ch2 OFF (gpio7)
+   probe read started 0.101s after the log line, process 0.355s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.455
+01:42:46 [home ch2 on  @0.05]
+cmd="pump 2 on 6"  log: tcs I (1257381) PUMP: ch2 ON (gpio7)
+   probe read started 0.051s after the log line, process 0.353s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.405
+01:42:51 [home ch2 off @0.05]
+cmd="pump 2 off 8"  log: tcs I (1262681) PUMP: ch2 OFF (gpio7)
+   probe read started 0.051s after the log line, process 0.361s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.412
+01:43:05 == 水泵页（键高亮跟设置）
+01:43:13 [pump ch1 on  @0.15]
+cmd="pump 1 on 6"  log: tcs I (1284781) PUMP: ch1 ON (gpio6)
+   probe read started 0.152s after the log line, process 0.378s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.529
+01:43:19 [pump ch1 off @0.15]
+cmd="pump 1 off 8"  log: tcs I (1290281) PUMP: ch1 OFF (gpio6)
+   probe read started 0.151s after the log line, process 0.382s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.533
+01:43:32 [pump ch1 on  @0.10]
+cmd="pump 1 on 6"  log: tcs I (1303881) PUMP: ch1 ON (gpio6)
+   probe read started 0.101s after the log line, process 0.381s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.482
+01:43:38 [pump ch1 off @0.10]
+cmd="pump 1 off 8"  log: tcs I (1309381) PUMP: ch1 OFF (gpio6)
+   probe read started 0.100s after the log line, process 0.381s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.481
+01:43:52 [pump ch2 on  @0.10]
+cmd="pump 2 on 6"  log: tcs I (1322781) PUMP: ch2 ON (gpio7)
+   probe read started 0.102s after the log line, process 0.383s -> OLD (not painted yet)
+ONCE OLD lo=0.102 hi=nan
+01:43:57 [pump ch2 off @0.10]
+cmd="pump 2 off 8"  log: tcs I (1328381) PUMP: ch2 OFF (gpio7)
+   probe read started 0.102s after the log line, process 0.383s -> OLD (not painted yet)
+ONCE OLD lo=0.102 hi=nan
+01:44:10 esp pump (expect both auto, off)
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+01:44:16 esp status
+tc1=0.00 tc2=0.00 body=17.43(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=0 alarm=0x0002 armed=0 state=0 sim=0 latch=0x00 heap=8441796 up=1343s rst=11 prst=11 pup=12s palm=0x0002 plat=0x00 pseq
+01:44:16 done
+rc=0
+
+======================== lat_once2.txt ========================
+== 补测（01:47:18）：水泵页，按卡片的行分别读（泵1 卡 y=180，泵2 卡 y=344）
+[泵2 开 @0.10]
+cmd="pump 2 on 6"  log: I (1537841) pump: ch2 mode=FORCE_ON ttl=6000ms
+   probe read started 0.101s after the log line, process 0.382s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.484
+[泵2 关 @0.10]
+cmd="pump 2 off 8"  log: I (1543371) pump: ch2 mode=FORCE_OFF ttl=8000ms
+   probe read started 0.101s after the log line, process 0.377s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.478
+[泵2 开 @0.00]
+cmd="pump 2 on 6"  log: I (1556771) pump: ch2 mode=FORCE_ON ttl=6000ms
+   probe read started 0.002s after the log line, process 0.376s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.378
+[泵2 关 @0.00]
+cmd="pump 2 off 8"  log: I (1562071) pump: ch2 mode=FORCE_OFF ttl=8000ms
+   probe read started 0.002s after the log line, process 0.390s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.391
+[泵1 开 @0.00]
+cmd="pump 1 on 6"  log: I (1575481) pump: ch1 mode=FORCE_ON ttl=6000ms
+   probe read started 0.003s after the log line, process 0.376s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.378
+[泵1 关 @0.00]
+cmd="pump 1 off 8"  log: I (1580791) pump: ch1 mode=FORCE_OFF ttl=8000ms
+   probe read started 0.002s after the log line, process 0.389s -> NEW (already painted)
+ONCE NEW lo=nan hi=0.390
+pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+done 01:48:28
+
+======================== cal_delta.txt ========================
+probe-rs read duration: min 0.337  median 0.345  max 0.367  (n=16)
+off interval EMPTY (clock mismatch / wrap): lo=-1796182892.427 hi=-1796186032.582
+
+======================== clkprobe.txt ========================
+SystemCoreClock（HAL 认为的 CPU 时钟）= 480000000 Hz
+第 1 轮：CPU = 401.509 MHz（ΔCYC=761759690 / 1.897s）；uwTick = 835.9 Hz（Δ=1588 / 1.900s）
+第 2 轮：CPU = 398.700 MHz（ΔCYC=759363130 / 1.905s）；uwTick = 835.3 Hz（Δ=1582 / 1.894s）
+第 3 轮：CPU = 397.698 MHz（ΔCYC=756962695 / 1.903s）；uwTick = 834.7 Hz（Δ=1576 / 1.888s）
+第 4 轮：CPU = 397.280 MHz（ΔCYC=755525846 / 1.902s）；uwTick = 834.5 Hz（Δ=1574 / 1.886s）
+中位数：CPU = 398.7 MHz；uwTick = 835.3 Hz（HAL 设定 1000 Hz）→ 屏端的"1 ms" = 1.197 ms 实际时间
+
+======================== clkprobe2.txt ========================
+间隔 1.361s：ΔCYC=   568322596 → 表观 417.7 MHz；按 480MHz 折算内核"没在走"的时间 = 0.177 s
+间隔 3.352s：ΔCYC=  1536964398 → 表观 458.5 MHz；按 480MHz 折算内核"没在走"的时间 = 0.150 s
+间隔 5.344s：ΔCYC=  2497928872 → 表观 467.4 MHz；按 480MHz 折算内核"没在走"的时间 = 0.140 s
+间隔 1.361s：ΔCYC=   568804276 → 表观 418.0 MHz；按 480MHz 折算内核"没在走"的时间 = 0.176 s
+间隔 5.340s：ΔCYC=  2496006142 → 表观 467.4 MHz；按 480MHz 折算内核"没在走"的时间 = 0.140 s
+
+======================== final_state.txt ========================
+== 2026-12-08 01:51:05 收尾状态（交付档 PROD + 默认档）
+tc1=0.00 tc2=0.00 body=17.40(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=0 alarm=0x0002 armed=0 state=0 sim=0 latch=0x00 heap=8496560 up=119s rst=11 prst=11 pup=7s palm=0x0002 plat=0x00 pseq=1
+== 默认档不应有 pump 命令
+Unrecognized command
+== 屏端
+tcs v1.4.0 build=2026-12-07 17:16 UTC git=8970db1b4 params=v1(8+0x100resv) proto=v3
+tc1=0.0 tc2=0.0 body=17.4 tec1=0 tec2=0 fan=0 mode=0 alarm=0x0002 m207=0 sensor=1 esp=1 ctrl=0 arm=0(0x08=0) loop=4754 drops=0
+lrx=16930 snap=229 gapmax=946 gaplast=430 echo=0 wdir=0 arq=1 txfail=0 vr=0 vrlast=3 ackbad=0 wbad=0 wclamp=0 wbusy=0 fresh=65535 bdg=0 stl=1
+== 01:51:38 交付档主页帧
+OK C:/Users/ShiyuFang/AppData/Local/Temp/tcsui/frames/prod_home.png (1024x600, y0=0)
+cap prod_home: 49s  01:52:27
+tc1=0.00 tc2=0.00 body=17.36(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=0 alarm=0x0002 armed=0 state=0 sim=0 latch=0x00 heap=8496560 up=201s rst=11 prst=11 pup=7s palm=0x0002 plat=0x00 pseq=1
+
+======================== dev_d5.txt ========================
+[pair d5-bench-fontfix] start 00:36:41
+[pair d5-bench-fontfix] esp32 flashing in background (pid 9982); H743 download starts 00:36:44
+[pair d5-bench-fontfix] h743 rc=0 esp32 rc=0 end 00:38:33
+--- esp32:
+stopped bridge pid 9604
+[d5-bench-fontfix-esp32] 00:36:51 app sha256(before)=f8ece746bc4e22c5
+[d5-bench-fontfix-esp32] esptool rc=0 sha256(after)=f8ece746bc4e22c5 same  00:37:00
+Hash of data verified.
+Wrote 3072 bytes (129 compressed) at 0x00008000 in 0.0 seconds (effective 1023.4 kbit/s)...
+Hash of data verified.
+Wrote 8192 bytes (31 compressed) at 0x0000f000 in 0.0 seconds (effective 1777.4 kbit/s)...
+Hash of data verified.
+Hard resetting via RTS pin...
+--- h743 (tail):
+== 多点回读校验（Flash 内容对 ELF 的 bin）==
+  0x08000000  OK
+  0x08020000  OK
+  0x08040000  OK
+  0x08060000  OK
+  0x08078000  OK
+  0x080B6DFC  OK
+== 运行态核对（版本串 + 主循环计数）==
+tcs v1.4.0 build=2026-12-07 16:31 UTC git=99492fe04 params=v1(8+0x100resv) proto=v3
+tc1=0.0 tc2=0.0 body=17.5 tec1=0 tec2=0 fan=0 mode=0 alarm=0x0002 m207=0 sensor=1 esp=1 ctrl=0 arm=0(0x08=0) loop=1078 drops=0
+lrx=4138 snap=49 gapmax=599 gaplast=250 echo=0 wdir=0 arq=1 txfail=0 vr=0 vrlast=3 ackbad=0 wbad=0 wclamp=0 wbusy=0 fresh=65535 bdg=0 stl=1
+[flash] PASS
+rc=0
+
+======================== dev_d7.txt ========================
+[pair d7-bench-tripfix] start 01:21:27
+[pair d7-bench-tripfix] esp32 flashing in background (pid 20281); H743 download starts 01:21:30
+[pair d7-bench-tripfix] h743 rc=0 esp32 rc=0 end 01:23:20
+--- esp32:
+stopped bridge pid 41304
+[d7-bench-tripfix-esp32] 01:21:42 app sha256(before)=f8ece746bc4e22c5
+[d7-bench-tripfix-esp32] esptool rc=0 sha256(after)=f8ece746bc4e22c5 same  01:21:52
+Hash of data verified.
+Wrote 3072 bytes (129 compressed) at 0x00008000 in 0.0 seconds (effective 1006.2 kbit/s)...
+Hash of data verified.
+Wrote 8192 bytes (31 compressed) at 0x0000f000 in 0.0 seconds (effective 1751.7 kbit/s)...
+Hash of data verified.
+Hard resetting via RTS pin...
+--- h743 (tail):
+== 多点回读校验（Flash 内容对 ELF 的 bin）==
+  0x08000000  OK
+  0x08020000  OK
+  0x08040000  OK
+  0x08060000  OK
+  0x08078000  OK
+  0x080B6E14  OK
+== 运行态核对（版本串 + 主循环计数）==
+tcs v1.4.0 build=2026-12-07 17:16 UTC git=8970db1b4 params=v1(8+0x100resv) proto=v3
+tc1=0.0 tc2=0.0 body=17.4 tec1=0 tec2=0 fan=0 mode=0 alarm=0x0002 m207=0 sensor=1 esp=1 ctrl=0 arm=0(0x08=0) loop=1162 drops=0
+lrx=4673 snap=59 gapmax=550 gaplast=260 echo=0 wdir=0 arq=1 txfail=0 vr=0 vrlast=3 ackbad=0 wbad=0 wclamp=0 wbusy=0 fresh=65535 bdg=0 stl=1
+[flash] PASS
+rc=0
+
+======================== dev_d8.txt ========================
+[pair d8-final-prod] start 01:48:47
+[pair d8-final-prod] esp32 flashing in background (pid 8741); H743 download starts 01:48:50
+[pair d8-final-prod] h743 rc=0 esp32 rc=0 end 01:50:37
+--- esp32:
+stopped bridge pid 43272
+[d8-final-prod-esp32] 01:48:57 app sha256(before)=f3a4eebf59d7e363
+[d8-final-prod-esp32] esptool rc=0 sha256(after)=f3a4eebf59d7e363 same  01:49:05
+Hash of data verified.
+Wrote 3072 bytes (129 compressed) at 0x00008000 in 0.0 seconds (effective 1009.4 kbit/s)...
+Hash of data verified.
+Wrote 8192 bytes (31 compressed) at 0x0000f000 in 0.0 seconds (effective 1758.1 kbit/s)...
+Hash of data verified.
+Hard resetting via RTS pin...
+--- h743 (tail):
+== 多点回读校验（Flash 内容对 ELF 的 bin）==
+  0x08000000  OK
+  0x08020000  OK
+  0x08040000  OK
+  0x08060000  OK
+  0x08078000  OK
+  0x080B2504  OK
+== 运行态核对（版本串 + 主循环计数）==
+tcs v1.4.0 build=2026-12-07 17:16 UTC git=8970db1b4 params=v1(8+0x100resv) proto=v3
+tc1=0.0 tc2=0.0 body=17.4 tec1=0 tec2=0 fan=0 mode=0 alarm=0x0002 m207=0 sensor=1 esp=1 ctrl=0 arm=0(0x08=0) loop=1054 drops=0
+lrx=4017 snap=49 gapmax=785 gaplast=530 echo=0 wdir=0 arq=1 txfail=0 vr=0 vrlast=3 ackbad=0 wbad=0 wclamp=0 wbusy=0 fresh=65535 bdg=0 stl=1
+[flash] PASS
+rc=0

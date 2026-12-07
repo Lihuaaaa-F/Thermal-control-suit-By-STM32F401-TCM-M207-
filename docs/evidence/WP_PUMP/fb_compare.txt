@@ -1,0 +1,142 @@
+# fb_diff.py 原样输出（2026-12-08）
+# 临时文件名 → 本目录文件名：
+#   base_*.png = 基线帧；fx_*.png = fw140_*.png（99492fe 构建）；f2_*.png = fw140_final_*.png（8970db1 构建）；
+#   new_*.png = fontregression_*.png（1060a69 构建，字库回归修前）；fx_pump_p1on = prefix_pump_p1_on.png；
+#   fx_pump_p1off = fw140_pump_p1_off.png；fx_home_p1on = fw140_home_pump1_on.png；prod_home = prod_home.png
+#   diff_*.png = diff/ 下同名对应的差异图；§9–§11 的体温数字区域：主页 x150..330,y370..440，温控页 x720..860,y180..240
+#   §12 的 fb_diff 是入库版（project_tcs/tools/fb_diff.py），多了 FB_DIFF 结论行与退出码
+
+# 帧比对（fb_diff.py；2026-12-08 00:50）
+## 1 主页：S 线基线 vs 1.4.0（屏蔽：两个泵胶囊 + FPS 叠层）
+base_home.png vs fx_home.png  (1024x600)
+  不同像素总数      : 2145
+  矩形内不同        : 2145   （矩形 3 个）
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+  差异图            : frames/diff_fx_home_masked.png （品红=矩形外，黄=矩形内）
+## 2 温控页·手动：基线 vs 1.4.0（屏蔽：标签键 + FPS 叠层）
+base_mode_manual.png vs fx_mode_manual.png  (1024x600)
+  不同像素总数      : 10010
+  矩形内不同        : 10010   （矩形 2 个）
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+  差异图            : frames/diff_fx_mode_manual_masked.png （品红=矩形外，黄=矩形内）
+## 3 温控页·自动：基线 vs 1.4.0（屏蔽：标签键 + FPS 叠层）
+base_mode_auto.png vs fx_mode_auto.png  (1024x600)
+  不同像素总数      : 10023
+  矩形内不同        : 10023   （矩形 2 个）
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+  差异图            : frames/diff_fx_mode_auto_masked.png （品红=矩形外，黄=矩形内）
+## 4 温控页·手动：自动切回手动之后 vs 切之前（只屏蔽 FPS 叠层）
+fx_mode_manual.png vs fx_mode_manual_back.png  (1024x600)
+  不同像素总数      : 673
+  矩形内不同        : 673   （矩形 1 个）
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+  差异图            : frames/diff_fx_manual_back.png （品红=矩形外，黄=矩形内）
+## 5 判别性：修字库之前的构建（1060a69）用同样的屏蔽矩形比对
+### 主页
+base_home.png vs new_home.png  (1024x600)
+  不同像素总数      : 4518
+  矩形内不同        : 1430   （矩形 3 个）
+  矩形外不同        : 3088
+  矩形外差异区域    : 6 个
+    x  330.. 353  y   10..  65     700 px
+    x  408.. 454  y  114.. 141     676 px
+    x  425.. 448  y   39..  65     354 px
+    x  718.. 741  y   23..  49     348 px
+    x  908.. 954  y  114.. 141     676 px
+    x  916.. 939  y   22..  49     334 px
+  差异图            : frames/diff_new_home_masked.png （品红=矩形外，黄=矩形内）
+### 温控页·手动
+base_mode_manual.png vs new_mode_manual.png  (1024x600)
+  不同像素总数      : 16837
+  矩形内不同        : 10109   （矩形 2 个）
+  矩形外不同        : 6728
+  矩形外差异区域    : 11 个
+    x   56.. 102  y  316.. 343     676 px
+    x   56.. 102  y  412.. 439     676 px
+    x  330.. 353  y   68.. 123     700 px
+    x  416.. 462  y  280.. 345    1352 px
+    x  416.. 462  y  376.. 441    1352 px
+    x  425.. 448  y   97.. 123     354 px
+    x  718.. 741  y   23..  49     348 px
+    x  724.. 747  y  294.. 321     366 px
+    x  724.. 747  y  390.. 417     366 px
+    x  790.. 814  y  192.. 228     204 px
+    x  916.. 939  y   22..  49     334 px
+  差异图            : frames/diff_new_mode_manual_masked.png （品红=矩形外，黄=矩形内）
+## 6 主页·泵1 开 vs 主页静止（只屏蔽 FPS；列出矩形外差异区域 = 泵胶囊）
+fx_home.png vs fx_home_p1on.png  (1024x600)
+  不同像素总数      : 1570
+  矩形内不同        : 816   （矩形 1 个）
+  矩形外不同        : 754
+  矩形外差异区域    : 1 个
+    x  390.. 455  y  163.. 186     754 px
+  差异图            : frames/diff_fx_home_p1on.png （品红=矩形外，黄=矩形内）
+## 7 水泵页·泵1 关 vs 水泵页静止（只屏蔽 FPS；矩形外差异区域 = 泵1 的键高亮）
+fx_pump.png vs fx_pump_p1off.png  (1024x600)
+  不同像素总数      : 23280
+  矩形内不同        : 1104   （矩形 1 个）
+  矩形外不同        : 22176
+  矩形外差异区域    : 2 个
+    x  504.. 647  y  140.. 219   11088 px
+    x  824.. 967  y  140.. 219   11088 px
+  差异图            : frames/diff_fx_pump_p1off.png （品红=矩形外，黄=矩形内）
+## 8 刺激全部做完后的主页 vs 之前的主页（只屏蔽 FPS）
+fx_home.png vs fx_home_end.png  (1024x600)
+  不同像素总数      : 811
+  矩形内不同        : 811   （矩形 1 个）
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+  差异图            : frames/diff_fx_home_end.png （品红=矩形外，黄=矩形内）
+## 9 口径修正（8970db1）后的静态帧 vs 修正前（99492fe）：只屏蔽 FPS，应逐像素一致
+### home
+fx_home.png vs f2_home.png  (1024x600)
+  不同像素总数      : 1255
+  矩形内不同        : 759   （矩形 1 个）
+  矩形外不同        : 496
+  矩形外差异区域    : 1 个
+    x  228.. 255  y  386.. 422     496 px
+  差异图            : diff_f2_home.png （品红=矩形外，黄=矩形内）
+FB_DIFF: DIFFERENT（矩形外有 496 个像素不同）
+rc=1
+### mode_manual
+fx_mode_manual.png vs f2_mode_manual.png  (1024x600)
+  不同像素总数      : 781
+  矩形内不同        : 285   （矩形 1 个）
+  矩形外不同        : 496
+  矩形外差异区域    : 1 个
+    x  788.. 815  y  192.. 228     496 px
+  差异图            : diff_f2_mode_manual.png （品红=矩形外，黄=矩形内）
+FB_DIFF: DIFFERENT（矩形外有 496 个像素不同）
+rc=1
+### pump
+fx_pump.png vs f2_pump.png  (1024x600)
+  不同像素总数      : 0
+  矩形内不同        : 0   （矩形 1 个）
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+  差异图            : diff_f2_pump.png （品红=矩形外，黄=矩形内）
+FB_DIFF: SAME（矩形外 0 个不同像素）
+rc=0
+## 10 口径修正后：主页 / 温控页对 S 线基线（屏蔽同前），应仍为 0
+    x  228.. 255  y  386.. 422     496 px
+FB_DIFF: DIFFERENT（矩形外有 496 个像素不同）
+    x  788.. 815  y  192.. 228     496 px
+FB_DIFF: DIFFERENT（矩形外有 496 个像素不同）
+## 11 同上，再把体温大数字区域屏蔽（两次抓取之间读数 17.5 → 17.4）
+### 主页：修正后 vs 基线
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+FB_DIFF: SAME（矩形外 0 个不同像素）
+### 温控页·手动：修正后 vs 基线
+  矩形外不同        : 0
+  矩形外差异区域    : 0 个
+FB_DIFF: SAME（矩形外 0 个不同像素）
+### 修正后 vs 修正前（主页 / 温控页）
+  矩形外差异区域    : 0 个
+FB_DIFF: SAME（矩形外 0 个不同像素）
+  矩形外差异区域    : 0 个
+FB_DIFF: SAME（矩形外 0 个不同像素）

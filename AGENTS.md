@@ -1,9 +1,35 @@
-# 调温服 Thermal Control Suit
+# 调温服 Thermal Control Suit（TCS）
 
-STM32F401 主控(温控) + ESP32-S3 N16R8 无线端(WiFi+BLE)。
+现行架构（v2）：**ESP32-S3 = 主控**（M207 温控模块 / TMP117 体温 / 风扇 / 双水泵直连；控制闭环 / 注册表真值 / NVS / WiFi 热点 + 网页），
+**STM32H743 = 纯屏幕终端**（LVGL 9、1024×600、触摸、急停入口）。两端经 UART 230400 成对通信。
+规格正典 `docs/现行规格说明书_v1.3.md`、界面规范 `docs/现行UI规范_v1.3.md`、工具与硬性纪律见 `README.md`。
 
-- `esp32/` — ESP-IDF v5.5.x 工程。sdkconfig.defaults / partitions-16mb.csv 已按 N16R8(16MB Flash + 8MB Octal PSRAM)配好;改配置只改 sdkconfig.defaults,不手改 sdkconfig。
-- `esp32/components/epaper/` — 微雪 WFT0290CZ10 三色墨水屏(红/黑/白,**UC8151D**,296×128)组件。**执行依据 = `docs/epaper-workflow.md` v1.4（S0-S6 门禁+验收表+诊断记录）**。命令层已移植(uc8151_bc.c),paint 层七段数字渲染,epaper.h 双平面 API;引脚 SCLK=12/MOSI=11/CS=13/DC=14/RST=21/BUSY=39(**BUSY 开漏需上拉,代码已启用内部上拉**);测试走 Kconfig EPAPER_TEST_MODE(0-6);**当前阻塞:S0——裸屏 FPC 实为 24 脚(规格书已核,存 porting-ref/),升压电路外置;按 docs/wiring-check.md 第⓪步判明单元,纯裸屏须补 Module (B)/Driver HAT**;push 策略:feature 分支单元完成+审查后即 push;GPIO1-10 预留 NTC(ADC1)。
-- STM32 端(CubeMX/Keil)待建:建前清单与纪律见 embedded-dev-loop skill 的 platforms/stm32/。
-- 开发纪律与工具:见 skill `embedded-dev-loop`(根内核 + 平台附录);ESP32 日常闭环:
-  `bash ~/.claude/skills/embedded-dev-loop/platforms/esp32/scripts/esp_loop.sh all`
+## 开工先核对分支（2026-12-07 教训）
+
+- 动代码 / 烧录之前先核对：`git branch --show-current && git log --oneline -3 && git merge-base --is-ancestor <现行主线> HEAD && echo on-mainline`，
+  确认当前工作树在现行主线上。现行主线 = `feat/sline-pump`（S 线 `fix/s-u-int2` 之上移植双水泵，fw 1.4.0；待用户审查，未推送）。
+- 2026-12-07 事故：泵分支与 UX 分支都是从旧线 `4e2d9ad` 拉出来的，烧到真机后屏端界面整体退回旧线，
+  用户已经做好的手动 / 自动部分被"改坏"。**从别的分支搬功能：先核对祖先关系，再按文件手工移植，不做跨线 git merge。**
+- 主工作树是 `D:\Espressif\ws\tcs`；`tcs-int2`、`tcs-uiux`、`tcs-gate-*` 等是别的工作树，不要在里面改东西。
+- `feat/esp32-console-web`（泵 + 网页线的旧基线）与 `feat/ui-ux-clarity`（帮助页 / 调参两页）都基于旧线，**不能直接合并**；
+  泵部分已移植，UX 分支的界面改动尚未移植。
+
+## 目录
+
+- `esp32/` — ESP-IDF v5.5.x 主控工程（`components/`：tcs_core 控制 / tcs_link 链路 / tcs_web 网页 / tcs_m207 / tcs_tmp117 / tcs_fan / tcs_pump）；
+  改配置只改 `sdkconfig.defaults`，不手改 sdkconfig。早期探索的墨水屏组件 `components/epaper/` 不是现行产品的一部分（依据 `docs/epaper-workflow.md`）。
+- `project_tcs/` — H743 屏端固件（CMake + arm-none-eabi + Ninja；`-DTCS_PROFILE=PROD|BENCH|SIM`，默认 PROD）。
+- `protocol/` — 两端共用的唯一协议源 `tcs_proto.h`、版本唯一源 `tcs_version.h`。
+- `docs/results/` 各 WP 结果文档；`docs/evidence/` 真机证据；`docs/台账.md` 台账。
+
+## 开发纪律
+
+- 遵循 embedded-dev-loop skill（根内核 + 平台附录）。ESP32：先 `source ~/.claude/skills/embedded-dev-loop/platforms/esp32/scripts/activate_idf.sh`，
+  之后 `idf.py` 可用；日常闭环 `bash ~/.claude/skills/embedded-dev-loop/platforms/esp32/scripts/esp_loop.sh all`（build → flash → log）。
+  引脚红线：GPIO33-37 被 Octal PSRAM 占用、GPIO26-32 是 Flash。
+- STM32F401 早期方案已由"H743 屏终端 + ESP32 主控"取代；CubeMX / Keil 相关清单仍见 skill 的 `platforms/stm32/`。
+- 失败 2 次停并报告；改过源码必须重 build；halt 类调试别用在温控回路（加热安全）；用户明确要求不做任何驱动 TEC 的实测操作。
+- 烧 ESP32 之前先停串口桥（`project_tcs/tools/site/esp_bridge.py` 占着串口）。重烧屏要与"烧 ESP32"配对进行，
+  否则在没接 M207 的台架上会触发"屏链路断开 = 急停"，而且解不掉（做法见 `docs/evidence/WP_PUMP/README.md`）。
+- `probe-rs read` 每读一次内存，H743 内核都会停约 0.16 s：不要用它连续轮询去量时延（结果只会偏大）；
+  `fb_dump.py` 读帧期间屏端的触摸 / 急停响应会变慢。改 UI 后的帧比对用 `project_tcs/tools/fb_diff.py`（矩形外有差异时退出码 1）。

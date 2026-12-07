@@ -1,0 +1,420 @@
+# ESP32 串口日志（esp_bridge.py 落盘）里与泵 / 固件版本 / 控制台命令有关的行；左列是原日志行号。
+# 时间戳 I (xxxxx) 是 ESP32 上电后的毫秒数。原始日志不在仓库里。
+     2| [bridge] opened COM7 @ 23:51:44 (ESP32 resets on open)
+     6| >>> ver
+    10| >>> status
+    14| >>> pump 1
+    15| pump 1
+    40| >>> reset
+   100| I (660) app_init: Project name:     tcs_wireless
+   101| I (660) app_init: App version:      1.4.0
+   102| I (660) app_init: ELF file SHA256:  561163840...
+   213| I (3376) PUMP: [PUMPLB] precheck gpio6=1 gpio7=1 (want 1/1)
+   214| I (3376) PUMP: service started p1=gpio6 p2=gpio7 25kHz/10bit low=on duty=0(off)
+   215| I (3396) PUMP: [PUMPLB] ch1 gpio6 level=1 OFF PASS
+   216| I (3396) PUMP: [PUMPLB] ch2 gpio7 level=1 OFF PASS
+   217| I (3396) PUMP: [PUMPLB] RESULT fail=0 PASS
+   265| I (86296) PUMP: ch1 ON (gpio6)
+   266| I (86296) pump: ch1 ON
+   267| I (86296) PUMP: ch2 ON (gpio7)
+   268| I (86296) pump: ch2 ON
+   372| >>> status
+   383| >>> status
+   423| [bridge] opened COM7 @ 00:01:00 (ESP32 resets on open)
+   427| >>> status
+   431| >>> ack
+   435| >>> status
+   565| [bridge] opened COM7 @ 00:11:34 (ESP32 resets on open)
+   570| >>> status
+   574| >>> ack
+   578| >>> status
+   585| >>> status
+   600| [bridge] opened COM7 @ 00:13:27 (ESP32 resets on open)
+   604| >>> status
+   608| >>> pump
+   609| pump
+   610| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+   655| >>> status
+   676| [bridge] opened COM7 @ 00:20:09 (ESP32 resets on open)
+   680| >>> status
+   702| >>> status
+   721| >>> status
+   908| [bridge] opened COM7 @ 00:43:33 (ESP32 resets on open)
+   915| >>> status
+   991| >>> status
+  1037| >>> pump
+  1038| pump
+  1039| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1043| >>> pump 1 on 6
+  1044| pump 1 on 6
+  1045| I (925731) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1046| pump1 on ttl=6s -> 0
+  1047| tcs I (925771) PUMP: ch1 ON (gpio6)
+  1048| I (925771) pump: ch1 ON
+  1049| I (931671) pump: ch1 TTL expired -> AUTO
+  1057| I (961671) PUMP: ch1 OFF (gpio6)
+  1058| I (961671) pump: ch1 OFF
+  1064| >>> pump
+  1065| pump
+  1066| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1068| >>> pump 1 off 60
+  1069| pump 1 off 60
+  1070| I (983091) pump: ch1 mode=FORCE_OFF ttl=60000ms
+  1071| pump1 off ttl=60s -> 0
+  1086| >>> pump 1 auto
+  1087| pump 1 auto
+  1088| I (1038781) pump: ch1 mode=AUTO ttl=0ms
+  1089| pump1 auto ttl=0s -> 0
+  1091| >>> pump
+  1092| pump
+  1093| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1097| >>> pump 1 on 6
+  1098| pump 1 on 6
+  1099| I (1048121) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1100| pump1 on ttl=6s -> 0
+  1101| tcs I (1048171) PUMP: ch1 ON (gpio6)
+  1102| I (1048171) pump: ch1 ON
+  1105| I (1054071) pump: ch1 TTL expired -> AUTO
+  1112| I (1084071) PUMP: ch1 OFF (gpio6)
+  1113| I (1084071) pump: ch1 OFF
+  1121| >>> pump 2 on 4
+  1122| pump 2 on 4
+  1123| I (1106171) pump: ch2 mode=FORCE_ON ttl=4000ms
+  1124| pump2 on ttl=4s -> 0
+  1125| tcs I (1106171) PUMP: ch2 ON (gpio7)
+  1126| I (1106171) pump: ch2 ON
+  1127| I (1110071) pump: ch2 TTL expired -> AUTO
+  1134| I (1140071) PUMP: ch2 OFF (gpio7)
+  1135| I (1140071) pump: ch2 OFF
+  1137| >>> pump
+  1138| pump
+  1139| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1153| >>> status
+  1483| [bridge] opened COM7 @ 01:23:47 (ESP32 resets on open)
+  1487| >>> status
+  1498| >>> status
+  1502| >>> pump
+  1503| pump
+  1504| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1508| >>> pump 1 on 8
+  1509| pump 1 on 8
+  1510| I (173421) pump: ch1 mode=FORCE_ON ttl=8000ms
+  1511| pump1 on ttl=8s -> 0
+  1513| I (173481) PUMP: ch1 ON (gpio6)
+  1514| I (173481) pump: ch1 ON
+  1517| >>> pump 1 off 8
+  1518| pump 1 off 8
+  1519| I (178931) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1520| pump1 off ttl=8s -> 0
+  1521| tcs I (178981) PUMP: ch1 OFF (gpio6)
+  1522| I (178981) pump: ch1 OFF
+  1525| I (186881) pump: ch1 TTL expired -> AUTO
+  1527| >>> pump
+  1528| pump
+  1529| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1531| >>> pump 1 on 6
+  1532| pump 1 on 6
+  1533| I (191241) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1534| pump1 on ttl=6s -> 0
+  1535| tcs I (191281) PUMP: ch1 ON (gpio6)
+  1536| I (191281) pump: ch1 ON
+  1539| I (197181) pump: ch1 TTL expired -> AUTO
+  1547| I (227181) PUMP: ch1 OFF (gpio6)
+  1548| I (227181) pump: ch1 OFF
+  1554| >>> pump 1 off 8
+  1555| pump 1 off 8
+  1556| I (244991) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1557| pump1 off ttl=8s -> 0
+  1558| tcs I (252981) pump: ch1 TTL expired -> AUTO
+  1563| >>> pump
+  1564| pump
+  1565| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1567| >>> pump 1 on 6
+  1568| pump 1 on 6
+  1569| I (262421) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1570| pump1 on ttl=6s -> 0
+  1571| tcs I (262481) PUMP: ch1 ON (gpio6)
+  1572| I (262481) pump: ch1 ON
+  1576| >>> pump 1 off 8
+  1577| pump 1 off 8
+  1578| I (266471) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1579| pump1 off ttl=8s -> 0
+  1580| tcs I (266481) PUMP: ch1 OFF (gpio6)
+  1581| I (266481) pump: ch1 OFF
+  1583| I (274381) pump: ch1 TTL expired -> AUTO
+  1586| >>> pump 2 on 6
+  1587| pump 2 on 6
+  1588| I (278581) pump: ch2 mode=FORCE_ON ttl=6000ms
+  1589| pump2 on ttl=6s -> 0
+  1590| tcs I (278681) PUMP: ch2 ON (gpio7)
+  1591| I (278681) pump: ch2 ON
+  1593| >>> pump 2 off 8
+  1594| pump 2 off 8
+  1595| I (282811) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  1596| pump2 off ttl=8s -> 0
+  1597| tcs I (282881) PUMP: ch2 OFF (gpio7)
+  1598| I (282881) pump: ch2 OFF
+  1601| I (290781) pump: ch2 TTL expired -> AUTO
+  1605| >>> pump 1 on 6
+  1606| pump 1 on 6
+  1607| I (295151) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1608| pump1 on ttl=6s -> 0
+  1609| tcs I (295181) PUMP: ch1 ON (gpio6)
+  1610| I (295181) pump: ch1 ON
+  1612| >>> pump 1 off 8
+  1613| pump 1 off 8
+  1614| I (299151) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1615| pump1 off ttl=8s -> 0
+  1616| tcs I (299181) PUMP: ch1 OFF (gpio6)
+  1617| I (299181) pump: ch1 OFF
+  1621| I (307081) pump: ch1 TTL expired -> AUTO
+  1623| >>> pump 2 on 6
+  1624| pump 2 on 6
+  1625| I (311281) pump: ch2 mode=FORCE_ON ttl=6000ms
+  1626| pump2 on ttl=6s -> 0
+  1627| tcs I (311381) PUMP: ch2 ON (gpio7)
+  1628| I (311381) pump: ch2 ON
+  1632| >>> pump 2 off 8
+  1633| pump 2 off 8
+  1634| I (315321) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  1635| pump2 off ttl=8s -> 0
+  1636| tcs I (315381) PUMP: ch2 OFF (gpio7)
+  1637| I (315381) pump: ch2 OFF
+  1638| I (323281) pump: ch2 TTL expired -> AUTO
+  1642| >>> pump 1 on 6
+  1643| pump 1 on 6
+  1644| I (327431) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1645| pump1 on ttl=6s -> 0
+  1646| tcs I (327481) PUMP: ch1 ON (gpio6)
+  1647| I (327481) pump: ch1 ON
+  1649| >>> pump 1 off 8
+  1650| pump 1 off 8
+  1651| I (331651) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1652| pump1 off ttl=8s -> 0
+  1653| tcs I (331681) PUMP: ch1 OFF (gpio6)
+  1654| I (331681) pump: ch1 OFF
+  1657| I (339581) pump: ch1 TTL expired -> AUTO
+  1660| >>> pump 2 on 6
+  1661| pump 2 on 6
+  1662| I (343981) pump: ch2 mode=FORCE_ON ttl=6000ms
+  1663| pump2 on ttl=6s -> 0
+  1664| tcs I (344081) PUMP: ch2 ON (gpio7)
+  1665| I (344081) pump: ch2 ON
+  1668| >>> pump 2 off 8
+  1669| pump 2 off 8
+  1670| I (348421) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  1671| pump2 off ttl=8s -> 0
+  1672| tcs I (348481) PUMP: ch2 OFF (gpio7)
+  1673| I (348481) pump: ch2 OFF
+  1677| I (356381) pump: ch2 TTL expired -> AUTO
+  1679| >>> pump
+  1680| pump
+  1681| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  1719| >>> status
+  1852| >>> pump 1 on 6
+  1853| pump 1 on 6
+  1854| I (1105681) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1855| pump1 on ttl=6s -> 0
+  1856| tcs I (1105781) PUMP: ch1 ON (gpio6)
+  1857| I (1105781) pump: ch1 ON
+  1859| >>> pump 1 off 8
+  1860| pump 1 off 8
+  1861| I (1111191) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1862| pump1 off ttl=8s -> 0
+  1863| tcs I (1111281) PUMP: ch1 OFF (gpio6)
+  1864| I (1111281) pump: ch1 OFF
+  1867| I (1119181) pump: ch1 TTL expired -> AUTO
+  1871| >>> pump 1 on 6
+  1872| pump 1 on 6
+  1873| I (1124761) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1874| pump1 on ttl=6s -> 0
+  1875| tcs I (1124781) PUMP: ch1 ON (gpio6)
+  1876| I (1124781) pump: ch1 ON
+  1878| >>> pump 1 off 8
+  1879| pump 1 off 8
+  1880| I (1130281) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1881| pump1 off ttl=8s -> 0
+  1882| tcs I (1130381) PUMP: ch1 OFF (gpio6)
+  1883| I (1130381) pump: ch1 OFF
+  1886| I (1138281) pump: ch1 TTL expired -> AUTO
+  1889| >>> pump 1 on 6
+  1890| pump 1 on 6
+  1891| I (1143881) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1892| pump1 on ttl=6s -> 0
+  1893| tcs I (1143981) PUMP: ch1 ON (gpio6)
+  1894| I (1143981) pump: ch1 ON
+  1897| >>> pump 1 off 8
+  1898| pump 1 off 8
+  1899| I (1149421) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1900| pump1 off ttl=8s -> 0
+  1901| tcs I (1149481) PUMP: ch1 OFF (gpio6)
+  1902| I (1149481) pump: ch1 OFF
+  1906| I (1157381) pump: ch1 TTL expired -> AUTO
+  1908| >>> pump 1 on 6
+  1909| pump 1 on 6
+  1910| I (1162981) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1911| pump1 on ttl=6s -> 0
+  1912| tcs I (1163081) PUMP: ch1 ON (gpio6)
+  1913| I (1163081) pump: ch1 ON
+  1917| >>> pump 1 off 8
+  1918| pump 1 off 8
+  1919| I (1168511) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1920| pump1 off ttl=8s -> 0
+  1921| tcs I (1168581) PUMP: ch1 OFF (gpio6)
+  1922| I (1168581) pump: ch1 OFF
+  1925| I (1176481) pump: ch1 TTL expired -> AUTO
+  1927| >>> pump 1 on 6
+  1928| pump 1 on 6
+  1929| I (1181891) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1930| pump1 on ttl=6s -> 0
+  1931| tcs I (1181981) PUMP: ch1 ON (gpio6)
+  1932| I (1181981) pump: ch1 ON
+  1936| >>> pump 1 off 8
+  1937| pump 1 off 8
+  1938| I (1187211) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1939| pump1 off ttl=8s -> 0
+  1940| tcs I (1187281) PUMP: ch1 OFF (gpio6)
+  1941| I (1187281) pump: ch1 OFF
+  1944| I (1195181) pump: ch1 TTL expired -> AUTO
+  1946| >>> pump 1 on 6
+  1947| pump 1 on 6
+  1948| I (1200591) pump: ch1 mode=FORCE_ON ttl=6000ms
+  1949| pump1 on ttl=6s -> 0
+  1950| tcs I (1200681) PUMP: ch1 ON (gpio6)
+  1951| I (1200681) pump: ch1 ON
+  1956| >>> pump 1 off 8
+  1957| pump 1 off 8
+  1958| I (1205891) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  1959| pump1 off ttl=8s -> 0
+  1960| tcs I (1205981) PUMP: ch1 OFF (gpio6)
+  1961| I (1205981) pump: ch1 OFF
+  1963| I (1213881) pump: ch1 TTL expired -> AUTO
+  1966| >>> pump 2 on 6
+  1967| pump 2 on 6
+  1968| I (1219271) pump: ch2 mode=FORCE_ON ttl=6000ms
+  1969| pump2 on ttl=6s -> 0
+  1970| tcs I (1219281) PUMP: ch2 ON (gpio7)
+  1971| I (1219281) pump: ch2 ON
+  1975| >>> pump 2 off 8
+  1976| pump 2 off 8
+  1977| I (1224801) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  1978| pump2 off ttl=8s -> 0
+  1979| tcs I (1224881) PUMP: ch2 OFF (gpio7)
+  1980| I (1224881) pump: ch2 OFF
+  1981| I (1232781) pump: ch2 TTL expired -> AUTO
+  1985| >>> pump 2 on 6
+  1986| pump 2 on 6
+  1987| I (1238381) pump: ch2 mode=FORCE_ON ttl=6000ms
+  1988| pump2 on ttl=6s -> 0
+  1990| I (1238481) PUMP: ch2 ON (gpio7)
+  1991| I (1238481) pump: ch2 ON
+  1994| >>> pump 2 off 8
+  1995| pump 2 off 8
+  1996| I (1243901) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  1997| pump2 off ttl=8s -> 0
+  1998| tcs I (1243981) PUMP: ch2 OFF (gpio7)
+  1999| I (1243981) pump: ch2 OFF
+  2001| I (1251881) pump: ch2 TTL expired -> AUTO
+  2006| >>> pump 2 on 6
+  2007| pump 2 on 6
+  2008| I (1257291) pump: ch2 mode=FORCE_ON ttl=6000ms
+  2009| pump2 on ttl=6s -> 0
+  2010| tcs I (1257381) PUMP: ch2 ON (gpio7)
+  2011| I (1257381) pump: ch2 ON
+  2013| >>> pump 2 off 8
+  2014| pump 2 off 8
+  2015| I (1262611) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  2016| pump2 off ttl=8s -> 0
+  2017| tcs I (1262681) PUMP: ch2 OFF (gpio7)
+  2018| I (1262681) pump: ch2 OFF
+  2021| I (1270581) pump: ch2 TTL expired -> AUTO
+  2027| >>> pump 1 on 6
+  2028| pump 1 on 6
+  2029| I (1284711) pump: ch1 mode=FORCE_ON ttl=6000ms
+  2030| pump1 on ttl=6s -> 0
+  2031| tcs I (1284781) PUMP: ch1 ON (gpio6)
+  2032| I (1284781) pump: ch1 ON
+  2034| >>> pump 1 off 8
+  2035| pump 1 off 8
+  2036| I (1290231) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  2037| pump1 off ttl=8s -> 0
+  2038| tcs I (1290281) PUMP: ch1 OFF (gpio6)
+  2039| I (1290281) pump: ch1 OFF
+  2042| I (1298181) pump: ch1 TTL expired -> AUTO
+  2046| >>> pump 1 on 6
+  2047| pump 1 on 6
+  2048| I (1303831) pump: ch1 mode=FORCE_ON ttl=6000ms
+  2049| pump1 on ttl=6s -> 0
+  2050| tcs I (1303881) PUMP: ch1 ON (gpio6)
+  2051| I (1303881) pump: ch1 ON
+  2054| >>> pump 1 off 8
+  2055| pump 1 off 8
+  2056| I (1309371) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  2057| pump1 off ttl=8s -> 0
+  2058| tcs I (1309381) PUMP: ch1 OFF (gpio6)
+  2059| I (1309381) pump: ch1 OFF
+  2062| I (1317281) pump: ch1 TTL expired -> AUTO
+  2064| >>> pump 2 on 6
+  2065| pump 2 on 6
+  2066| I (1322771) pump: ch2 mode=FORCE_ON ttl=6000ms
+  2067| pump2 on ttl=6s -> 0
+  2068| tcs I (1322781) PUMP: ch2 ON (gpio7)
+  2069| I (1322781) pump: ch2 ON
+  2073| >>> pump 2 off 8
+  2074| pump 2 off 8
+  2075| I (1328281) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  2076| pump2 off ttl=8s -> 0
+  2077| tcs I (1328381) PUMP: ch2 OFF (gpio7)
+  2078| I (1328381) pump: ch2 OFF
+  2081| I (1336281) pump: ch2 TTL expired -> AUTO
+  2083| >>> pump
+  2084| pump
+  2085| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  2088| >>> status
+  2135| >>> pump 2 on 6
+  2136| pump 2 on 6
+  2137| I (1537841) pump: ch2 mode=FORCE_ON ttl=6000ms
+  2138| pump2 on ttl=6s -> 0
+  2139| tcs I (1537881) PUMP: ch2 ON (gpio7)
+  2140| I (1537881) pump: ch2 ON
+  2142| >>> pump 2 off 8
+  2143| pump 2 off 8
+  2144| I (1543371) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  2145| pump2 off ttl=8s -> 0
+  2146| tcs I (1543381) PUMP: ch2 OFF (gpio7)
+  2147| I (1543381) pump: ch2 OFF
+  2150| I (1551281) pump: ch2 TTL expired -> AUTO
+  2155| >>> pump 2 on 6
+  2156| pump 2 on 6
+  2157| I (1556771) pump: ch2 mode=FORCE_ON ttl=6000ms
+  2158| pump2 on ttl=6s -> 0
+  2159| tcs I (1556781) PUMP: ch2 ON (gpio7)
+  2160| I (1556781) pump: ch2 ON
+  2162| >>> pump 2 off 8
+  2163| pump 2 off 8
+  2164| I (1562071) pump: ch2 mode=FORCE_OFF ttl=8000ms
+  2165| pump2 off ttl=8s -> 0
+  2166| tcs I (1562081) PUMP: ch2 OFF (gpio7)
+  2167| I (1562081) pump: ch2 OFF
+  2170| I (1569981) pump: ch2 TTL expired -> AUTO
+  2174| >>> pump 1 on 6
+  2175| pump 1 on 6
+  2176| I (1575481) pump: ch1 mode=FORCE_ON ttl=6000ms
+  2177| pump1 on ttl=6s -> 0
+  2178| tcs I (1575581) PUMP: ch1 ON (gpio6)
+  2179| I (1575581) pump: ch1 ON
+  2181| >>> pump 1 off 8
+  2182| pump 1 off 8
+  2183| I (1580791) pump: ch1 mode=FORCE_OFF ttl=8000ms
+  2184| pump1 off ttl=8s -> 0
+  2185| tcs I (1580881) PUMP: ch1 OFF (gpio6)
+  2186| I (1580881) pump: ch1 OFF
+  2189| I (1588781) pump: ch1 TTL expired -> AUTO
+  2191| >>> pump
+  2192| pump
+  2193| pump [1|2|all] [auto|on|off] [ttl_s]  (now p1=OFF/auto p2=OFF/auto state=0)
+  2202| [bridge] opened COM7 @ 01:50:48 (ESP32 resets on open)
+  2209| >>> status
+  2213| >>> pump
+  2214| pump
+  2234| >>> status

@@ -271,6 +271,7 @@ project_tcs/tests/test_ui_svc.c
 project_tcs/tests/test_ws_json_escape.c
 project_tcs/tools/card_surface_check.py
 project_tcs/tools/colorblind_check.py
+project_tcs/tools/fb_diff.py
 project_tcs/tools/fb_dump.py
 project_tcs/tools/font_audit_lvgl.py
 project_tcs/tools/font_metrics_patch.py

@@ -22,14 +22,16 @@
     hardCutC: 48,       // over-temperature hard cut-off (control.h ALM_OVERTEMP_HARD_C)
     rttWarnMs: 100, rttBadMs: 400
   };
-  const CMD = { 1: '贴身 TEC 开', 2: '贴身 TEC 关', 3: '环境 TEC 开', 4: '环境 TEC 关', 5: '风扇切换', 6: '切到自动', 7: '切到手动', 8: '急停', 9: '解除报警', 10: '保存到模块' };
+  const CMD = { 1: '贴身 TEC 开', 2: '贴身 TEC 关', 3: '环境 TEC 开', 4: '环境 TEC 关', 5: '风扇切换', 6: '切到自动', 7: '切到手动', 8: '急停', 9: '解除报警', 10: '保存到模块',
+    /* WP-PUMP：双水泵三态（12..17，与 protocol/tcs_proto.h 的 TCS_CMD_P* 对应）*/
+    12: '泵1 自动', 13: '泵1 开', 14: '泵1 关', 15: '泵2 自动', 16: '泵2 开', 17: '泵2 关' };
   const SW_CMD = { fan: [5, 5], mode: [7, 6] };
   // WS err 帧是"设备拒绝执行"而不是"解析失败"（例如屏链路断开期间点"解除"）。按 code 给人话；
   // 未知 code 用设备自带的 msg，再不行才落到通用文案（前端冻结解除，2026-11-28）。
   const ERR_TEXT = {
     link_down: '屏链路断开，急停只能在屏上确认',
     bad_set: '参数指令格式不对（需要整数 id 与数值 v）',
-    bad_cmd: '命令编号不合法（只接受 1..10）',
+    bad_cmd: '命令编号不合法（只接受 1..10 或 12..17）',
     wifi_auth: '当前热点口令不对，未修改',
     wifi: '热点设置无效：名称 1–32 字、口令 8–63 位'
   };
@@ -61,6 +63,10 @@
     boot: '上电', ws_open: '网页连接', estop_on: '急停', estop_off: '急停解除', safe_in: '进安全态', safe_out: '出安全态',
     tec1_on: '贴身TEC开', tec1_off: '贴身TEC关', tec2_on: '环境TEC开', tec2_off: '环境TEC关',
     fan_on: '风扇开', fan_off: '风扇关', mode: '模式', body_lost: '体温失联', body_ok: '体温恢复',
+    /* WP-PUMP：泵的实际输出沿与强关告警沿（固件 web_status.c 的 web_status_diff_log 同款事件码）*/
+    pump1_on: '贴身泵开', pump1_off: '贴身泵关', pump2_on: '环境泵开', pump2_off: '环境泵关',
+    pump1_warn_on: '泵1强关告警', pump1_warn_off: '泵1告警解除',
+    pump2_warn_on: '泵2强关告警', pump2_warn_off: '泵2告警解除',
     m207_offline: '模块离线', m207_online: '模块回线', sens_open: '水温探头断线', sens_closed: '水温探头恢复',
     screen_down: '屏链路断', screen_up: '屏链路恢复', overtemp_on: '超温', overtemp_off: '超温解除',
     web_cmd: '网页命令', m207_save: '模块保存'
@@ -281,6 +287,15 @@
       const box = $(id);
       if (box) box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.v === dir));
     });
+    /* WP-PUMP：两泵三态高亮以状态回显的 mode 为准（不抢先高亮，与 tec-dir 同款）；
+     * 运行文字：强关告警给红字人话，其余按实际输出说 运行中/已停止。*/
+    const pwarn = num(s.pump_warn) | 0;
+    [[1, s.pump1, s.pump1_mode], [2, s.pump2, s.pump2_mode]].forEach(([n2, on, mode]) => {
+      const box = $('pump-mode-' + n2);
+      if (box) box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.v === num(mode, 0)));
+      const warn = !!(pwarn & (1 << (n2 - 1)));
+      set($('pump-st-' + n2), warn ? ['bad', '⚠ 强制关，但 TEC 仍在运行'] : on ? ['on', '▶ 运行中'] : ['off', '○ 已停止']);
+    });
     const pw = (id, ok, v, i) => {
       let t = '—';
       if (ok && isFinite(num(v, NaN)) && isFinite(num(i, NaN))) t = (Math.abs(num(v)) / 100 * num(i) / 100).toFixed(1) + ' W';
@@ -300,7 +315,7 @@
   function setLocked(on) {
     document.body.classList.toggle('locked', on);
     vis($('lockhint'), on);
-    const sel = '.sw, .tec-dir button, #params .step, #params .num, #params input[type=range], #params .seg button,'
+    const sel = '.sw, .tec-dir button, .pump-mode button, #params .step, #params .num, #params input[type=range], #params .seg button,'
       + ' #adv .step, #adv .num, #adv input[type=range], #adv .seg button, #btn-save, #btn-defaults';
     document.querySelectorAll(sel).forEach((n) => { n.disabled = on; });
   }
@@ -706,6 +721,13 @@
       const b = e.target.closest('button');
       if (!b) return;
       requestSet(+box.dataset.id, +b.dataset.v);
+    }));
+    /* WP-PUMP：两泵三态键（cmd 12..17，带 ref 走 ack；高亮只由 renderStatus 按状态回显刷新，
+     * 不抢先高亮——命令被安全态拒绝时页面不会先亮起来）。锁定态按钮已禁用，与 tec-dir 同口径。*/
+    document.querySelectorAll('.pump-mode').forEach((box) => box.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      cmd(+b.dataset.c, box);
     }));
     /* 急停与设备屏幕同一口径：先确认再执行（手机在口袋里误触、小孩乱点都不该直接把设备停掉）。
        确认页不挡底栏；真要急停时多一次点击换来的是不误停。*/

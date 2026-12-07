@@ -94,7 +94,7 @@ int main(void)
         cJSON *o = parse(j);
         CHECK(o != NULL, "A st JSON 可解析");
         if (o) {
-            CHECK(cJSON_GetArraySize(o) == 30, "A st 共 30 个业务字段");
+            CHECK(cJSON_GetArraySize(o) == 35, "A st 共 35 个业务字段");
             CHECK(num_is(o, "ts", 14815234), "A ts");
             CHECK(num_is(o, "tc1", 18.47), "A tc1 两位小数");
             CHECK(num_is(o, "tc2", 21.51), "A tc2");
@@ -105,6 +105,11 @@ int main(void)
             CHECK(num_is(o, "tec1", 0), "A tec1");
             CHECK(num_is(o, "tec2", 0), "A tec2");
             CHECK(num_is(o, "fan", 0), "A fan");
+            CHECK(num_is(o, "pump1", 0), "A pump1");
+            CHECK(num_is(o, "pump2", 0), "A pump2");
+            CHECK(num_is(o, "pump1_mode", 0), "A pump1_mode");
+            CHECK(num_is(o, "pump2_mode", 0), "A pump2_mode");
+            CHECK(num_is(o, "pump_warn", 0), "A pump_warn");
             CHECK(num_is(o, "mode", 0), "A mode");
             CHECK(num_is(o, "state", 0), "A state");
             CHECK(num_is(o, "alarm", 0), "A alarm");
@@ -126,6 +131,7 @@ int main(void)
         /* 归一化与非法值：标志位只出 0/1；NaN/Inf 写 0；负数四舍五入正确 */
         web_status_t t = demo_status(1);
         t.tec1 = 7; t.fan = 255; t.mode = 3; t.screen = 9;
+        t.pump1 = 7; t.pump2 = 255; t.pump1_mode = 3; t.pump2_mode = 2; t.pump_warn = 3;
         t.body = NAN; t.tc2_act = INFINITY; t.tc1_act = -0.014f; t.m207 = 0;
         root = cJSON_CreateObject();
         CHECK(web_status_fill_json(&t, root) == 0, "A fill_json 非法值不崩");
@@ -134,6 +140,10 @@ int main(void)
         if (o) {
             CHECK(num_is(o, "tec1", 1) && num_is(o, "fan", 1) && num_is(o, "mode", 1) &&
                   num_is(o, "screen", 1) && num_is(o, "m207", 0), "A 标志位归一成 0/1");
+            /* WP-PUMP：泵的 on 归一成 0/1；mode/warn 按原值直发（注册表里就是 0/1/2 与位掩码）*/
+            CHECK(num_is(o, "pump1", 1) && num_is(o, "pump2", 1), "A 泵 on 归一成 0/1");
+            CHECK(num_is(o, "pump1_mode", 3) && num_is(o, "pump2_mode", 2) && num_is(o, "pump_warn", 3),
+                  "A 泵 mode/warn 原值直发");
             CHECK(num_is(o, "body", 0) && num_is(o, "tc2", 0), "A NaN/Inf 写 0");
             CHECK(num_is(o, "tc1", -0.01), "A 负数四舍五入到 -0.01");
         }
@@ -153,6 +163,10 @@ int main(void)
             { "tc1_set", offsetof(web_status_t, tc1_set) },
             { "tec1", offsetof(web_status_t, tec1) },
             { "tec2", offsetof(web_status_t, tec2) },       { "fan", offsetof(web_status_t, fan) },
+            { "pump1", offsetof(web_status_t, pump1) },     { "pump2", offsetof(web_status_t, pump2) },
+            { "pump1_mode", offsetof(web_status_t, pump1_mode) },
+            { "pump2_mode", offsetof(web_status_t, pump2_mode) },
+            { "pump_warn", offsetof(web_status_t, pump_warn) },
             { "mode", offsetof(web_status_t, mode) },       { "state", offsetof(web_status_t, state) },
             { "alarm", offsetof(web_status_t, alarm) },     { "latch", offsetof(web_status_t, latch) },
             { "armed", offsetof(web_status_t, armed) },     { "m207", offsetof(web_status_t, m207) },
@@ -242,6 +256,43 @@ int main(void)
         CHECK(web_log_get(0, &e) == 0 && strcmp(e.msg, "急停触发：TEC 全部停止，风扇全速") == 0,
               "C 急停文案");
         CHECK(web_log_get(6, &e) == 0 && strcmp(e.msg, "体温传感器失联") == 0, "C 体温失联文案");
+    }
+
+    /* ====== C2. WP-PUMP：泵的运行沿与强关告警沿；纯模式切换不留痕（命令处已记"网页：…"）====== */
+    {
+        web_log_reset();
+        web_status_t a = demo_status(1000), b = a;
+        b.ts_ms = 1100; b.pump1 = 1; b.pump2 = 1;                /* 两泵起转 */
+        CHECK(web_status_diff_log(&a, &b) == 2, "C2 两泵开 2 个事件");
+        web_status_t n = b;
+        n.ts_ms = 1200; n.pump1_mode = 2; n.pump_warn = 1;       /* 泵1 强制关 + TEC1 仍在转 → 告警 */
+        CHECK(web_status_diff_log(&b, &n) == 1, "C2 泵1 强关告警 1 个事件");
+        b = n;
+        n.ts_ms = 1300; n.pump1_mode = 0; n.pump_warn = 0; n.pump2 = 0;   /* 泵1 回自动（告警消）、泵2 停 */
+        CHECK(web_status_diff_log(&b, &n) == 2, "C2 告警解除 + 泵2 停 2 个事件");
+        static const char *want_ev2[] = {
+            "pump1_on", "pump2_on", "pump1_warn_on", "pump1_warn_off", "pump2_off",
+        };
+        const unsigned N2 = sizeof(want_ev2) / sizeof(want_ev2[0]);
+        CHECK(web_log_total() == N2, "C2 日志总条数");
+        for (unsigned i = 0; i < N2 && i < web_log_total(); i++) {
+            web_log_t e2;
+            CHECK(web_log_get(i, &e2) == 0 && strcmp(e2.ev, want_ev2[i]) == 0, want_ev2[i]);
+        }
+        web_log_t e2;
+        CHECK(web_log_get(2, &e2) == 0 && e2.lvl == 'w' &&
+              strcmp(e2.msg, "贴身水泵强制关，但贴身 TEC 还在运行") == 0,
+              "C2 强关告警文案与级别");
+
+        /* 模式切换本身（自动/强开/强关）不是状态沿：只在命令执行处留痕，diff_log 不重复记 */
+        web_log_reset();
+        web_status_t c0 = demo_status(2000), c1 = demo_status(2100);
+        c1.pump2_mode = 1;
+        CHECK(web_status_diff_log(&c0, &c1) == 0 && web_log_total() == 0, "C2 纯模式切换不产生事件");
+        /* changed() 要能检出泵变化（推送触发），除了被逐字段翻位的 B 节，这里再钉一处组合场景 */
+        web_status_t d0 = demo_status(3000), d1 = d0;
+        d1.pump_warn = 2;
+        CHECK(web_status_changed(&d0, &d1) == 1, "C2 changed 检出 pump_warn 变化");
     }
 
     /* ====== D. 环回绕：只保留最新 50 条，绝对序号取值，越界返回 -1 ====== */

@@ -301,6 +301,26 @@ check("link_loss_guard.h" in read(ESP, W, "websocket.c"),
 check(u"急停只能在屏上确认" in read(ESP, W, "websocket.c"),
       "the refusal message says the estop can only be confirmed on the screen")
 
+# ---------------------------------------------------------------- WP-PUMP：网页命令白名单 1..10 + 12..17
+# 泵三态（12..17）进白名单；11（屏侧观测超温的停机请求）继续只给屏链路；18/19（风扇显式开关）
+# 属于另一项被搁置的裁决，未裁决前前端不得出现。白名单收紧/放宽都要过这道门。
+print("[gate] WP-PUMP web cmd whitelist: 1..10 plus pump tri-state 12..17; 11 stays screen-only; no 18/19")
+_cmd = function_body(ws, "static void handle_cmd(")
+check(_cmd != "", "handle_cmd found in websocket.c")
+check("json_int_range(c, 1.0, 10.0, &cv)" in _cmd and "json_int_range(c, 12.0, 17.0, &cv)" in _cmd,
+      "handle_cmd admits exactly 1..10 and 12..17 (pump tri-state); 11 falls through both ranges")
+check("json_int_range(c, 11" not in _cmd,
+      "no json_int_range admits 11 (screen-only overtemp stop)")
+check(u"1..10 或 12..17" in read(ESP, W, "websocket.c"),
+      "the bad_cmd message states both admitted ranges (1..10 or 12..17)")
+check("TCS_CMD_P1_AUTO" in _cmd and "TCS_CMD_P2_OFF" in _cmd,
+      "pump log branch is keyed on the protocol constants, not bare literals")
+check("web_log_addf" in _cmd,
+      "accepted commands (incl. pumps) leave a web_cmd event log entry")
+_datac = re.findall(r'data-c="(\d+)"', read(ESP, W, "web_files", "index.html"))
+check(_datac != [] and all(int(x) in list(range(1, 11)) + list(range(12, 18)) for x in _datac),
+      "index.html data-c commands stay within 1..10 + 12..17 (no 11, no 18/19)")
+
 print("===================")
 if FAIL == 0:
     print("test_web_gates: PASS")

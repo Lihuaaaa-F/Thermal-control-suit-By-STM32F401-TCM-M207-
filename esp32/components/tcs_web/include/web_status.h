@@ -28,6 +28,12 @@ typedef struct {
     uint16_t age_ms;           /* 两路水温中较旧一路的采样龄；0xFFFF=未知 */
     float    tc1_set, tc2_set; /* 两路设定 */
     uint8_t  tec1, tec2, fan;  /* 执行器开关 */
+    /* WP-PUMP：双水泵（param_registry.h 的 tcs_state_t，control 写）。
+     * on = 实际输出（1=运行）；mode = 0 自动（跟随对应 TEC）/ 1 强制开 / 2 强制关；
+     * warn = bit0=泵1 bit1=泵2：强制关但对应 TEC 在运行（只告警，不拦 TEC）。*/
+    uint8_t  pump1, pump2;
+    uint8_t  pump1_mode, pump2_mode;
+    uint8_t  pump_warn;
     uint8_t  mode;             /* 0 手动 / 1 自动 */
     uint8_t  state;            /* ctrl_state_t：0 待机 / 1 制冷 / 2 制热 / 3 安全态 */
     uint16_t alarm;            /* ALM_* 位 */

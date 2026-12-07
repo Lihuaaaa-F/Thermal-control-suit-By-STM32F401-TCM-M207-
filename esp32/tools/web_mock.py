@@ -31,7 +31,8 @@ A_BODY, A_M207, A_ESTOP, A_OT, A_EEP, A_OPEN = 1, 2, 4, 8, 16, 32
 L_OT, L_BODY, L_M207, L_ESTOP = 1, 2, 4, 8
 COMM = A_BODY | A_M207 | A_OPEN
 FAULTS = ("body_lost", "m207_off", "sens_open", "screen", "stall", "overtemp")
-KEYS = ("tec1", "tec2", "fan", "mode", "state", "alarm", "latch", "armed",     # st 中"变化即推"的离散字段
+KEYS = ("tec1", "tec2", "fan", "pump1", "pump2", "pump1_mode", "pump2_mode", "pump_warn",
+        "mode", "state", "alarm", "latch", "armed",     # st 中"变化即推"的离散字段
         "m207", "body_ok", "sens_open", "screen")
 # 状态沿日志表 key: (ev_on, msg_on, lvl_on, ev_off, msg_off)。**逐条照抄固件 web_status.c 的
 # web_status_diff_log**（事件码、文案、级别）：模拟器自己编一套的话，页面上看到的日志和真机对不上，
@@ -48,6 +49,11 @@ LOG = {
     "m207_off": ("m207_offline", "温控模块通信中断", "warn", "m207_online", "温控模块回线"),
     "sens_open": ("sens_open", "水温探头断线", "warn", "sens_closed", "水温探头恢复"),
     "scr": ("screen_down", "屏幕链路断开（主控继续独立运行）", "warn", "screen_up", "屏幕已连接"),
+    # WP-PUMP（2026-12-07）：泵的实际输出沿与强关告警沿（同上，逐条照抄固件）
+    "pump0": ("pump1_on", "贴身水泵 开", "info", "pump1_off", "贴身水泵 关"),
+    "pump1": ("pump2_on", "环境水泵 开", "info", "pump2_off", "环境水泵 关"),
+    "pumpw0": ("pump1_warn_on", "贴身水泵强制关，但贴身 TEC 还在运行", "warn", "pump1_warn_off", "贴身水泵强关告警解除"),
+    "pumpw1": ("pump2_warn_on", "环境水泵强制关，但环境 TEC 还在运行", "warn", "pump2_warn_off", "环境水泵强关告警解除"),
 }
 
 def _extract_registry():
@@ -92,18 +98,21 @@ class Sim:
         self.t0 = time.time()                          # "开机"时刻；ts / up_s 由此推算
         self.tc, self.body, self.sample_t = [22.0, 24.0], 36.8, 0
         self.tec, self.fan, self.state, self.seq, self.run = [0, 0], 0, 0, 0, 0
+        self.pmode, self.pump, self.pwarn = [0, 0], [0, 0], 0   # 双水泵：设置（0 自动）/ 实际输出 / 强关告警位
         self.alarm = self.latch = self.armed = 0
         self.fault = dict.fromkeys(FAULTS, 0)
         self.fault["screen"] = 1                       # 默认：屏幕在线
         self.comm_ok_since, self.prev, self.last_disc = None, {}, None
         self.log, self.log_total, self.log_sent = [], 0, 0
         self._log("boot", "设备上电（模拟器复位）")
-        for key in ("estop", "ot", "body_lost", "m207_off", "sens_open", "scr", "mode"):
+        for key in ("estop", "ot", "body_lost", "m207_off", "sens_open", "scr", "mode",
+                    "pump0", "pump1", "pumpw0", "pumpw1"):
             self._edge(key, False)                    # 记初值（上电时各故障均未发生、手动模式）
         self._tec(0, 0)
         self._tec(1, 0)
         self._fan(0)
         self._goto(0)                                 # 同上：输出与状态的初值
+        self._pumps()
 
     def ms(self):                                     # 开机以来的毫秒数
         return int((time.time() - self.t0) * 1000)
@@ -135,6 +144,16 @@ class Sim:
     def _fan(self, on):
         self.fan = 1 if on else 0
         self._edge("fan", self.fan)
+
+    def _pumps(self):                                 # 双水泵（WP-PUMP，镜像 pump_policy.c 的优先级）：
+        self.pump, self.pwarn = [0, 0], 0             # 安全态 > 强开 > 强关 > 自动（跟对应 TEC）
+        for ch in (0, 1):                             # 模拟器不做 30s 延停（TEC 关即停）；强关而 TEC 在转 = 告警
+            m, safe = self.pmode[ch], self.state == 3
+            self.pump[ch] = int(safe or m == 1 or (m == 0 and self.tec[ch] != 0))
+            warn = int(not safe and m == 2 and self.tec[ch] != 0)
+            self.pwarn |= warn << ch
+            self._edge("pump%d" % ch, self.pump[ch])
+            self._edge("pumpw%d" % ch, warn)
 
     def _goto(self, st):                              # 0 待机 / 1 制冷 / 2 制热 / 3 安全态
         self.state = st
@@ -231,6 +250,7 @@ class Sim:
     def settle(self):                                 # 不推进物理，只跑安全/控制/布防
         self._safety()
         self._control()
+        self._pumps()
         self._arming()
 
     def status(self):                                 # 一条 st（seq 由 broadcast 填）
@@ -240,6 +260,8 @@ class Sim:
                 "age": 65535 if f["m207_off"] else min(65535, now - self.sample_t),
                 "tc1_set": self.pv(1), "tc2_set": self.pv(2),
                 "tec1": self.tec[0], "tec2": self.tec[1], "fan": self.fan, "mode": self.mode(),
+                "pump1": self.pump[0], "pump2": self.pump[1],
+                "pump1_mode": self.pmode[0], "pump2_mode": self.pmode[1], "pump_warn": self.pwarn,
                 "state": self.state, "alarm": self.alarm, "latch": self.latch, "armed": self.armed,
                 "m207": 1 - f["m207_off"], "body_ok": 1 - f["body_lost"], "sens_open": f["sens_open"],
                 "screen": f["screen"], "up_s": now // 1000, "reset": 1,
@@ -252,10 +274,14 @@ class Sim:
     def cmd(self, c):
         """执行网页命令，返回 ack.rv（0 成功 / -1 未知 / -2 安全态或模块离线拒绝 / 10 = 已下发条数）。"""
         rv = 0
-        if c in (1, 2, 3, 4, 5) and self.state == 3:
-            return -2                                 # 安全态拒绝 TEC/风扇类命令
+        if c in (1, 2, 3, 4, 5) + tuple(range(12, 18)) and self.state == 3:
+            return -2                                 # 安全态拒绝 TEC/风扇/水泵类命令（两泵强制运行）
         if c in (1, 2, 3, 4):                         # TEC 开/关：c//3 选通道，奇数开、偶数关
             self._tec(c // 3, c & 1)
+        elif c in range(12, 18):                      # WP-PUMP：泵三态 12..14 = 泵1 自动/开/关，15..17 = 泵2
+            ch, m = (c - 12) // 3, (c - 12) % 3
+            self.pmode[ch] = m
+            self._log("web_cmd", "网页：%s" % (("泵1", "泵2")[ch] + (" 回自动（跟随 TEC）", " 强制开", " 强制关")[m]))
         elif c == 5:
             self._fan(1 - self.fan)                   # 风扇切换
         elif c in (6, 7):                             # 切自动 / 切手动（与固件同走参数 6）

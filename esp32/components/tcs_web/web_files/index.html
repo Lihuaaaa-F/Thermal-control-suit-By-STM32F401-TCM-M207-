@@ -75,6 +75,28 @@
           <span class="tec-pwr" id="pwr-tec2" data-testid="pwr-tec2">—</span>
         </div>
       </div>
+      <!-- WP-PUMP：双水泵三态（自动/开/关，cmd 12..17）。高亮只按状态回显的 mode 刷新；
+           强关但 TEC 仍在运行时状态文字给红字告警（见 app.js renderStatus）。-->
+      <div class="pump-list">
+        <div class="pump-row">
+          <span class="tec-name">贴身水泵</span>
+          <div class="seg pump-mode" id="pump-mode-1" data-testid="pump-mode-1">
+            <button type="button" data-v="0" data-c="12" data-testid="pump1-auto">自动</button>
+            <button type="button" data-v="1" data-c="13" data-testid="pump1-on">开</button>
+            <button type="button" data-v="2" data-c="14" data-testid="pump1-off">关</button>
+          </div>
+          <span class="pump-state" id="pump-st-1" data-testid="pump-st-1">—</span>
+        </div>
+        <div class="pump-row">
+          <span class="tec-name">环境水泵</span>
+          <div class="seg pump-mode" id="pump-mode-2" data-testid="pump-mode-2">
+            <button type="button" data-v="0" data-c="15" data-testid="pump2-auto">自动</button>
+            <button type="button" data-v="1" data-c="16" data-testid="pump2-on">开</button>
+            <button type="button" data-v="2" data-c="17" data-testid="pump2-off">关</button>
+          </div>
+          <span class="pump-state" id="pump-st-2" data-testid="pump-st-2">—</span>
+        </div>
+      </div>
       <div class="switches">
         <button class="sw" id="sw-fan" data-testid="sw-fan" aria-pressed="false"><span>风扇</span><b>—</b></button>
         <button class="sw" id="sw-mode" data-testid="sw-mode" aria-pressed="false"><span>模式</span><b>—</b></button>

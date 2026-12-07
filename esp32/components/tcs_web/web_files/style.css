@@ -46,12 +46,17 @@ button { cursor: pointer; touch-action: manipulation; }
 .tec-dir { min-height: 44px; }
 .tec-dir button { padding: 0 6px; font-size: 13px; }
 .tec-pwr { text-align: right; font-size: 13px; color: var(--tx2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* WP-PUMP：两泵三态行（版式与 .tec-row 同构；状态文字沿用 [data-s] 色 token）*/
+.pump-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.pump-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.pump-state { text-align: right; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 380px) {
   .tec-name { font-size: 13px; }
-  .tec-dir button { font-size: 12px; padding: 0 4px; }
-  .tec-pwr { font-size: 12px; }
+  .tec-dir button, .pump-mode button { font-size: 12px; padding: 0 4px; }
+  .tec-pwr, .pump-state { font-size: 12px; }
 }
-body.locked .sw, body.locked .tec-dir button, body.locked .step, body.locked .num,
+body.locked .sw, body.locked .tec-dir button, body.locked .pump-mode button,
+body.locked .step, body.locked .num,
 body.locked .prow input[type=range], body.locked .prow .seg button,
 body.locked #btn-save, body.locked #btn-defaults { opacity: .45; }
 .num:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--press); outline: none; }

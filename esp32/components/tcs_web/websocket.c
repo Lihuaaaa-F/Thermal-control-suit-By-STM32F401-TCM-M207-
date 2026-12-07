@@ -221,6 +221,12 @@ static void gather(web_status_t *s)
     s->tec1    = st.tec1_on;
     s->tec2    = st.tec2_on;
     s->fan     = st.fan_on;
+    /* WP-PUMP：双水泵（on/mode/warn 全取本端权威 g_tcs，control 写）*/
+    s->pump1      = st.pump1_on;
+    s->pump2      = st.pump2_on;
+    s->pump1_mode = st.pump1_mode;
+    s->pump2_mode = st.pump2_mode;
+    s->pump_warn  = st.pump_warn;
     s->mode    = st.mode;
     s->state   = (uint8_t)control_state();
     s->alarm   = st.alarm_bits;
@@ -472,7 +478,7 @@ static void log_push(void)
 static void ws_push_task(void *arg)
 {
     (void)arg;
-    static char buf[768];              /* st 最坏约 450B；任务栈 4096 放不下，改 static */
+    static char buf[768];              /* st 最坏约 510B（WP-PUMP 加 5 个泵字段后）；任务栈 4096 放不下，改 static */
     web_status_t prev, cur, last_pushed;
     uint8_t have_prev = 0, have_pushed = 0;
     uint32_t last_push_ms = 0;
@@ -646,10 +652,11 @@ static void handle_cmd(const cJSON *root, int fd)
     const cJSON *c = cJSON_GetObjectItem(root, "c");
     const cJSON *r = cJSON_GetObjectItem(root, "ref");
     long cv = 0, ref = 0;
-    /* 网页只放行 1..10。11 是屏侧观测到超温后的停机请求，属于屏链路的内部协议，
-     * 不是给使用者点的——原先没有白名单，网页发 c=11 会锁 OVERTEMP 且不留日志。*/
-    if (json_int_range(c, 1.0, 10.0, &cv) != 0) {
-        ws_send_str("{\"t\":\"err\",\"code\":\"bad_cmd\",\"msg\":\"cmd 需要是 1..10 的整数 c\"}", fd);
+    /* 网页放行 1..10 和 12..17（WP-PUMP：12..17 是双水泵三态）。11 是屏侧观测到超温后的停机请求，
+     * 属于屏链路的内部协议，不是给使用者点的——原先没有白名单，网页发 c=11 会锁 OVERTEMP 且不留日志。*/
+    if (json_int_range(c, 1.0, 10.0, &cv) != 0 &&
+        json_int_range(c, 12.0, 17.0, &cv) != 0) {
+        ws_send_str("{\"t\":\"err\",\"code\":\"bad_cmd\",\"msg\":\"cmd 需要是 1..10 或 12..17 的整数 c\"}", fd);
         return;
     }
     (void)json_int_range(r, 0.0, 4294967295.0, &ref);
@@ -676,6 +683,15 @@ static void handle_cmd(const cJSON *root, int fd)
         if (cv == TCS_CMD_ESTOP || cv == TCS_CMD_ALARM_ACK) {
             web_log_addf(now_ms(), 'i', "web_cmd", "%s", cv == TCS_CMD_ESTOP
                          ? "网页：急停" : "网页：确认恢复");
+        }
+        /* WP-PUMP：泵命令受理成功才记一条（与急停/确认同款"网页：…"前缀）。拒绝（-2，安全态两泵
+         * 强制运行）不记：安全的拒绝动作本身没有留档价值，泵的实际输出沿由 diff_log 如实记录。*/
+        else if (rv == 0 && cv >= TCS_CMD_P1_AUTO && cv <= TCS_CMD_P2_OFF) {
+            static const char *const k_pump_what[6] = {
+                "泵1 回自动（跟随贴身 TEC）", "泵1 强制开", "泵1 强制关",
+                "泵2 回自动（跟随环境 TEC）", "泵2 强制开", "泵2 强制关",
+            };
+            web_log_addf(now_ms(), 'i', "web_cmd", "网页：%s", k_pump_what[cv - TCS_CMD_P1_AUTO]);
         }
     }
     ESP_LOGI(TAG, "ws cmd=%ld rv=%d -> state=%d alarm=0x%04X",

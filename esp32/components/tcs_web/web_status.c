@@ -47,6 +47,12 @@ int web_status_fill_json(const web_status_t *s, cJSON *root)
     ADDN("tec1",      s->tec1 ? 1 : 0);
     ADDN("tec2",      s->tec2 ? 1 : 0);
     ADDN("fan",       s->fan ? 1 : 0);
+    /* WP-PUMP：双水泵（on 归一成 0/1；mode 0 自动 / 1 强制开 / 2 强制关；warn 位掩码）*/
+    ADDN("pump1",      s->pump1 ? 1 : 0);
+    ADDN("pump2",      s->pump2 ? 1 : 0);
+    ADDN("pump1_mode", s->pump1_mode);
+    ADDN("pump2_mode", s->pump2_mode);
+    ADDN("pump_warn",  s->pump_warn);
     ADDN("mode",      s->mode ? 1 : 0);
     ADDN("state",     s->state);
     ADDN("alarm",     s->alarm);
@@ -79,6 +85,9 @@ int web_status_changed(const web_status_t *a, const web_status_t *b)
             r2(a->body) != r2(b->body) ||
             a->tc1_set != b->tc1_set || a->tc2_set != b->tc2_set ||
             a->tec1 != b->tec1 || a->tec2 != b->tec2 || a->fan != b->fan ||
+            a->pump1 != b->pump1 || a->pump2 != b->pump2 ||
+            a->pump1_mode != b->pump1_mode || a->pump2_mode != b->pump2_mode ||
+            a->pump_warn != b->pump_warn ||
             a->mode != b->mode || a->state != b->state ||
             a->alarm != b->alarm || a->latch != b->latch || a->armed != b->armed ||
             a->m207 != b->m207 || a->body_ok != b->body_ok ||
@@ -216,6 +225,15 @@ unsigned web_status_diff_log(const web_status_t *prev, const web_status_t *now)
     n += edge(ts, 'w', "screen_down",  "屏幕链路断开（主控继续独立运行）",
                    "screen_up",    "屏幕已连接",
               !prev->screen, !now->screen);     /* 1→0 记"断开"：入参取反 */
+    /* WP-PUMP：强关告警沿（'w'，与上面各故障沿同组）。模式切换（自动/强开/强关）不在这里记：
+     * 网页发的泵命令在命令处留痕（websocket.c 的"网页：泵1 强制关"），这里再记会一条动作两条日志；
+     * 屏幕发的泵命令与屏幕发的 TEC / 风扇命令同一口径——不另记意图，只记实际输出的沿。*/
+    n += edge(ts, 'w', "pump1_warn_on",  "贴身水泵强制关，但贴身 TEC 还在运行",
+                   "pump1_warn_off", "贴身水泵强关告警解除",
+              prev->pump_warn & 1u, now->pump_warn & 1u);
+    n += edge(ts, 'w', "pump2_warn_on",  "环境水泵强制关，但环境 TEC 还在运行",
+                   "pump2_warn_off", "环境水泵强关告警解除",
+              (prev->pump_warn >> 1) & 1u, (now->pump_warn >> 1) & 1u);
     if (prev->mode != now->mode) {
         web_log_add(ts, 'i', "mode", now->mode ? "切换到自动模式" : "切换到手动模式");
         n++;
@@ -226,6 +244,12 @@ unsigned web_status_diff_log(const web_status_t *prev, const web_status_t *now)
               prev->tec2, now->tec2);
     n += edge(ts, 'i', "fan_on",  "风扇 开",          "fan_off",  "风扇 关",
               prev->fan, now->fan);
+    /* WP-PUMP：泵的实际输出沿（'i'，与 TEC/风扇沿同粒度）。泵不一定由人开停——自动模式跟随
+     * TEC、安全态强制运行，都是状态自己走的，只有这里能如实记下"泵几时转/停"。*/
+    n += edge(ts, 'i', "pump1_on",  "贴身水泵 开",  "pump1_off", "贴身水泵 关",
+              prev->pump1, now->pump1);
+    n += edge(ts, 'i', "pump2_on",  "环境水泵 开",  "pump2_off", "环境水泵 关",
+              prev->pump2, now->pump2);
     return n;
 }
 

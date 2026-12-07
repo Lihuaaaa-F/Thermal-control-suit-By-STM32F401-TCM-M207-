@@ -22,6 +22,11 @@
 #include <string.h>       /* 卡死判据按位比较读数（memcpy）*/
 #include "control_manual.h"   /* m1（模式页）：手动两路 TEC 输出映射 */
 
+_Static_assert(PUMP_MODE_AUTO == TCS_PUMP_MODE_AUTO &&
+               PUMP_MODE_ON   == TCS_PUMP_MODE_ON   &&
+               PUMP_MODE_OFF  == TCS_PUMP_MODE_OFF,
+               "pump mode codes must match protocol/tcs_proto.h");
+
 /* 安全锁存并发：ESP32 上是跨任务（control/link/httpd/console）读改写，需临界区；
  * PC 单测是单线程，锁退化为空——保持 control.c 零 HAL/零 FreeRTOS 依赖（既有测试架构）。*/
 #ifdef ESP_PLATFORM
@@ -42,6 +47,24 @@ static portMUX_TYPE s_alm_mux = portMUX_INITIALIZER_UNLOCKED;
 #define ALM_LOCK()      ((void)0)
 #define ALM_UNLOCK()    ((void)0)
 #endif
+
+/* ====== WP-PUMP：双水泵（2026-12-07 用户裁决；当晚从旧线分支手工移植到 S 线）======
+ * 策略是纯逻辑（pump_policy.c，主机可测）：每通道 自动 / 强制开 / 强制关，
+ * 优先级 安全态 > 强开 > 强关 > 自动；自动 = 跟随对应 TEC，TEC 关后延停 PUMP_RUNON_MS。
+ * 这里只做接线：每拍 pump_tick（先于所有早退路径）、TEC 开之前先把泵开起来、
+ * 安全态两泵强制运行。泵输出唯一写点 out_pump_ch（同步 g_tcs + 钩子）。
+ * 强制关而对应 TEC 在运行只告警（g_tcs.pump_warn），不停 TEC——用户裁决。*/
+#ifdef ESP_PLATFORM
+#define PUMP_LOG(...)  ESP_LOGI("pump", __VA_ARGS__)
+#define PUMP_ERR(...)  ESP_LOGE("pump", __VA_ARGS__)
+#else
+#define PUMP_LOG(...)  ((void)0)
+#define PUMP_ERR(...)  ((void)0)
+#endif
+static pump_ch_t s_pump[2];
+static uint32_t  s_pump_ttl_until[2];   /* 0=常驻；>0=到期回自动（console 的临时手动）*/
+static uint8_t   s_pump_warn_prev;
+static uint32_t  s_pump_err_log_ms[2];  /* 写失败日志限速（每路至多 1 秒一条）*/
 
 static control_ops_t s_ops;
 static ctrl_state_t  s_state = CTRL_IDLE;
@@ -375,6 +398,80 @@ static void out_fan(uint8_t on)
     if (s_ops.fan_set) s_ops.fan_set(on);
 }
 
+/* WP-PUMP：泵输出唯一写点。g_tcs 由 control 拥有（驱动只碰硬件）。
+ * 写失败：与风扇失败路径一致——如实记 OFF，下一拍重试。*/
+static void out_pump_ch(uint8_t ch, uint8_t on)
+{
+    uint8_t want = on ? 1u : 0u;
+    uint8_t *bit = (ch == 1) ? &g_tcs.pump1_on : &g_tcs.pump2_on;
+    if (*bit == want) return;
+
+    int rc = 0;
+    if (s_ops.pump_set) rc = s_ops.pump_set(ch, want);
+    if (rc != 0) {
+        *bit = 0;
+        int i = (int)ch - 1;
+        uint32_t now = s_poll_now_ms;
+        if (s_pump_err_log_ms[i] == 0 ||
+            (uint32_t)(now - s_pump_err_log_ms[i]) >= 1000u) {
+            s_pump_err_log_ms[i] = now ? now : 1u;
+            PUMP_ERR("ch%u set %u failed (retry next tick)", (unsigned)ch,
+                     (unsigned)want);
+        }
+        return;
+    }
+    *bit = want;
+    PUMP_LOG("ch%u %s", (unsigned)ch, want ? "ON" : "OFF");
+}
+
+static void pump_tick_ch(uint8_t ch, uint32_t now, uint8_t tec_on,
+                         uint8_t safety_on)
+{
+    int i = (int)ch - 1;
+
+    /* console 的临时手动（TTL）到期 → 回自动。屏 / 网页设置 ttl=0 常驻。*/
+    if (s_pump_ttl_until[i] &&
+        (int32_t)(now - s_pump_ttl_until[i]) >= 0) {
+        s_pump_ttl_until[i] = 0;
+        s_pump[i].mode = PUMP_MODE_AUTO;
+        if (i == 0) g_tcs.pump1_mode = PUMP_MODE_AUTO;
+        else        g_tcs.pump2_mode = PUMP_MODE_AUTO;
+        PUMP_LOG("ch%u TTL expired -> AUTO", (unsigned)ch);
+    }
+
+    uint8_t want = pump_ch_step(&s_pump[i], now, tec_on, safety_on);
+    out_pump_ch(ch, want);
+}
+
+static void pump_tick(uint32_t now)
+{
+    uint8_t safety = (uint8_t)((s_state == CTRL_SAFE) || (s_safety_latch != 0)
+                               || (s_estop_latch != 0));
+    pump_tick_ch(1, now, g_tcs.tec1_on, safety);
+    pump_tick_ch(2, now, g_tcs.tec2_on, safety);
+
+    uint8_t warn = (uint8_t)((s_pump[0].warn ? 1u : 0u) |
+                             (s_pump[1].warn ? 2u : 0u));
+    g_tcs.pump_warn = warn;
+    if (warn != s_pump_warn_prev) {
+        if (warn & 1u) PUMP_ERR("WARN pump1 FORCE_OFF while TEC1 running");
+        if (warn & 2u) PUMP_ERR("WARN pump2 FORCE_OFF while TEC2 running");
+        s_pump_warn_prev = warn;
+    }
+}
+
+/* 安全态 / 急停强制两泵运行：同时把策略 out 置 1，退出安全态后自动模式才能
+ * 从"泵仍在转"起算延停（否则会立即停）。幂等：锁存期间每 500ms 重申时会再进来。*/
+static void pumps_force_on(void)
+{
+    for (int i = 0; i < 2; i++) {
+        s_pump[i].out = 1;
+        s_pump[i].lag_active = 0;
+        s_pump[i].lag_since_ms = 0;
+        out_pump_ch((uint8_t)(i + 1), 1);
+    }
+}
+
 static void out_tec_sw_ex(uint8_t ch, uint8_t on, uint8_t force)
 {
     /* 安全门控的唯一收敛点：锁存期间任何"开"都压成 0（P0-04 的在途状态机覆写在此失效）。
@@ -388,6 +485,9 @@ static void out_tec_sw_ex(uint8_t ch, uint8_t on, uint8_t force)
     }
     if (ch == 1) g_tcs.tec1_on = on ? 1u : 0u;
     else         g_tcs.tec2_on = on ? 1u : 0u;
+    /* WP-PUMP：泵先于 TEC——TEC 要开时自动 / 强制开的泵立即开起来；强制关的保持关并置告警。
+     * 这里传 safety_on=0：锁存期间"开"已在上面被压成 0，走不到这一行。*/
+    if (on) pump_tick_ch(ch, s_poll_now_ms, 1, 0);
     /* 执行通道：安全关断（force=1）有专门的通道就走它；其余一律普通命令队列 */
     if (force && s_ops.tec_force) s_ops.tec_force(ch, on);
     else if (s_ops.tec_sw) s_ops.tec_sw(ch, on);
@@ -488,6 +588,19 @@ void control_init(const control_ops_t *ops)
     s_safety_persist_since_ms = 0;
     control_manual_init(&(control_manual_ops_t){ mo_tec_sw, mo_tec_temp, mo_fan_set });   /* m1 */
     s_manual_reset_req = 0;                                                              /* m1 */
+    /* WP-PUMP：模式只在 RAM 里，上电一律自动；输出去掉上电默认 OFF（main 的 boottest 先把引脚置关）*/
+    pump_ch_init(&s_pump[0]);
+    pump_ch_init(&s_pump[1]);
+    s_pump_ttl_until[0] = 0;
+    s_pump_ttl_until[1] = 0;
+    s_pump_warn_prev = 0;
+    s_pump_err_log_ms[0] = 0;
+    s_pump_err_log_ms[1] = 0;
+    g_tcs.pump1_on = 0;
+    g_tcs.pump2_on = 0;
+    g_tcs.pump1_mode = PUMP_MODE_AUTO;
+    g_tcs.pump2_mode = PUMP_MODE_AUTO;
+    g_tcs.pump_warn = 0;
     g_tcs.alarm_bits = 0;
     g_tcs.tec_known = tec_known_now();  /* P1-09：模块还没上线就是"未知"，不是"已关" */
     /* N-04：落盘串行化用 mutex（只在首次 init 时创建；失败则退化为不加锁）*/
@@ -554,6 +667,7 @@ static void safe_outputs(void)
     out_tec_sw_ex(1, 0, 1);                     /* P1-09：安全关断走专门的通道，不占普通队列 */
     out_tec_sw_ex(2, 0, 1);
     out_fan(1);                       /* 安全态风扇全开 */
+    pumps_force_on();                 /* WP-PUMP：安全态两泵强制运行（带走余热 / 余冷） */
     goto_state(CTRL_SAFE);
 }
 
@@ -729,6 +843,35 @@ void control_manual_fan(uint8_t on)
     out_fan(on);
 }
 
+/* ====== WP-PUMP：手动三态 ====== */
+int control_manual_pump(uint8_t ch, uint8_t mode, uint32_t ttl_ms)
+{
+    if (ch != 1 && ch != 2) return -1;
+    if (mode > PUMP_MODE_OFF) return -1;
+    if (s_state == CTRL_SAFE) return -2;          /* 安全态两泵强制运行，手动不生效 */
+    int i = (int)ch - 1;
+    s_pump[i].mode = mode;
+    s_pump_ttl_until[i] = ttl_ms ? (s_poll_now_ms + ttl_ms) : 0;
+    if (ch == 1) g_tcs.pump1_mode = mode;
+    else         g_tcs.pump2_mode = mode;
+    PUMP_LOG("ch%u mode=%s ttl=%lums", (unsigned)ch,
+             mode == PUMP_MODE_AUTO ? "AUTO" :
+             (mode == PUMP_MODE_ON ? "FORCE_ON" : "FORCE_OFF"),
+             (unsigned long)ttl_ms);
+    return 0;
+}
+
+uint8_t control_pump_mode(uint8_t ch)
+{
+    if (ch != 1 && ch != 2) return 0xFF;
+    return s_pump[ch - 1].mode;
+}
+
+uint8_t control_pump_warn(void)
+{
+    return g_tcs.pump_warn;
+}
+
 int control_apply_cmd_src(uint8_t cmd, uint8_t src)
 {
     /* 复核 D1：SAFE 下手动执行器命令会被 control_manual_* 静默吞掉，原来仍回 0
@@ -736,7 +879,9 @@ int control_apply_cmd_src(uint8_t cmd, uint8_t src)
     if (control_state() == CTRL_SAFE
         && (cmd == TCS_CMD_TEC1_ON || cmd == TCS_CMD_TEC1_OFF
             || cmd == TCS_CMD_TEC2_ON || cmd == TCS_CMD_TEC2_OFF
-            || cmd == TCS_CMD_FAN_TOGGLE)) {
+            || cmd == TCS_CMD_FAN_TOGGLE
+            || cmd == TCS_CMD_P1_AUTO || cmd == TCS_CMD_P1_ON || cmd == TCS_CMD_P1_OFF
+            || cmd == TCS_CMD_P2_AUTO || cmd == TCS_CMD_P2_ON || cmd == TCS_CMD_P2_OFF)) {
         return -2;
     }
     int rv;
@@ -745,6 +890,13 @@ int control_apply_cmd_src(uint8_t cmd, uint8_t src)
     case TCS_CMD_TEC1_OFF:      control_manual_tec(1, 0); return 0;
     case TCS_CMD_TEC2_ON:       control_manual_tec(2, 1); return 0;
     case TCS_CMD_TEC2_OFF:      control_manual_tec(2, 0); return 0;
+    /* WP-PUMP：每泵 自动 / 开 / 关（屏模式页与网页都发这六个；常驻，ttl=0）*/
+    case TCS_CMD_P1_AUTO:       return control_manual_pump(1, PUMP_MODE_AUTO, 0);
+    case TCS_CMD_P1_ON:         return control_manual_pump(1, PUMP_MODE_ON, 0);
+    case TCS_CMD_P1_OFF:        return control_manual_pump(1, PUMP_MODE_OFF, 0);
+    case TCS_CMD_P2_AUTO:       return control_manual_pump(2, PUMP_MODE_AUTO, 0);
+    case TCS_CMD_P2_ON:         return control_manual_pump(2, PUMP_MODE_ON, 0);
+    case TCS_CMD_P2_OFF:        return control_manual_pump(2, PUMP_MODE_OFF, 0);
     case TCS_CMD_FAN_TOGGLE:
         /* r7f（独立复核 R7-03，2026-11-26）：自动模式 COOL / HEAT 下风扇是"TEC 在输出"的一部分——
          * 拒绝"关风扇"（回与安全态同一个拒绝码；只有真要关的时候才拒，风扇不知为何关着时"开"照收）。
@@ -857,6 +1009,8 @@ void control_poll(uint32_t now_ms)
 {
     s_poll_now_ms = now_ms;                /* out_tec_sw 在拍外被调时用它给 TEC 开沿计时 */
     g_tcs.tec_known = tec_known_now();     /* P1-09：快照用的缓存副本，最多晚一拍 */
+    /* WP-PUMP：泵策略先于所有早退路径执行——安全态 / 手动 / 未布防各分支都不会漏掉延停与 TTL */
+    pump_tick(now_ms);
     if (!s_boot_ms_base_set) {
         s_boot_ms = now_ms;
         s_boot_ms_base_set = 1;

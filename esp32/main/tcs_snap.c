@@ -105,6 +105,9 @@ static void build_delta_src(tcs_delta_src_t *d, const snap_cycle_t *c)
     d->tec_dir = c->tec_dir;                          /* m1（模式页）*/
     d->tec1_v = c->tec1_v; d->tec1_i = c->tec1_i;
     d->tec2_v = c->tec2_v; d->tec2_i = c->tec2_i;
+    /* WP-PUMP：泵状态与上面各字段同一拍取样（g_tcs 由 control 写），打包成一个字节 */
+    d->pump   = tcs_pump_byte(c->st.pump1_on, c->st.pump2_on,
+                              c->st.pump1_mode, c->st.pump2_mode, c->st.pump_warn);
 }
 
 /* 现场取证（见 tcs_snap.h 的 tcs_snap_mute）：静默期内 snap_send 一帧都不发。
@@ -216,8 +219,10 @@ static void snap_task(void *arg)
             if (now.tec_dir  != s_last.tec_dir) mask |= TCS_D_TEC_DIR;
             if (now.tec1_v != s_last.tec1_v || now.tec1_i != s_last.tec1_i ||
                 now.tec2_v != s_last.tec2_v || now.tec2_i != s_last.tec2_i) mask |= TCS_D_ELEC;
+            /* WP-PUMP：泵状态字节变化（运行 / 模式 / 告警任一变化）*/
+            if (now.pump    != s_last.pump)    mask |= TCS_D_PUMP;
             if (mask) {
-                uint8_t pl[40];                   /* 全字段 2+20，再加 m1 的 1+8 */
+                uint8_t pl[40];                   /* 全字段 2+20，再加 m1 的 1+8，再加泵的 1 */
                 size_t n = tcs_pl_delta(pl, sizeof(pl), mask, &now);
                 snap_send(MT_TCS_DELTA, pl, n, &s_delta_cnt);
             }
@@ -240,7 +245,9 @@ static void snap_task(void *arg)
                                 (cy.st.body_sensor_ok ? TCS_ONLINE_BODY_SENSOR : 0)),
             .fresh_ms = cy.fresh_ms,
             .badge = cy.badge,
-            .rfu = 0,
+            /* WP-PUMP：原 rfu（恒 0）改带泵状态：bit0/1 运行、bit2-5 模式、bit6/7 强关告警 */
+            .pump = tcs_pump_byte(cy.st.pump1_on, cy.st.pump2_on,
+                                  cy.st.pump1_mode, cy.st.pump2_mode, cy.st.pump_warn),
             /* m1（模式页）：末尾追加的 9 字节 */
             .tec_dir = cy.tec_dir,
             .tec1_v = cy.tec1_v, .tec1_i = cy.tec1_i,

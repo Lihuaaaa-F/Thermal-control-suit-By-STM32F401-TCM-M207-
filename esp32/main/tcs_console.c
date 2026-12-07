@@ -63,6 +63,12 @@ static int cmd_p(int argc, char **argv)
     return 0;
 }
 
+/* WP-PUMP：泵模式的文字名（status 三档都打；pump 命令只在台架档）*/
+static const char *pump_mode_name(uint8_t m)
+{
+    return (m == PUMP_MODE_ON) ? "on" : (m == PUMP_MODE_OFF) ? "off" : "auto";
+}
+
 #if CONFIG_TCS_DIAG
 static int cmd_mode(int argc, char **argv)
 {
@@ -96,6 +102,69 @@ static int cmd_fan(int argc, char **argv)
     fan_set_duty((uint8_t)p);
     printf("fan duty=%u%%\n", (unsigned)fan_get_duty());
     return 0;
+}
+
+/* WP-PUMP：台架命令（与 mode/tec/fan 同一口径：直接手动控制只在台架档；交付档由屏模式页 / 网页
+ * 经 control_apply_cmd 走权威链）。写操作默认 10s TTL，到期自动回自动；SAFE 期回 -2（两泵强制运行）。*/
+static void pump_print_one(uint8_t ch)
+{
+    printf("p%u=%s/%s%s", (unsigned)ch,
+           (ch == 1 ? g_tcs.pump1_on : g_tcs.pump2_on) ? "ON" : "OFF",
+           pump_mode_name(control_pump_mode(ch)),
+           (control_pump_warn() & (ch == 1 ? 1u : 2u)) ? "(WARN)" : "");
+}
+
+static int cmd_pump(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("pump [1|2|all] [auto|on|off] [ttl_s]  (now ");
+        pump_print_one(1); printf(" "); pump_print_one(2);
+        printf(" state=%d)\n", (int)control_state());
+        return 0;
+    }
+
+    uint8_t sel = 0;   /* bit0=ch1 bit1=ch2 */
+    if (strcmp(argv[1], "all") == 0) sel = 3;
+    else if (strcmp(argv[1], "1") == 0) sel = 1;
+    else if (strcmp(argv[1], "2") == 0) sel = 2;
+    else { printf("pump <1|2|all> <auto|on|off> [ttl_s]\n"); return 1; }
+
+    if (argc < 3) {
+        if (sel & 1) { pump_print_one(1); printf("\n"); }
+        if (sel & 2) { pump_print_one(2); printf("\n"); }
+        return 0;
+    }
+
+    uint8_t mode;
+    if (strcmp(argv[2], "auto") == 0) mode = PUMP_MODE_AUTO;
+    else if (strcmp(argv[2], "on") == 0) mode = PUMP_MODE_ON;
+    else if (strcmp(argv[2], "off") == 0) mode = PUMP_MODE_OFF;
+    else { printf("pump mode: auto|on|off\n"); return 1; }
+
+    uint32_t ttl_ms = 0;
+    if (mode != PUMP_MODE_AUTO) {
+        int s = (argc >= 4) ? atoi(argv[3]) : 10;
+        if (s < 1) s = 1;
+        if (s > 60) s = 60;
+        ttl_ms = (uint32_t)s * 1000u;
+    }
+
+    int rc = 0;
+    if (sel & 1) {
+        int r = control_manual_pump(1, mode, ttl_ms);
+        printf("pump1 %s ttl=%lus -> %d%s\n", pump_mode_name(mode),
+               (unsigned long)(ttl_ms / 1000u), r,
+               (r == -2) ? " (SAFE 拒绝)" : "");
+        if (r != 0) rc = r;
+    }
+    if (sel & 2) {
+        int r = control_manual_pump(2, mode, ttl_ms);
+        printf("pump2 %s ttl=%lus -> %d%s\n", pump_mode_name(mode),
+               (unsigned long)(ttl_ms / 1000u), r,
+               (r == -2) ? " (SAFE 拒绝)" : "");
+        if (r != 0) rc = r;
+    }
+    return (rc == 0) ? 0 : 1;
 }
 #endif /* CONFIG_TCS_DIAG：直接手动控制仅台架（PROD 由屏/网页经权威链）*/
 
@@ -201,10 +270,15 @@ static int cmd_status(int argc, char **argv)
     (void)argc; (void)argv;
     char brec[176];                    /* tcs_bootrec_status 的输出上限远小于此 */
     tcs_bootrec_status(brec, sizeof brec);
-    printf("tc1=%.2f tc2=%.2f body=%.2f(ok=%u) fan=%u%% mode=%u m207=%u "
+    printf("tc1=%.2f tc2=%.2f body=%.2f(ok=%u) fan=%u%% "
+           "p1=%u/%s p2=%u/%s warn=%u "   /* WP-PUMP：泵 运行/模式 与强关告警（只读遥测，三档都打）*/
+           "mode=%u m207=%u "
            "alarm=0x%04X armed=%u state=%d sim=%u latch=0x%02X heap=%u up=%us rst=%d%s\n",
            (double)g_tcs.tc1_act, (double)g_tcs.tc2_act, (double)g_tcs.body_temp,
            (unsigned)g_tcs.body_sensor_ok, (unsigned)fan_get_duty(),
+           (unsigned)g_tcs.pump1_on, pump_mode_name(control_pump_mode(1)),
+           (unsigned)g_tcs.pump2_on, pump_mode_name(control_pump_mode(2)),
+           (unsigned)control_pump_warn(),
            (unsigned)g_tcs.mode, (unsigned)g_tcs.m207_online,
            (unsigned)g_tcs.alarm_bits, (unsigned)control_service_armed(),
            (int)control_state(), (unsigned)tmp117_sim_active(),
@@ -526,6 +600,8 @@ int tcs_console_start(void)
           .func=cmd_tec, .argtable=NULL },
         { .command="fan", .help="fan <0-100>（占空比%，低=开；台架）", .hint="<pct>",
           .func=cmd_fan, .argtable=NULL },
+        { .command="pump", .help="pump [1|2|all] [auto|on|off] [ttl_s]（双水泵三态；写操作默认 10s 回自动；台架）",
+          .hint="[ch] [mode] [ttl]", .func=cmd_pump, .argtable=NULL },
 #endif /* CONFIG_TCS_DIAG */
 #if CONFIG_TCS_SIM
         { .command="body", .help="body <°C|off>（体温注入，E-21/22；仅 SIM 构建）", .hint="<v|off>",

@@ -17,6 +17,8 @@ esp32/components/tcs_core/param_registry.c
 esp32/components/tcs_core/param_registry.h
 esp32/components/tcs_core/post.h
 esp32/components/tcs_core/post_pure.c
+esp32/components/tcs_core/pump_policy.c
+esp32/components/tcs_core/pump_policy.h
 esp32/components/tcs_core/svc_status.c
 esp32/components/tcs_core/svc_status.h
 esp32/components/tcs_fan/fan_service.c
@@ -41,6 +43,8 @@ esp32/components/tcs_m207/include/m207_service.h
 esp32/components/tcs_m207/m207_core.c
 esp32/components/tcs_m207/m207_proto.c
 esp32/components/tcs_m207/m207_service.c
+esp32/components/tcs_pump/include/pump_service.h
+esp32/components/tcs_pump/pump_service.c
 esp32/components/tcs_tmp117/include/tmp117_core.h
 esp32/components/tcs_tmp117/include/tmp117_pure.h
 esp32/components/tcs_tmp117/include/tmp117_service.h
@@ -108,6 +112,7 @@ esp32/tests/test_m207_queue.c
 esp32/tests/test_m207_sim.c
 esp32/tests/test_m207_status.c
 esp32/tests/test_ota_pure.c
+esp32/tests/test_pump_pure.c
 esp32/tests/test_snap_time.c
 esp32/tests/test_tcs_core.c
 esp32/tests/test_tcs_proto.c

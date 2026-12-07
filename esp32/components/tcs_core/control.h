@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include "tcs_proto.h"   /* ALM_* 报警位定义（双端同一份，PC 可编译）*/
+#include "pump_policy.h" /* WP-PUMP：水泵三态策略（PUMP_MODE_* / PUMP_RUNON_MS）*/
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +77,9 @@ typedef struct {
      * 是注入值（人给的常数）→ 卡死判据豁免这一路，生效 / 失效各打一次 W 级日志。
      * 交付档不接（NULL）= 行为不变：真实读数逐位不变满窗口仍然进安全态。*/
     uint8_t (*stuck_exempt)(uint8_t ch);
+    /* WP-PUMP（2026-12-07 用户裁决）：泵输出。ch = 1 / 2；0 = 已写到硬件，-1 = 失败（控制侧如实记 OFF，
+     * 下一拍重试）。可为 NULL：没有泵驱动的装配退化为只记状态。只有 control.c 的 out_pump_ch 调它。*/
+    int  (*pump_set)(uint8_t ch, uint8_t on);
 } control_ops_t;
 
 void  control_init(const control_ops_t *ops);
@@ -91,6 +95,15 @@ uint32_t control_ms_from_us(int64_t us);
 /* 手动直控（UI/网页/CLI 同一入口；SAFE/急停期 TEC 拒绝、风扇拒绝关）*/
 void  control_manual_tec(uint8_t ch, uint8_t on);
 void  control_manual_fan(uint8_t on);
+/* ====== WP-PUMP：双水泵（2026-12-07 用户裁决）======
+ * 每通道三态：PUMP_MODE_AUTO（跟随对应 TEC：TEC 开即开，TEC 关后延停 PUMP_RUNON_MS）/
+ * FORCE_ON / FORCE_OFF。优先级：安全态（SAFE / 态锁存 / 急停）> 强开 > 强关 > 自动。
+ * 安全态两泵强制运行；强制关而对应 TEC 在运行只告警（g_tcs.pump_warn），不停 TEC（用户裁决）。
+ * 模式只在 RAM 里，上电一律自动。ttl_ms = 0 常驻；> 0 到期回自动（console 临时手动用）。*/
+int     control_manual_pump(uint8_t ch, uint8_t mode, uint32_t ttl_ms);
+   /* 返回 0 = 已设置；-1 = 坏通道 / 坏模式；-2 = 安全态拒绝（两泵强制运行，手动不生效）*/
+uint8_t  control_pump_mode(uint8_t ch);    /* 当前模式 PUMP_MODE_*；坏通道返回 0xFF */
+uint8_t  control_pump_warn(void);          /* = g_tcs.pump_warn：bit0 = 泵1 bit1 = 泵2 */
 /* mode 切换通知（param on_mode_change 钩子转发）；退出自动时保持当前输出 */
 void  control_on_mode_change(uint8_t m);
 
@@ -138,11 +151,11 @@ uint32_t control_stuck_max_ms(uint8_t which, uint32_t now_ms);
 #endif
 
 /* 统一命令执行端（网页 WS 与屏幕 0x15 共用一份语义，避免两处 switch 漂移）。
- * 覆盖 cmd 1..9（TEC1/2 开/关、风扇切换、自动/手动、急停、确认）；
- * 返回 0=执行成功，-1=未知命令，-2=被拒绝（SAFE 下的手动执行器命令，或急停/超温锁存期间
- * 切自动）。
+ * 覆盖 cmd 1..9（TEC1/2 开/关、风扇切换、自动/手动、急停、确认）与 cmd 12..17
+ * （WP-PUMP：两路水泵各 自动 / 开 / 关）；返回 0=执行成功，-1=未知命令，-2=被拒绝（SAFE 下的
+ * 手动执行器命令，或急停/超温锁存期间切自动）。
  * 10（保存到模块）依赖 tcs_m207，由调用方处理；11（屏侧观测到超温的停机请求）只给屏链路用，
- * 网页不得下发（websocket.c 只放行 1..10）。
+ * 网页不得下发（websocket.c 只放行 1..10 与 12..17）。
  * _src 版本由调用方说明命令来自哪里（PARAM_SRC_*），改模式与急停时原样带进参数表；
  * 无参版本按"控制台"（台架自测、单测）。*/
 int control_apply_cmd_src(uint8_t cmd, uint8_t src);

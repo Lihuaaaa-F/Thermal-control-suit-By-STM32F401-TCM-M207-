@@ -70,6 +70,7 @@ def run_cl(work, src):
             os.path.join(M207, "m207_proto.c"),
             os.path.join(CORE, "control.c"),
             os.path.join(CORE, "control_manual.c"),
+            os.path.join(CORE, "pump_policy.c"),   # WP-PUMP：control.c 调用它
             os.path.join(CORE, "param_registry.c"),
             os.path.join(CORE, "post_pure.c"),
             os.path.join(ESP, "components", "tcs_link", "proto.c")]

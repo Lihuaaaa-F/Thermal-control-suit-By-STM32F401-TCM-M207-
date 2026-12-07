@@ -20,7 +20,7 @@ int main(void)
         .tc1_act = 22.5f, .tc2_act = 23.5f, .body = 36.8f,
         .tc1_set = 25.0f, .tc2_set = 30.0f,
         .tec1 = 0, .tec2 = 1, .fan = 1, .mode = 1,
-        .alarm = 0x0003, .online = 0x03, .fresh_ms = 1234, .badge = 1, .rfu = 0,
+        .alarm = 0x0003, .online = 0x03, .fresh_ms = 1234, .badge = 1, .pump = 0,
     };
     uint8_t buf[64];
     size_t n = tcs_pl_snapshot(buf, sizeof(buf), &s);
@@ -36,7 +36,7 @@ int main(void)
     CHECK(buf[33] == 0x03 && buf[34] == 0x00, "snap alarm=0x0003 小端");
     CHECK(buf[35] == 0x03, "snap online=3");
     CHECK(buf[36] == 0xD2 && buf[37] == 0x04, "snap fresh_ms=1234 小端");
-    CHECK(buf[38] == 1 && buf[39] == 0, "snap badge/rfu");
+    CHECK(buf[38] == 1 && buf[39] == 0, "snap badge/pump（@39 原为恒 0 的 rfu，现为泵状态字节）");
 
     tcs_snap_pl_t d;
     CHECK(tcs_scan_snapshot(buf, n, &d) == 0, "snap decode ok");
@@ -67,7 +67,7 @@ int main(void)
     CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.ver == 3 && d.tec_dir == 0x21 && d.tec1_v == -823
           && d.tec1_i == 310 && d.tec2_v == TCS_ELEC_V_UNKNOWN && d.tec2_i == TCS_ELEC_I_UNKNOWN,
           "snap (m1) decode tail");
-    CHECK(d.seq == 0x11223344 && d.badge == 1 && d.rfu == 0, "snap (m1) head 40B untouched");
+    CHECK(d.seq == 0x11223344 && d.badge == 1 && d.pump == 0, "snap (m1) head 40B untouched");
     CHECK(tcs_scan_snapshot(buf, 40, &d) == -1, "snap (m1) 40B old length rejected under ver 2");
 
     /* ---- i3（2026-11-26，TCS_PROTO_VER 3；P1-09 / X03-F-08 收口）：末尾再追加 3B。
@@ -80,7 +80,7 @@ int main(void)
     CHECK(buf[49] == 0x02 && buf[50] == 0x01 && buf[51] == 0x02, "snap (i3) tec_cmd@49 tec_act@50 tec_known@51");
     CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.ver == 3 && d.tec_cmd == 0x02 && d.tec_act == 0x01
           && d.tec_known == 0x02, "snap (i3) decode tail");
-    CHECK(d.tec_dir == 0x21 && d.tec1_v == -823 && d.tec1_i == 310 && d.badge == 1 && d.rfu == 0
+    CHECK(d.tec_dir == 0x21 && d.tec1_v == -823 && d.tec1_i == 310 && d.badge == 1 && d.pump == 0
           && d.seq == 0x11223344, "snap (i3) head 49B untouched");
     CHECK(tcs_scan_snapshot(buf, 49, &d) == -1, "snap (i3) 49B (ver-2 length) rejected under ver 3");
     CHECK(tcs_scan_snapshot(buf, 51, &d) == -1, "snap (i3) 51B rejected");
@@ -152,6 +152,45 @@ int main(void)
     mask = 0xFF;
     dn = tcs_pl_delta(db, sizeof(db), mask, &src);
     CHECK(dn == 2 + 4 + 4 + 1 + 1 + 1 + 2 + 4 + 1, "delta 全字段=20");
+
+    /* ====== WP-PUMP（2026-12-07 用户裁决）：泵状态占用 0x20 的原 rfu 字节，线长 / 版本不变 ====== */
+    CHECK(TCS_SNAP_PL_LEN == 52 && TCS_PROTO_VER == 3, "pump: adding the pump byte changes neither length nor version");
+    CHECK(tcs_pump_byte(1, 0, 2, 1, 0x02) == 0x99,
+          "pump byte packing (logical warn bit1 -> wire 0x80)");
+    CHECK(tcs_pump_byte(0, 1, 0, 0, 0x03) == 0xC2, "pump byte packing (both warn bits)");
+    CHECK(tcs_pump_byte(1, 1, 1, 2, 0x01) == 0x67, "pump byte packing (both on, modes 1 / 2, warn bit0: 01|02|04|20|40)");
+    CHECK(tcs_pump_byte(0, 0, 0, 0, 0) == 0x00, "pump byte packing (old controller: all zero)");
+    {
+        tcs_snap_pl_t ps = s;
+        ps.pump = tcs_pump_byte(1, 0, 1, 2, 0x01);
+        n = tcs_pl_snapshot(buf, sizeof(buf), &ps);
+        CHECK(n == 52 && buf[39] == ps.pump && (buf[39] & 0x40) && buf[40] == s.tec_dir,
+              "snap pump@39 (len still 52, m1 tail unchanged, warn bit set)");
+        tcs_snap_pl_t pd;
+        memset(&pd, 0xAA, sizeof pd);
+        CHECK(tcs_scan_snapshot(buf, n, &pd) == 0 && pd.pump == ps.pump, "snap pump roundtrip");
+        CHECK(tcs_pump_on(pd.pump, 1) == 1 && tcs_pump_on(pd.pump, 2) == 0
+              && tcs_pump_mode(pd.pump, 1) == 1 && tcs_pump_mode(pd.pump, 2) == 2
+              && tcs_pump_warn(pd.pump) == 0x01, "pump byte accessors (on / mode / warn)");
+    }
+    /* 0x21：mask bit10，1 字节，排在 bit9 的 8 字节之后 */
+    src.pump = 0x59;
+    mask = (uint16_t)(TCS_D_FAN | TCS_D_PUMP);
+    dn = tcs_pl_delta(db, sizeof(db), mask, &src);
+    CHECK(dn == 2 + 1 + 1 && db[0] == 0x08 && db[1] == 0x04, "delta pump bit: mask 0x0408 LE, 4B");
+    memset(&dd, 0, sizeof(dd));
+    CHECK(tcs_scan_delta(db, dn, &dd, &dmask) == 0 && dmask == mask &&
+          dd.fan == 1 && dd.pump == 0x59, "delta pump roundtrip");
+    CHECK(tcs_scan_delta(db, dn - 1, &dd, &dmask) == -1, "delta pump truncated rejected");
+    {
+        tcs_delta_src_t e;
+        memset(&e, 0, sizeof e);
+        e.badge = 2; e.tec1_v = -823; e.tec1_i = 310; e.tec2_v = -500; e.tec2_i = 120; e.pump = 0x59;
+        uint16_t m3 = (uint16_t)(TCS_D_BADGE | TCS_D_ELEC | TCS_D_PUMP);
+        dn = tcs_pl_delta(db, sizeof(db), m3, &e);
+        CHECK(dn == 2 + 1 + 8 + 1 && db[2] == 2 && db[11] == 0x59,
+              "delta field order: pump byte comes after the 8 electrical bytes");
+    }
 
     /* ====== U 线 W3：0x22 INFO 编解码（设备信息 → 屏的连接页）====== */
     {

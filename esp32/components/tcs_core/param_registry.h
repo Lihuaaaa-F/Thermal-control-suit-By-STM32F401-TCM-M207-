@@ -106,6 +106,13 @@ typedef struct {
     uint8_t  tec_known;           /* P1-09：bit0=TC1 bit1=TC2；1=模块在线、开关状态可信，0=未知。
                                    * control_poll 每拍刷新（取值接口 control_tec_known()）。
                                    * 快照接线（0x20 设备信息）归 l1 批次。*/
+    /* WP-PUMP（2026-12-07 用户裁决，2026-12-07 晚移植到 S 线）：双水泵。只有 control 写（out_pump_ch）。
+     * on = 实际输出（逻辑 1=运行）；mode = 0 自动 / 1 强制开 / 2 强制关（RAM-only，上电回自动）；
+     * warn = bit0=泵1 bit1=泵2：强制关但对应 TEC 在运行（只告警，不拦 TEC）。
+     * 快照里打包成 0x20.pump 一个字节（protocol/tcs_proto.h 的 tcs_pump_byte）。*/
+    uint8_t  pump1_on, pump2_on;
+    uint8_t  pump1_mode, pump2_mode;
+    uint8_t  pump_warn;
 } tcs_state_t;
 
 extern tcs_state_t g_tcs;

@@ -70,6 +70,7 @@ VERIFY_COMMENT_FILES = (
     'esp32/components/tcs_tmp117/tmp117_service.c',
     'esp32/components/tcs_tmp117/tmp117_core.c',     # S-G e2：采样决策逻辑（自 tmp117_service.c 抽出）
     'esp32/components/tcs_fan/fan_service.c',
+    'esp32/components/tcs_pump/pump_service.c',      # WP-PUMP：双水泵 LEDC 驱动（与 fan_service 同源）
     'esp32/main/tcs_console.c',
 )
 

@@ -173,7 +173,8 @@ def run_cl(work, srcs):
              paths.get(CM, os.path.join(CORE, CM)),
              paths.get(LL, os.path.join(CORE, LL)),
              paths.get(PR, os.path.join(CORE, PR)),
-             os.path.join(CORE, "post_pure.c"), os.path.join(LINK, "proto.c")]
+             os.path.join(CORE, "post_pure.c"), os.path.join(LINK, "proto.c"),
+             os.path.join(CORE, "pump_policy.c")]   # WP-PUMP：control.c 调用它
     objs = " ".join('"%s"' % s for s in files)
     incs = " ".join('/I"%s"' % i for i in inc)
     lines = ["@echo off",

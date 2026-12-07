@@ -34,6 +34,7 @@
 #include "m207_service.h"
 #include "tmp117_service.h"
 #include "fan_service.h"
+#include "pump_service.h"   /* WP-PUMP：双水泵驱动（GPIO6/7，低=开，LEDC 25kHz）*/
 #include "control.h"
 #include "control_service.h"
 #include "tcs_console.h"
@@ -223,7 +224,7 @@ static void esp_on_cmd(uint8_t cmd, uint8_t seq)
     if (cmd == TCS_CMD_M207_SAVE) {          /* 10：依赖 tcs_m207，不进 control */
         st = (m207_save_all() >= 0) ? TCS_ACK_OK : TCS_ACK_BUSY;
     } else {
-        /* 1..9 + 11 与网页 WS 走同一份语义（control_apply_cmd_src），避免两处 switch 漂移。
+        /* 1..9 + 11..17 与网页 WS 走同一份语义（control_apply_cmd_src），避免两处 switch 漂移。
          * 来源记"屏幕"：事件日志据此写"屏幕：…"，而不是一律记成网页。*/
         int cr = control_apply_cmd_src(cmd, PARAM_SRC_TOUCH);
         if (cr == -2) {
@@ -353,10 +354,14 @@ void app_main(void)
     svc_note(&svc, SVC_BIT_TMP117, tmp117_service_start());
     /* R1d：风扇（GPIO42 低=开，LEDC 25kHz）。自测含两态电平回读。（M13-F-09，e2 转来：脚是 42 不是 48）*/
     fan_lb_boottest();
-    /* R1e：control FSM 服务（ops→tcs_fan/tcs_m207；核 1 100ms 节拍，每拍控制评估 + 布防步进
+    /* WP-PUMP（2026-12-07 用户裁决）：双水泵 P1=GPIO6（贴身水箱）/ P2=GPIO7（环境水箱），低=开，
+     * 与风扇同一驱动方式。自测只验 OFF 电平，不发开通脉冲（干转保护）。证据=[PUMPLB] */
+    int pump_ok = pump_lb_boottest();
+    /* R1e：control FSM 服务（ops→tcs_fan/tcs_pump/tcs_m207；核 1 100ms 节拍，每拍控制评估 + 布防步进
      * （U 线 E1，原 500ms）+esp_task_wdt 3s 订阅）。console REPL（USB-Serial-JTAG，同口共存）。 */
     control_init(&(control_ops_t){
         .fan_set = fan_set_on,
+        .pump_set = pump_set_on,   /* WP-PUMP：泵输出唯一写点是 control.c 的 out_pump_ch */
         .tec_sw = op_tec_sw,
         .tec_temp = op_tec_temp,
         /* P1-09：接上安全关断通道（i3；此前退化成 tec_sw，模块离线时关断送不到执行器）。*/
@@ -369,17 +374,26 @@ void app_main(void)
         .safety_persist = safety_persist_cb,   /* P0-08：锁存跨复位存活 */
         .safety_load    = safety_state_load,
     });
+    /* WP-PUMP：泵驱动初始化失败 = 没有水流能力，TEC 不能继续跑——直接急停锁存（持久化，需人工确认）。*/
+    if (pump_ok != 0) {
+        ESP_LOGE(TAG, "pump init FAILED -> fail-safe (estop + TEC off)");
+        tcs_emergency_stop();
+        (void)m207_tec(1, 0);
+        (void)m207_tec(2, 0);
+    }
     /* R1 修复 M09-F-10 / N-01：任务创建失败必须可见，且必须 fail-safe——
      * 没有控制任务就没有闭环与执行器门控，继续跑等于"加热无人监管"。*/
     esp_err_t csr = control_service_start();
     svc_note(&svc, SVC_BIT_CTRL, (int)csr);
     if (csr != ESP_OK) {
-        ESP_LOGE(TAG, "control_service_start FAILED (%s) -> fail-safe (estop + TEC off + fan on)",
+        ESP_LOGE(TAG, "control_service_start FAILED (%s) -> fail-safe (estop + TEC off + fan/pump on)",
                  esp_err_to_name(csr));
         tcs_emergency_stop();
         (void)m207_tec(1, 0);
         (void)m207_tec(2, 0);
         fan_set_on(1);
+        pump_set_on(1, 1);           /* WP-PUMP：没有控制任务时两泵保持运行（与安全态一致）*/
+        pump_set_on(2, 1);
     }
     /* X04-F-07：上电时 NVS 读失败 / 镜像校验不过 → ALM_EEPROM（屏端与网页都有现成文案"参数校验失败"）。
      * 必须放在 control_init 之后：它会把报警位清零。首次上电不算。*/

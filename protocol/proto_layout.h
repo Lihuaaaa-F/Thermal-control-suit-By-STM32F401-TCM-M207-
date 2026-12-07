@@ -47,7 +47,9 @@ TCS_LAYOUT_ASSERT("off snap.tec_cmd",  offsetof(tcs_snap_pl_t, tec_cmd) == 54);
 TCS_LAYOUT_ASSERT("off snap.tec_act",  offsetof(tcs_snap_pl_t, tec_act) == 55);
 TCS_LAYOUT_ASSERT("off snap.tec_known", offsetof(tcs_snap_pl_t, tec_known) == 56);
 TCS_LAYOUT_ASSERT("off delta.tec_dir", offsetof(tcs_delta_src_t, tec_dir) == 18);
+TCS_LAYOUT_ASSERT("off delta.pump",    offsetof(tcs_delta_src_t, pump) == 19);
 TCS_LAYOUT_ASSERT("off delta.tec1_v",  offsetof(tcs_delta_src_t, tec1_v) == 20);
+TCS_LAYOUT_ASSERT("off snap.pump",     offsetof(tcs_snap_pl_t, pump) == 43);
 TCS_LAYOUT_ASSERT("off reg.id",        offsetof(tcs_reg_entry_t, id) == 2);
 TCS_LAYOUT_ASSERT("off reg.key",       offsetof(tcs_reg_entry_t, key) == 20);
 

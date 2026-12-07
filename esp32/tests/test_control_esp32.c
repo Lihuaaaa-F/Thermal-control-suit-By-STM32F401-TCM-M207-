@@ -35,6 +35,14 @@ static void stub_fan(uint8_t on)        { fan_calls++; last_fan = on; }
 static int tec_on_calls;                               /* X06-F-03：到过执行器的"开"次数 */
 static void stub_tec(uint8_t ch, uint8_t on)  { tec_calls++; last_tec_ch = ch; last_tec_on = on; if (on) tec_on_calls++; }
 static int stub_temp(uint8_t ch, float v)     { temp_calls++; last_temp_ch = ch; last_temp_v = v; return temp_fail; }
+/* WP-PUMP 用：泵输出桩。pump_fail = 1 时模拟"驱动没写进去"（回 -1，控制侧不得记成已运行）*/
+static int pump_calls, pump_fail;
+static uint8_t last_pump_ch, last_pump_on;
+static int stub_pump(uint8_t ch, uint8_t on)
+{
+    pump_calls++; last_pump_ch = ch; last_pump_on = on;
+    return pump_fail ? -1 : 0;
+}
 /* 2026-11-28：落盘回调里拍下"此刻已经发出过多少条 tec 命令"——判定关断是否先于落盘 */
 static void persist_order_cb(uint8_t latch)   { (void)latch; g_persist_tec_calls = tec_calls; g_persist_calls++; }
 static uint8_t lanes_busy_cb(void)             { return g_lanes_busy ? 0u : 1u; }
@@ -82,6 +90,8 @@ static void reset_stubs(void)
     fan_calls = tec_calls = temp_calls = 0;
     force_calls = 0;
     tec_on_calls = 0;
+    pump_calls = 0;
+    pump_fail = 0;
 }
 
 /* 推进 500ms 评估节拍 */
@@ -100,7 +110,8 @@ static int s_flick;
 static void enter_auto_healthy(void)
 {
     control_init(&(control_ops_t){
-        .fan_set = stub_fan, .tec_sw = stub_tec, .tec_temp = stub_temp, .on_state = 0,
+        .fan_set = stub_fan, .pump_set = stub_pump,
+        .tec_sw = stub_tec, .tec_temp = stub_temp, .on_state = 0,
     });
     param_registry_init(&(param_hooks_t){0});
     set_armed(1);                                      /* H6：布防=完整 FMEA */
@@ -2125,6 +2136,157 @@ int main(void)
         nv_run(3500u);
         CHECK(nv_img_mode() == 0, "R7-02e the dirty 'manual' is retried and lands once NVS works again");
     }
+
+    /* ====== WP-PUMP（2026-12-07 用户裁决）：双泵三态 + TEC 联动 + 安全态强制开 ======
+     * 策略本体（pump_policy.c）由 test_pump_pure.c 逐条覆盖；这里验的是接线：
+     * 泵跟随 TEC 输出的唯一收敛点（out_tec_sw_ex）、延停从控制节拍起算、命令入口（cmd 12..17）、
+     * 安全态强制开与拒绝、驱动写失败的如实记账与重试、上电恢复锁存。*/
+    enter_auto_healthy();
+    reset_stubs();
+    g_tcs.body_temp = 37.0f;                    /* 带内：IDLE，TEC 全关 */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0 && control_pump_mode(1) == PUMP_MODE_AUTO
+          && control_pump_mode(2) == PUMP_MODE_AUTO && control_pump_warn() == 0,
+          "pump: boot default = both off, both AUTO, no warning");
+    g_tcs.body_temp = 37.7f + 0.001f;           /* >37.7 进制冷（边界向量与上面同口径）*/
+    tick();                                    /* COOL：TC1 开 */
+    CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "pump setup: auto COOL turns TEC1 on");
+    CHECK(g_tcs.pump1_on == 1 && last_pump_ch == 1 && last_pump_on == 1,
+          "pump1 is switched on by the same step that switches TEC1 on");
+    CHECK(g_tcs.pump2_on == 0 && pump_calls == 1, "pump2 stays off; exactly one pump write so far");
+
+    /* TEC 关 → 泵延停 30 s。延停从"TEC 关之后的第一个控制节拍"起算（泵策略在拍首，先于状态机）*/
+    g_tcs.body_temp = 37.0f;
+    tick();                                    /* 退制冷：TC1 关。本拍的 pump_tick 跑在状态机之前 */
+    CHECK(g_tcs.tec1_on == 0 && g_tcs.pump1_on == 1, "pump1 keeps running right after TEC1 switches off");
+    for (int i = 0; i < 59; i++) tick();       /* 起算后 29.0 s */
+    CHECK(g_tcs.pump1_on == 1, "pump1 still running 29.0 s into the lag");
+    tick();                                    /* 29.5 s */
+    CHECK(g_tcs.pump1_on == 1, "pump1 still running at 29.5 s (lag not complete)");
+    tick();                                    /* 30.0 s */
+    CHECK(g_tcs.pump1_on == 0 && last_pump_on == 0, "pump1 stops once the 30 s lag is over");
+
+    /* 强制关 + TEC 运行 → 泵关 + 告警（不停 TEC，用户裁决）；回自动 → 恢复、告警清 */
+    g_tcs.body_temp = 37.7f + 0.001f;
+    tick();                                    /* IDLE → COOL：TC1 开，泵随之开 */
+    CHECK(control_state() == CTRL_COOL && g_tcs.pump1_on == 1, "pump setup: COOL again, pump1 on");
+    CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == 0 && control_pump_mode(1) == PUMP_MODE_OFF,
+          "cmd 14 (pump1 force off) accepted");
+    tick();
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.tec1_on == 1,
+          "force off stops pump1 but leaves TEC1 running (user ruling)");
+    CHECK(control_pump_warn() == 0x01, "force off while TEC1 runs raises the pump1 warning");
+    CHECK(control_apply_cmd(TCS_CMD_P1_AUTO) == 0, "cmd 12 (pump1 auto) accepted");
+    tick();
+    CHECK(g_tcs.pump1_on == 1 && control_pump_warn() == 0, "auto resumes pump1 and clears the warning");
+
+    /* 强制开：TEC 关着也开；回自动后按延停停 */
+    g_tcs.body_temp = 37.0f;
+    tick();                                    /* COOL → IDLE：TC1 关 */
+    CHECK(g_tcs.tec1_on == 0, "pump setup: TEC1 off");
+    CHECK(control_apply_cmd(TCS_CMD_P1_ON) == 0 && g_tcs.pump1_mode == PUMP_MODE_ON,
+          "cmd 13 (pump1 force on) accepted");
+    tick();
+    CHECK(g_tcs.pump1_on == 1 && control_pump_warn() == 0, "force on runs pump1 with TEC1 off, no warning");
+    (void)control_apply_cmd(TCS_CMD_P1_AUTO);
+    for (int i = 0; i < 62; i++) tick();
+    CHECK(g_tcs.pump1_on == 0, "back to auto with TEC1 off: pump1 stops at the end of the lag");
+
+    /* 手动模式：旧命令路径开 TEC2 → 泵 2 立即开（同一个收敛点）；TEC 关后延停 */
+    (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+    reset_stubs();
+    control_manual_tec(2, 1);
+    control_tec_echo_set(2, 1);                /* 模块回显：确实开着 */
+    CHECK(g_tcs.tec2_on == 1 && g_tcs.pump2_on == 1 && last_pump_ch == 2 && last_pump_on == 1,
+          "manual TEC2 on switches pump2 on in the same call");
+    control_manual_tec(2, 0);
+    control_tec_echo_set(2, 0);
+    CHECK(g_tcs.tec2_on == 0 && g_tcs.pump2_on == 1, "manual TEC2 off: pump2 keeps running (lag)");
+    CHECK(control_apply_cmd(TCS_CMD_P2_OFF) == 0, "cmd 17 (pump2 force off) accepted");
+    tick();
+    CHECK(g_tcs.pump2_on == 0 && control_pump_warn() == 0,
+          "pump2 force off with TEC2 stopped: no warning");
+    CHECK(control_manual_pump(3, PUMP_MODE_ON, 0) == -1 && control_manual_pump(1, 7, 0) == -1,
+          "bad channel / bad mode rejected");
+    CHECK(control_pump_mode(3) == 0xFF, "bad channel reads 0xFF");
+    CHECK(control_apply_cmd(TCS_CMD_P2_AUTO) == 0 && control_apply_cmd(TCS_CMD_P2_ON) == 0,
+          "cmd 15 / 16 (pump2 auto / on) accepted");
+    CHECK(control_apply_cmd(TCS_CMD_P2_AUTO) == 0 && control_pump_mode(2) == PUMP_MODE_AUTO
+          && control_pump_mode(1) == PUMP_MODE_AUTO,
+          "pump setup: both pumps back in AUTO before the estop (so that 'stops after the lag' is meaningful)");
+
+    /* 急停：两泵强制运行；命令与手动入口都被拒（-2 → 屏 / 网页收到 BUSY）*/
+    tcs_emergency_stop();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
+          "estop forces both pumps on");
+    CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == -2 && control_apply_cmd(TCS_CMD_P2_AUTO) == -2,
+          "SAFE rejects the pump commands");
+    CHECK(control_manual_pump(1, PUMP_MODE_OFF, 0) == -2, "SAFE rejects the manual pump call");
+    poll100();
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1, "pumps stay on while SAFE is latched");
+    /* 确认解除：状态机在下一拍才离开 SAFE。输出全关，但两泵"仍在转"→ 自动模式从这一拍起算延停，不立即停 */
+    tcs_alarm_ack();
+    poll100();
+    CHECK(control_state() != CTRL_SAFE && control_safety_latched() == 0, "pump setup: ack leaves SAFE");
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0,
+          "after SAFE: TEC off, pumps keep running (the lag starts now)");
+    for (int i = 0; i < 310; i++) poll100();    /* 31 s */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "after SAFE: both pumps stop at the end of the lag");
+
+    /* 通信类故障进的安全态（不是急停）同样强制开 */
+    enter_auto_healthy();
+    reset_stubs();
+    g_tcs.body_temp = 37.0f;
+    g_tcs.body_sensor_ok = 0;
+    tick();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
+          "sensor-loss SAFE also forces both pumps on");
+
+    /* TTL：到点回自动（console 临时手动用的口径）；回自动后走延停，不突停 */
+    enter_auto_healthy();
+    reset_stubs();
+    g_tcs.body_temp = 37.0f;                    /* 带内：IDLE */
+    tick();                                    /* 同步策略时钟（TEC 全关，泵全停）*/
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "pump setup: both pumps off before the TTL case");
+    CHECK(control_manual_pump(1, PUMP_MODE_ON, 1000) == 0 && control_pump_mode(1) == PUMP_MODE_ON,
+          "pump1 force on with a 1 s TTL");
+    tick();
+    CHECK(g_tcs.pump1_on == 1 && control_pump_mode(1) == PUMP_MODE_ON, "within the TTL: pump1 forced on");
+    tick();                                    /* 距设置已过 1.0 s */
+    CHECK(control_pump_mode(1) == PUMP_MODE_AUTO && g_tcs.pump1_mode == PUMP_MODE_AUTO,
+          "TTL over: mode back to AUTO");
+    CHECK(g_tcs.pump1_on == 1, "TTL over: pump1 keeps running through the lag");
+
+    /* 驱动写失败：如实记 OFF、请求保留、下一拍重试；驱动恢复后补上 */
+    enter_auto_healthy();
+    reset_stubs();
+    g_tcs.body_temp = 37.0f;                    /* 带内：IDLE */
+    pump_fail = 1;
+    CHECK(control_manual_pump(2, PUMP_MODE_ON, 0) == 0, "pump2 force on requested while the driver fails");
+    tick();
+    CHECK(g_tcs.pump2_on == 0 && control_pump_mode(2) == PUMP_MODE_ON && pump_calls == 1,
+          "write failure: state says OFF, the request is kept, the driver was called");
+    tick();
+    CHECK(pump_calls == 2 && g_tcs.pump2_on == 0, "write failure: retried on the next tick");
+    pump_fail = 0;
+    tick();
+    CHECK(g_tcs.pump2_on == 1 && pump_calls == 3, "driver back: pump2 switches on");
+    (void)control_apply_cmd(TCS_CMD_P2_AUTO);
+    for (int i = 0; i < 62; i++) tick();
+    CHECK(g_tcs.pump2_on == 0, "pump2 back to auto: off at the end of the lag");
+
+    /* 上电读回急停锁存 → SAFE：第一个控制节拍就把两泵与风扇一起强制开 */
+    control_init(&(control_ops_t){
+        .fan_set = stub_fan, .pump_set = stub_pump,
+        .tec_sw = stub_tec, .tec_temp = stub_temp,
+        .on_state = 0, .safety_persist = persist_cb, .safety_load = load_cb,
+    });
+    param_registry_init(&(param_hooks_t){0});
+    reset_stubs();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0,
+          "boot with a stored estop latch: SAFE at once, pumps still OFF before the first tick");
+    poll100();
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && last_fan == 1,
+          "boot with a stored estop latch: first tick forces fan and both pumps on");
 
     printf("test_control: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

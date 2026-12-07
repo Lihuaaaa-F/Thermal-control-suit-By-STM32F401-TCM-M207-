@@ -222,6 +222,15 @@ static inline int tcs_rx_verdict(uint8_t mt_wire, uint8_t self,
 #define TCS_CMD_M207_SAVE     10   /* P3：保存到模块（R5 接 M207 `!` 传输）*/
 #define TCS_CMD_OVERTEMP_STOP 11   /* R2-N-01：屏侧观测到超温 → 请求对端停机（**不是**急停：
                                     * 不置 ESTOP 锁存、不改手动模式，只锁 OVERTEMP 并关 TCSW）*/
+/* WP-PUMP（2026-12-07 用户裁决）：双水泵三态手动。载荷仍 1B，命令码只增不改。
+ * 12..17 屏（模式页"水泵"标签）与网页都发；安全态下 12..17 一律回 BUSY（两泵强制运行）。
+ * 协议版本不递增：0x20 的线长不变，泵状态占用原 rfu 字节（见 tcs_snap_pl_t.pump）。*/
+#define TCS_CMD_P1_AUTO       12   /* 泵1 回到自动（跟随 TEC1：TEC 开即开，TEC 关后延停 30s）*/
+#define TCS_CMD_P1_ON         13   /* 泵1 强制开 */
+#define TCS_CMD_P1_OFF        14   /* 泵1 强制关（TEC1 在运行则告警，不拦 TEC）*/
+#define TCS_CMD_P2_AUTO       15   /* 泵2 回到自动（跟随 TEC2）*/
+#define TCS_CMD_P2_ON         16   /* 泵2 强制开 */
+#define TCS_CMD_P2_OFF        17   /* 泵2 强制关（TEC2 在运行则告警，不拦 TEC）*/
 
 /* TCS_ACK status */
 #define TCS_ACK_OK             0
@@ -504,7 +513,10 @@ typedef struct {
     uint8_t  online;     /* TCS_ONLINE_* 位或 */
     uint16_t fresh_ms;   /* M207 温度缓存龄 ms（0xFFFF=未知/离线）*/
     uint8_t  badge;      /* 布防角标 0/1/2（post_arm_t）*/
-    uint8_t  rfu;
+    uint8_t  pump;       /* WP-PUMP（2026-12-07）：原 rfu（恒 0）。bit0=p1_on bit1=p2_on
+                          * bit2-3=p1_mode bit4-5=p2_mode bit6=p1_warn bit7=p2_warn
+                          * （mode：0 自动 1 强制开 2 强制关）。打包见 tcs_pump_byte。
+                          * 旧屏忽略这一字节；旧主控发 0 = 两泵停止 / 自动。线长与版本都不变。*/
     /* ---- m1"模式"页（2026-11-26）：末尾追加 9B。TCS_PROTO_VER 2 ---- */
     uint8_t  tec_dir;    /* 输出方向：低半字节第一路、高半字节第二路，取值 TCS_TEC_DIR_* */
     int16_t  tec1_v;     /* TEC1 实际输出电压，0.01 V（制热为负）；TCS_ELEC_V_UNKNOWN = 未知 */
@@ -573,14 +585,60 @@ static inline uint16_t tcs_elec_pack_i(float amp)
 /* m1"模式"页（2026-11-26）：mask 的高 8 位 */
 #define TCS_D_TEC_DIR  (1u << 8)   /* 1B：两路输出方向（半字节编码同 0x20.tec_dir）*/
 #define TCS_D_ELEC     (1u << 9)   /* 8B：tec1_v(i16) tec1_i(u16) tec2_v(i16) tec2_i(u16) */
+/* WP-PUMP（2026-12-07）：mask bit10，1B，位定义同 0x20.pump。字段排在 bit9 的 8 字节之后 */
+#define TCS_D_PUMP     (1u << 10)
+
+/* 泵控制模式码（与 esp32 pump_policy.h 的 PUMP_MODE_* 同构；屏端 / 主控共用唯一源）*/
+#define TCS_PUMP_MODE_AUTO  0u
+#define TCS_PUMP_MODE_ON    1u
+#define TCS_PUMP_MODE_OFF   2u
+
+/* 泵状态字节（0x20.pump / 0x21 的 TCS_D_PUMP 字段）的位定义 */
+#define TCS_PUMP_P1_ON      0x01u
+#define TCS_PUMP_P2_ON      0x02u
+#define TCS_PUMP_P1_MODE_S  2u
+#define TCS_PUMP_P2_MODE_S  4u
+#define TCS_PUMP_P1_WARN    0x40u
+#define TCS_PUMP_P2_WARN    0x80u
+
+/* 打包泵状态字节。warn 是逻辑位：bit0=泵1 告警、bit1=泵2 告警；这里映射到字节的 bit6 / bit7。
+ * （2026-12-07 自查：首版直接 &0x40/0x80，控制层传 1/2 时告警在线上永远丢。）*/
+static inline uint8_t tcs_pump_byte(uint8_t p1_on, uint8_t p2_on,
+                                    uint8_t p1_mode, uint8_t p2_mode,
+                                    uint8_t warn)
+{
+    return (uint8_t)((p1_on ? TCS_PUMP_P1_ON : 0u) |
+                     (p2_on ? TCS_PUMP_P2_ON : 0u) |
+                     ((uint8_t)((p1_mode & 3u) << TCS_PUMP_P1_MODE_S)) |
+                     ((uint8_t)((p2_mode & 3u) << TCS_PUMP_P2_MODE_S)) |
+                     ((warn & 0x01u) ? TCS_PUMP_P1_WARN : 0u) |
+                     ((warn & 0x02u) ? TCS_PUMP_P2_WARN : 0u));
+}
+/* 取某一路：on / mode / warn。ch = 1 / 2 */
+static inline uint8_t tcs_pump_on(uint8_t pump, int ch)
+{
+    return (uint8_t)((ch == 1) ? (pump & TCS_PUMP_P1_ON) : ((pump & TCS_PUMP_P2_ON) ? 1u : 0u));
+}
+static inline uint8_t tcs_pump_mode(uint8_t pump, int ch)
+{
+    return (uint8_t)((ch == 1) ? ((pump >> TCS_PUMP_P1_MODE_S) & 3u)
+                               : ((pump >> TCS_PUMP_P2_MODE_S) & 3u));
+}
+/* 逻辑告警位：bit0 = 泵1、bit1 = 泵2（与 g_tcs.pump_warn 同构）*/
+static inline uint8_t tcs_pump_warn(uint8_t pump)
+{
+    return (uint8_t)(((pump & TCS_PUMP_P1_WARN) ? 1u : 0u) |
+                     ((pump & TCS_PUMP_P2_WARN) ? 2u : 0u));
+}
 
 typedef struct {             /* 全量源值；编码按 mask 摘取，解码只填 mask 内字段 */
     float    tc1_set, tc2_set, body;
     uint8_t  tec;        /* bit0=tec1 bit1=tec2 */
     uint8_t  fan, mode, badge;
     uint16_t alarm;
-    /* m1"模式"页 */
+    /* m1"模式"页 + WP-PUMP（pump 占 tec_dir 后的 1B 对齐空位，不增结构体大小）*/
     uint8_t  tec_dir;
+    uint8_t  pump;       /* WP-PUMP：泵状态打包字节（tcs_pump_byte）*/
     int16_t  tec1_v, tec2_v;
     uint16_t tec1_i, tec2_i;
 } tcs_delta_src_t;
@@ -602,7 +660,7 @@ static inline size_t tcs_pl_snapshot(uint8_t *out, size_t cap, const tcs_snap_pl
     out[o++] = s->online;
     tcs_put_u16(&out[o], s->fresh_ms); o += 2;
     out[o++] = s->badge;
-    out[o++] = s->rfu;
+    out[o++] = s->pump;
     /* m1"模式"页（末尾追加）*/
     out[o++] = s->tec_dir;
     tcs_put_i16(&out[o], s->tec1_v); o += 2;
@@ -633,7 +691,7 @@ static inline int tcs_scan_snapshot(const uint8_t *pl, size_t len, tcs_snap_pl_t
     s->online = pl[o++];
     s->fresh_ms = tcs_get_u16(&pl[o]); o += 2;
     s->badge = pl[o++];
-    s->rfu = pl[o++];
+    s->pump = pl[o++];
     /* m1"模式"页（末尾追加；长度不够在函数开头就已拒绝）*/
     s->tec_dir = pl[o++];
     s->tec1_v = tcs_get_i16(&pl[o]); o += 2;
@@ -661,6 +719,7 @@ static inline size_t tcs_pl_delta(uint8_t *out, size_t cap, uint16_t mask,
     if (mask & TCS_D_BADGE)   need += 1;
     if (mask & TCS_D_TEC_DIR) need += 1;
     if (mask & TCS_D_ELEC)    need += 8;
+    if (mask & TCS_D_PUMP)    need += 1;
     if (cap < need) return 0;
     size_t o = 0;
     tcs_put_u16(&out[o], mask); o += 2;
@@ -680,6 +739,8 @@ static inline size_t tcs_pl_delta(uint8_t *out, size_t cap, uint16_t mask,
         tcs_put_i16(&out[o], d->tec2_v); o += 2;
         tcs_put_u16(&out[o], d->tec2_i); o += 2;
     }
+    /* WP-PUMP：mask 位序在 bit9 之后，字段也排在最后 */
+    if (mask & TCS_D_PUMP)    { out[o++] = d->pump; }
     return o;
 }
 
@@ -705,6 +766,8 @@ static inline int tcs_scan_delta(const uint8_t *pl, size_t len, tcs_delta_src_t 
         d->tec2_v = tcs_get_i16(&pl[o]); o += 2;
         d->tec2_i = tcs_get_u16(&pl[o]); o += 2;
     }
+    /* WP-PUMP：bit10 的 1 字节排在最后 */
+    if (mask & TCS_D_PUMP)    { if (len < o+1) return -1; d->pump = pl[o++]; }
     *mask_out = mask;
     return 0;
 }

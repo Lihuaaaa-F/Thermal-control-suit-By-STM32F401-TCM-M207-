@@ -14,6 +14,8 @@
   C 诊断页字符集：`tui_charset_data.h` 的 7 组码点非空，且 24/32 两链覆盖全部 UI 字面量。
   D 字形度量（U 线 S1）：24/32px 字表的 ASCII/符号必须保持比例步进——重生成字库后忘跑
     `tools/font_metrics_patch.py` 会退回全角等宽（屏上出现 `5 . 0`），这里直接拦下。
+  E 点阵口径（U4，2026-11-27）：四张 24/32px 表必须是 `tools/regen_font_cells.py` 的产物
+    （加高格 + 4bpp 抗锯齿）。用旧口径重生成过的表在这里判红。
 
 退出码 0=PASS 1=FAIL（可直接入 run_all/nightly）。
 """
@@ -202,14 +204,43 @@ def main():
             fails.append(("D", ["font_metrics_patch.py --check 异常退出（rc=%d）：%s"
                                 % (r.returncode, (r.stderr or r.stdout).strip()[-300:])]))
 
+    # E 点阵口径（U4，2026-11-27）：四张 24/32px 表必须是 tools/regen_font_cells.py 的产物
+    # （加高格 + 4bpp 抗锯齿）。2026-12-07 踩过：用旧的 regen_ext_fonts.py 口径重生成 ext 表，
+    # 覆盖率、度量、诊断字符集三项门禁全绿，屏上扩展字的笔画却全变了样。
+    for name, px in (("tcs_font_lv24", 24), ("tcs_font_lv_ext", 24),
+                     ("tcs_font_lv32", 32), ("tcs_font_lv_ext32", 32)):
+        f = FONTS / (name + ".c")
+        probs = cell_format_problems(f.read_text(encoding="utf-8", errors="ignore"), px) if f.exists() \
+            else ["文件不存在"]
+        print(f"[E] {name}（{px}px）：{'口径正确' if not probs else '；'.join(probs)}")
+        if probs:
+            fails.append(("E", ["%s 不是 regen_font_cells.py 的产物（%s）：补码表后重跑 "
+                                "python tools/regen_ext_fonts.py（内部会接着跑 regen_font_cells.py 与 "
+                                "font_metrics_patch.py）" % (name, "；".join(probs))]))
+
     print()
     if fails:
         print("FONT_AUDIT_LVGL: FAIL")
         for k, v in fails:
             print("  -", k, v)
         return 1
-    print("FONT_AUDIT_LVGL: PASS — 字面量全覆盖，三档无 fallback 字体白名单齐全，字形度量为比例步进")
+    print("FONT_AUDIT_LVGL: PASS — 字面量全覆盖，三档无 fallback 字体白名单齐全，字形度量为比例步进，"
+          "四张 24/32px 表为 regen_font_cells 口径")
     return 0
+
+
+def cell_format_problems(text: str, px: int):
+    """24/32px 点阵表的口径核对：4bpp、加高格的行高、由 regen_font_cells.py 生成。返回问题列表（空 = 正确）。"""
+    probs = []
+    want_h = {24: 28, 32: 38}[px]
+    if not re.search(r"\.bpp\s*=\s*4\s*,", text):
+        probs.append("不是 4bpp 抗锯齿")
+    if not re.search(r"\.line_height\s*=\s*%d\s*," % want_h, text):
+        m = re.search(r"\.line_height\s*=\s*(\d+)\s*,", text)
+        probs.append("line_height=%s（应为 %d）" % (m.group(1) if m else "?", want_h))
+    if "tools/regen_font_cells.py 生成" not in text:
+        probs.append("头注释不是 regen_font_cells.py")
+    return probs
 
 
 if __name__ == "__main__":

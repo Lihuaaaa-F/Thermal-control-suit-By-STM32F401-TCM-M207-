@@ -2,10 +2,11 @@
 # -*- coding: utf-8 -*-
 """regen_ext_fonts.py — 把固件 UI 新增文案补进 ext24（LVGL 24px 扩展字库）
 
-背景：`tcs_lvgl/tools/gen_font_ext.py` 只扫模拟器 `app/` 源码，固件 `project_tcs/App/lvgl_ui/*.c`
-新增的中文文案（如本轮的 tui_diag 诊断页）不会进字库 → 上屏豆腐块。
-本脚本用同一套渲染口径（msyh.ttc / anchor=mm / 24×24 / 1bpp 行优先 MSB 左）重生成
-`App/lvgl_ui/fonts/tcs_font_lv_ext.c` 与 `tcs_font_lv_ext_cp.txt`。
+本脚本负责两件事：
+  1. 扫 UI 字面量，把链上缺的字符补进 `App/lvgl_ui/fonts/tcs_font_lv_ext_cp.txt`（码表）；
+  2. 按**现行点阵口径**重生成四张 24/32px 表：接着调用 tools/regen_font_cells.py
+     （U4，2026-11-27：26×28 / 34×38 加高格、4bpp 抗锯齿）与 tools/font_metrics_patch.py。
+中间按旧口径（msyh.ttc / anchor=mm / 24×24 / 1bpp）写出的 ext 表只是过渡产物，会被第 2 步覆盖。
 
 用法：python tools/regen_ext_fonts.py [--dry]
 """
@@ -105,12 +106,22 @@ def main():
                  len(cps) * len(glyphs[0]))
     (FONTS / "tcs_font_lv_ext_cp.txt").write_text(
         "\n".join("%04X" % c for c in cps) + "\n", encoding="utf-8")
-    print(f"[regen] ext24 重生成：{len(cps)} 字（新增 {len(missing)}）")
+    print(f"[regen] ext24 码表：{len(cps)} 字（新增 {len(missing)}）")
+    # U4（2026-11-27）起，现行点阵口径是 tools/regen_font_cells.py（26×28 格、4bpp 抗锯齿、
+    # line_height 28）；上面 emit_lv_font 写出的 24×24 / 1bpp 表是 U4 之前的旧口径，不能留在仓库里。
+    # 2026-12-07 踩过：只跑到这里就停，整张 ext 表被旧口径覆盖，屏上扩展字的笔画全变了样
+    # （真机帧与 S 线基线逐像素比对才看出来；font_audit 当时不查点阵口径）。
+    # 所以这里接着用现行口径重生成四张表（没改码表的表逐字节不变），再打度量补丁。
+    r = subprocess.run([sys.executable, str(FIRMWARE / "tools" / "regen_font_cells.py")],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    sys.stdout.write(r.stdout)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr)
+        raise SystemExit("[regen] regen_font_cells.py 失败（rc=%d），字表处于混合口径，不要提交" % r.returncode)
     # U 线 S1：新生成的是全角等宽表，接着跑度量补丁，否则其中的 ASCII/符号会被撑开。
     # 补丁失败必须让本脚本也失败：不然会留下一张没打补丁的字表，还报"重生成成功"。
-    r = subprocess.run([sys.executable, str(FIRMWARE / "tools" / "font_metrics_patch.py"),
-                        "tcs_font_lv_ext.c"], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace")
+    r = subprocess.run([sys.executable, str(FIRMWARE / "tools" / "font_metrics_patch.py")],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     sys.stdout.write(r.stdout)
     if r.returncode != 0:
         sys.stderr.write(r.stderr)

@@ -4,11 +4,12 @@
  * 这里验 ui_model.c 里为它们新加的判定（不依赖 LVGL），画在 tui_p0.c / tui_p4_mode.c：
  *   - 主页：ui_home_state 带出两路泵的实际输出与强关告警；主控不在时归零（页面画"泵？"）；差分位 UI_H_PUMP；
  *   - 模式页"水泵"标签页：ui_pump_state（输出 / 设置 / 告警 / 安全态）、三个键的高亮跟主控回读的设置、
- *     状态文字、点了能不能发（链路 / 安全态；不看温控是手动还是自动）、点了之后等主控回读的确认；
+ *     状态文字、点了能不能发（链路；急停 / 超温一定拦，模块 / 探头 / 体温报警交给主控裁决；不看温控是手动
+ *     还是自动）、点了之后等主控回读的确认；
  *   - 横幅：TEC 在转而泵被强制关 = 红底、只提示不确认、排在急停 / 超温之后、压过会自己好的通信类。
  *
  * 用法：由 tests/run_all.sh 末尾的 ui_pump 一行编译运行。
- * 判别性：tests/mutation_ui_model.py 的 P01–P10 逐个把这些判定改坏，本文件必须变红。
+ * 判别性：tests/mutation_ui_model.py 的 P01–P25 逐个把这些判定改坏，本文件必须变红。
  */
 #include <stdio.h>
 #include <string.h>
@@ -103,22 +104,32 @@ int main(void)
     CHECK(ps.mode[0] == UI_PUMP_OFF && ps.mode[1] == UI_PUMP_ON, "pump page: setting per channel (nibble order)");
     CHECK(ps.warn[0] == 1 && ps.warn[1] == 0, "pump page: force-off warning per channel");
 
-    /* 安全态的口径与 TEC 方向键一致（急停 / 超温 / 模块 / 探头 / 体温）*/
+    /* 安全态的口径与 TEC 方向键一致（急停 / 超温 / 模块 / 探头 / 体温）。
+     * 其中"主控一定在安全态、一定拒绝泵设置"的只有急停 / 超温（trip：不受布防影响）；
+     * 模块 / 探头 / 体温三位未布防时只置位、主控并不在安全态——台架上不接 M207 就是这样，泵照样可以操作。
+     * 2026-12-08 真机帧发现并改正：原先五位一起当成一定在安全态，不接模块的台架上泵键点不动 */
     {
         const uint16_t safe_bits[] = { ALM_ESTOP, ALM_OVERTEMP, ALM_M207, ALM_SENSOR_OPEN, ALM_BODY_SENSOR };
-        uint8_t all = 1;
+        uint8_t all = 1, trip_first_two = 1, trip_others = 0;
         for (int i = 0; i < 5; i++) {
             in.alarm = safe_bits[i];
             ui_pump_state(&in, &lv, &ps);
             if (!ps.safe) all = 0;
+            if (i < 2) { if (!ps.trip) trip_first_two = 0; }
+            else       { if ( ps.trip) trip_others = 1; }
         }
         CHECK(all, "pump page: every safety alarm puts the page in SAFE (master forces both pumps on)");
+        CHECK(trip_first_two, "pump page: estop / overtemp are a certain SAFE (trip) whatever the arming");
+        CHECK(!trip_others, "pump page: module / probe / body alarms alone are not a certain SAFE (unarmed bench)");
         in.alarm = ALM_EEPROM;
         ui_pump_state(&in, &lv, &ps);
-        CHECK(ps.safe == 0, "pump page: the EEPROM hint bit is not a SAFE state");
+        CHECK(ps.safe == 0 && ps.trip == 0, "pump page: the EEPROM hint bit is not a SAFE state");
         in.alarm = ALM_SERVICE;
         ui_pump_state(&in, &lv, &ps);
-        CHECK(ps.safe == 0, "pump page: ALM_SERVICE alone is not a SAFE state");
+        CHECK(ps.safe == 0 && ps.trip == 0, "pump page: ALM_SERVICE alone is not a SAFE state");
+        in.alarm = (uint16_t)(ALM_M207 | ALM_OVERTEMP);
+        ui_pump_state(&in, &lv, &ps);
+        CHECK(ps.safe == 1 && ps.trip == 1, "pump page: overtemp latched on top of a module alarm -> still a certain SAFE");
         in.alarm = 0;
     }
     /* 温控是手动还是自动，都不影响水泵页（泵的自动只跟 TEC 开没开走）*/
@@ -128,12 +139,15 @@ int main(void)
           "pump page: automatic temperature mode neither blocks the keys nor hides the setting");
     in.mode = 0;
 
-    /* 主控断了：设置 / 输出 / 告警一律清零，三个键都置灰 */
+    /* 主控断了：设置 / 输出 / 告警一律清零，三个键都置灰（断开前残留的报警位也不拿来判安全态）*/
+    in.alarm = ALM_ESTOP;
     in.snap_age_ms = 9000u;
     lv = ui_link_view(&in);
     ui_pump_state(&in, &lv, &ps);
     CHECK(ps.link == UI_LINK_DOWN && ps.on[0] == 0 && ps.on[1] == 0 && ps.mode[0] == 0 && ps.mode[1] == 0
-          && ps.warn[0] == 0 && ps.warn[1] == 0, "pump page: controller away -> everything unknown");
+          && ps.warn[0] == 0 && ps.warn[1] == 0 && ps.safe == 0 && ps.trip == 0,
+          "pump page: controller away -> everything unknown");
+    in.alarm = 0;
     CHECK(ui_pump_btn_style(&ps, 0, UI_PUMP_AUTO) == UI_MD_BTN_OFF
           && ui_pump_btn_style(&ps, 1, UI_PUMP_OFF) == UI_MD_BTN_OFF,
           "pump page: controller away -> all keys greyed out");
@@ -218,7 +232,20 @@ int main(void)
         STREQ(ui_pump_state_text(&s2, 0), "强制运行", "text: SAFE forces the pump on although its setting is 'off'");
         s2.on[0] = 0;
         STREQ(ui_pump_state_text(&s2, 0), "停止", "text: SAFE but the pump is not running -> plain 'stopped'");
+        s2.on[0] = 1; s2.mode[0] = UI_PUMP_AUTO;
+        STREQ(ui_pump_state_text(&s2, 0), "强制运行", "text: SAFE forces the pump on although its setting is 'auto'");
+        s2.mode[0] = UI_PUMP_ON;
+        STREQ(ui_pump_state_text(&s2, 0), "运行", "text: SAFE but the setting is 'on' -> plain 'running' (the setting explains it)");
     }
+    in.alarm = 0;
+    /* 未布防、模块不在的台架：模块报警位置着，主控并不在安全态（state=0，照常接受泵设置）。
+     * 2026-12-08 真机帧：这种台架上把泵设成"开"，状态文字写成了"强制运行" */
+    in.alarm = ALM_M207;
+    pump_fill(&in, 1, 0, TCS_PUMP_MODE_ON, TCS_PUMP_MODE_AUTO, 0);
+    ui_pump_state(&in, &lv, &ps);
+    CHECK(ps.safe == 1 && ps.trip == 0, "bench without the module: 'safe' by the alarm bit, but not a certain trip");
+    STREQ(ui_pump_state_text(&ps, 0), "运行", "text: module alarm but the setting is 'on' -> 'running', never 'forced'");
+    STREQ(ui_pump_state_text(&ps, 1), "停止", "text: module alarm, the other pump is off -> 'stopped'");
     in.alarm = 0;
 
     /* 点键之前先问 */
@@ -228,11 +255,39 @@ int main(void)
     in.alarm = ALM_OVERTEMP;
     ui_pump_state(&in, &lv, &ps);
     hint = ui_pump_tap_block(&ps);
-    CHECK(hint && strcmp(hint, "安全态下不可操作，请先解除报警") == 0, "tap: SAFE state -> explain, do not send");
-    in.alarm = ALM_BODY_SENSOR;
+    CHECK(hint && strcmp(hint, "安全态下不可操作，请先解除报警") == 0, "tap: overtemp SAFE -> explain, do not send");
+    in.alarm = ALM_ESTOP;
     ui_pump_state(&in, &lv, &ps);
     hint = ui_pump_tap_block(&ps);
-    CHECK(hint && strcmp(hint, "安全态下不可操作，请先解除报警") == 0, "tap: sensor-loss SAFE -> same wording");
+    CHECK(hint && strcmp(hint, "安全态下不可操作，请先解除报警") == 0, "tap: estop SAFE -> explain, do not send");
+    /* 模块 / 探头 / 体温报警：不提前拦——主控收不收由主控定（未布防的台架上收；2026-12-08 真机帧发现
+     * 原先在这里拦了，不接模块的台架上泵键点不动）。被拒时由 ui_pump_cmd_poll 说同一句话（见下）*/
+    {
+        const uint16_t not_trip[] = { ALM_M207, ALM_SENSOR_OPEN, ALM_BODY_SENSOR };
+        uint8_t none_blocked = 1;
+        for (int i = 0; i < 3; i++) {
+            in.alarm = not_trip[i];
+            ui_pump_state(&in, &lv, &ps);
+            if (ui_pump_tap_block(&ps) != NULL) none_blocked = 0;
+        }
+        CHECK(none_blocked, "tap: module / probe / body alarms alone do not block the pump keys (the master decides)");
+    }
+    /* 报警位置着、点击之后设置没变（布防后模块失联 = 主控真在安全态，会拒）：说的是安全态，不是"没接受" */
+    {
+        ui_pump_cmd_t c;
+        ui_mode_cmd_result_t r;
+        ui_pump_cmd_start(&c, &in, 0, UI_PUMP_ON);
+        in.snap_seq = 11u; in.now_ms = 1600u;                 /* 新快照、过了静置 450ms */
+        r = ui_pump_cmd_poll(&c, &in, UI_PUMP_AUTO);
+        CHECK(r == UI_MC_SAFE && c.waiting == 0, "cmd: not accepted under a module alarm -> says SAFE, not 'rejected'");
+        STREQ(ui_mode_cmd_hint(r), "安全态下不可操作，请先解除报警", "cmd: SAFE wording under a module alarm");
+        /* 报警位置着、主控收了（未布防的台架）：新快照带来设置 = 成了，不出提示 */
+        ui_pump_cmd_start(&c, &in, 0, UI_PUMP_ON);
+        in.snap_seq = 12u;
+        r = ui_pump_cmd_poll(&c, &in, UI_PUMP_ON);
+        CHECK(r == UI_MC_DONE && ui_mode_cmd_hint(r) == NULL, "cmd: module alarm but the master accepted -> done, no toast");
+    }
+    in.snap_seq = 10u; in.now_ms = 1000u;
     in.snap_age_ms = 9000u;
     lv = ui_link_view(&in);
     ui_pump_state(&in, &lv, &ps);

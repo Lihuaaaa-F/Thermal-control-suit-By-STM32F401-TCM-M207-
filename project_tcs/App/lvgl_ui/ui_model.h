@@ -251,12 +251,14 @@ const char           *ui_mode_cmd_hint(ui_mode_cmd_result_t r);
 /* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页 ======
  * 两路水泵各三个键"自动 / 开 / 关"。与 TEC 方向键的三点不同：
  *   ① 不分手动 / 自动温控模式——水泵的自动只跟 TEC 开没开走，任何模式下都可以改；
- *   ② 主控在安全态（急停 / 超温 / 模块或探头报警）时两泵强制开，此时主控会拒绝手动设置；
+ *   ② 急停 / 超温时主控一定在安全态、两泵强制开，点了不发帧；模块 / 探头 / 体温报警不提前拦
+ *      （未布防时这三位只置报警位、主控并不在安全态——台架上不接 M207 就是这样），发给主控裁决；
  *   ③ 没有方向，只有设置（AUTO / ON / OFF）与实际输出两件事：高亮跟设置，"运行 / 停止"跟实际输出。
  * 模式码与协议 TCS_PUMP_MODE_* 同值（0 自动 / 1 开 / 2 关）。画在 tui_p4_mode.c。 */
 typedef struct {
     ui_link_t link;
-    uint8_t   safe;              /* 1 = 主控在安全态（与 ui_mode_state_t.safe 同一口径）：点了会被拒 */
+    uint8_t   safe;              /* 1 = 安全类报警未解除（与 ui_mode_state_t.safe 同一口径）：主控若在安全态，两泵强制开 */
+    uint8_t   trip;              /* 1 = 急停 / 超温锁存中：主控一定在安全态、一定拒绝手动设置 → 点了不发帧 */
     uint8_t   on[2];             /* 下标 0 = 泵1（TEC1），1 = 泵2（TEC2）：实际输出 */
     uint8_t   mode[2];           /* 当前设置：UI_PUMP_AUTO / ON / OFF */
     uint8_t   warn[2];           /* 1 = TEC 在转却被强制关 */
@@ -278,11 +280,12 @@ uint32_t    ui_pump_diff(const ui_pump_state_t *was, const ui_pump_state_t *now)
 /* 三个键的样式：当前设置那一个高亮；主控断开全部置灰 */
 int ui_pump_btn_style(const ui_pump_state_t *s, int ch, int mode);
 
-/* 实际输出的文字："运行" / "停止"；安全态下被强制开 = "强制运行"（设置可能停在"关"）；
- * TEC 在转却被强制关 = "强关告警"；主控断开 = "未知" */
+/* 实际输出的文字："运行" / "停止"；安全态下被强制开 = "强制运行"（设置停在"关"或"自动"时才这么写，
+ * 设置是"开"时泵转就是设置的结果，仍写"运行"）；TEC 在转却被强制关 = "强关告警"；主控断开 = "未知" */
 const char *ui_pump_state_text(const ui_pump_state_t *s, int ch);
 
-/* 点水泵键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）*/
+/* 点水泵键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）。
+ * 只拦"主控一定在安全态"的急停 / 超温；其余报警不拦——主控拒了由 ui_pump_cmd_poll 说同一句话。*/
 const char *ui_pump_tap_block(const ui_pump_state_t *s);
 
 /* 点了之后：以主控回读的设置为准，不抢先高亮。结果与提示语沿用 ui_mode_cmd_result_t / ui_mode_cmd_hint

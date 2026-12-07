@@ -539,6 +539,12 @@ const char *ui_mode_cmd_hint(ui_mode_cmd_result_t r)
 
 /* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页 ====== */
 
+/* 急停 / 超温不受布防影响：位置即锁存，主控一定在安全态（control.c：锁存位 → alarm_bits）。
+ * 模块 / 探头 / 体温三位不同——未布防时传感器故障只置报警位、不进安全态（台架上不接 M207 就是这样），
+ * 主控此时照常接受泵设置。屏端分不出这两种，所以只有前两位提前拦，后三位发给主控裁决。
+ * 2026-12-08 真机帧发现并改正：原先五位一起拦，不接模块的台架上泵键点不动、"开"着也写"强制运行"。*/
+#define UI_PUMP_TRIP_ALARMS  (ALM_ESTOP | ALM_OVERTEMP)
+
 void ui_pump_state(const ui_in_t *in, const ui_link_view_t *lv, ui_pump_state_t *out)
 {
     memset(out, 0, sizeof *out);
@@ -546,6 +552,7 @@ void ui_pump_state(const ui_in_t *in, const ui_link_view_t *lv, ui_pump_state_t 
     /* 主控不在：设置与输出都是断开那一刻的旧值——一律"未知 / 不可点"，不抢先也不假装实时 */
     if (out->link != UI_LINK_UP) return;
     out->safe    = (uint8_t)((in->alarm & UI_SAFE_ALARMS) != 0);
+    out->trip    = (uint8_t)((in->alarm & UI_PUMP_TRIP_ALARMS) != 0);
     out->on[0]   = (uint8_t)(in->pump_on & 1u);
     out->on[1]   = (uint8_t)((in->pump_on >> 1) & 1u);
     out->mode[0] = (uint8_t)(in->pump_mode & 0x03u);
@@ -579,8 +586,9 @@ const char *ui_pump_state_text(const ui_pump_state_t *s, int ch)
 {
     uint8_t on = s->on[ch ? 1 : 0];
     if (s->link != UI_LINK_UP) return "未知";
-    /* 安全态：两泵由主控强制开——设置可能停在"关"，如实说"强制运行"，免得看着像设置没生效 */
-    if (s->safe && on)         return "强制运行";
+    /* 安全态：两泵由主控强制开——设置可能停在"关"或"自动"，如实说"强制运行"，免得看着像设置没生效。
+     * 设置就是"开"时写"运行"：泵转是设置的结果；未布防、模块报警的台架上主控并不强制，说"强制"是错的 */
+    if (s->safe && on && s->mode[ch ? 1 : 0] != UI_PUMP_ON) return "强制运行";
     if (s->warn[ch])           return "强关告警";    /* TEC 在转、泵被强制关 */
     return on ? "运行" : "停止";
 }
@@ -589,8 +597,9 @@ const char *ui_pump_tap_block(const ui_pump_state_t *s)
 {
     /* 链路不新鲜时不发 0x15（与模式页方向键 / 风扇键同一条口径）*/
     if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";
-    /* 安全态下两泵由主控强制开，手动设置会被拒（主控 control_manual_pump 回 -2）*/
-    if (s->safe)               return "安全态下不可操作，请先解除报警";
+    /* 安全态下两泵由主控强制开：急停 / 超温一定如此，手动设置会被拒（主控 control_manual_pump 回 -2）→ 不发帧。
+     * 模块 / 探头 / 体温报警不在这里拦（见 UI_PUMP_TRIP_ALARMS）：发给主控裁决，被拒时 ui_pump_cmd_poll 给同一句话 */
+    if (s->trip)               return "安全态下不可操作，请先解除报警";
     return NULL;
 }
 

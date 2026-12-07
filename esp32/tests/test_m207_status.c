@@ -3,8 +3,8 @@
  * 现象：TCERRORSTATUS / TCOTPSTATUS 这些模块自带的保护状态，原来只在取证构建
  * （CONFIG_TCS_M207_REALPROBE）里被轮询；生产路径从不读，模块自己报了过温 / 过流 / 传感器开路，
  * 固件一无所知。
- * 修法：服务在线时每 60s 读一次 TCx:TCERRORSTATUS? 与 TCx:TCOTPSTATUS?（只读查询，排普通队列），
- * 原值入缓存，经 m207_module_status() 取值。
+ * 修法：服务在线时读一次 TCx:TCERRORSTATUS? 与 TCx:TCOTPSTATUS?（只读查询，排普通队列），
+ * 原值入缓存，经 m207_module_status() 取值；2026-12-02 起每 20s 重复（原 60s）。
  * 这里只做"如实取值"：不报警、不进 SAFE —— 见用例 3 与结果文档里的风险说明。
  */
 #include "m207_tb.h"
@@ -28,7 +28,7 @@ static void test_fault_decode(void)
           strcmp(m207_fault_bit_name(7), "?") == 0, "fault bit names (from the vendor help file)");
 }
 
-/* 2. 上线后很快读到一次；之后每 60s 一次 */
+/* 2. 上线后很快读到一次；之后每 20s 一次（2026-12-02 由 60s 加快） */
 static void test_status_polled_online(void)
 {
     m207_mod_status_t st;
@@ -50,13 +50,13 @@ static void test_status_polled_online(void)
     TB_CHECK(m207_module_status(1, NULL) == -1, "NULL out rejected");
 
     int n0 = TB.ntx;
-    tb_run(1100);                                /* 55s：还不到下一次 */
-    TB_CHECK(tb_tx_since(n0, "TC1:TCERRORSTATUS?") < 0, "no status poll before 60s");
-    tb_run(120);                                 /* 过 60s */
-    TB_CHECK(tb_tx_since(n0, "TC1:TCERRORSTATUS?") >= 0, "status polled again after 60s");
+    tb_run(380);                                 /* 19s：还不到下一次（2026-12-02 周期 60s→20s = 400 拍）*/
+    TB_CHECK(tb_tx_since(n0, "TC1:TCERRORSTATUS?") < 0, "no status poll before 20s");
+    tb_run(40);                                  /* 过 20s（400 拍周期已跨过；40 拍停在应答新鲜期内）*/
+    TB_CHECK(tb_tx_since(n0, "TC1:TCERRORSTATUS?") >= 0, "status polled again after 20s");
     int c = 0;
     for (int i = n0; i < TB.ntx; i++) if (!strcmp(TB.tx[i].f, "TC1:TCERRORSTATUS?")) c++;
-    TB_CHECK(c == 1, "exactly one status poll per 60s window");
+    TB_CHECK(c == 1, "exactly one status poll per 20s window");
     CHECK(m207_module_status(1, &st) == 0 && st.age_ms < 2000u, "age restarts at each poll");
 }
 

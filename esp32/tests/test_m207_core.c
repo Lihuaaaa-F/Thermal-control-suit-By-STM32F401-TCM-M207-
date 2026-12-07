@@ -133,9 +133,9 @@ static void test_sensor_open_debounce(void)
     TB_CHECK(tb_wait_online(120), "online");
     TB_CHECK(g_tcs.m207_sensor_open == 0, "no sensor-open before");
     TB.m.open[1] = 1;
-    tb_run(40);                                  /* 2s：ch1 被问 2 次 */
+    tb_run(20);                                  /* 1s：ch1 被问 2 次（2026-12-02 轮询 250ms 交替 = 同通道 500ms 一次）*/
     TB_CHECK(g_tcs.m207_sensor_open == 0, "2 x errcode=2 still debouncing");
-    tb_run(40);                                  /* 第 3 次 */
+    tb_run(20);                                  /* 再 1s：第 3 次 =2 → 坐实 */
     TB_CHECK(g_tcs.m207_sensor_open == 1, "3 x errcode=2 -> sensor-open latched");
     TB_CHECK(m207_online(), "sensor open does not drop the link");
     TB_CHECK(m207_stats_offline() == 0, "errcode=2 never counts as comm fail");
@@ -151,7 +151,11 @@ static void test_overtemp_trip(void)
     TB_CHECK(tb_wait_online(120), "online");
     tb_run(30);
     TB_CHECK(control_safety_latched() == 0, "no latch before");
-    TB.m.act[1] = 33.0f; TB.m.ramp[1] = 8.0f;    /* 33 → 41 → 49：每步 8°C/s，过得了合理性滤波 */
+    TB.m.act[1] = 33.0f; TB.m.ramp[1] = 4.0f;    /* 33 → 65：每步 4°C。2026-12-02 轮询 250ms 交替 =
+                                                  * 同通道 500ms 一次，合理性窗收紧到 |Δ|≤5°C/步
+                                                  * （10°C/s 不变）；4°C/步与旧 500ms 节拍下的 8°C/s
+                                                  * 同速率。前几步被拒时 dt 按真实毫秒累积，第 8 次
+                                                  * 被问时 8+4k ≤ 5k 成立 → 采纳 65°C > 48 → 锁存。 */
     int n0 = TB.ntx, w = 120;
     while (!control_safety_latched() && w-- > 0) tb_tick();
     tb_run(4);                                   /* 旁路槽每拍只放一帧：另一路在随后的拍上线路 */
@@ -172,7 +176,8 @@ static void test_overtemp_trip_tc2(void)
     TB_CHECK(tb_wait_online(120), "online");
     tb_run(30);
     TB_CHECK(control_safety_latched() == 0, "no latch before (TC2)");
-    TB.m.act[2] = 33.0f; TB.m.ramp[2] = 8.0f;    /* TC2 的水温 33 → 41 → 49 */
+    TB.m.act[2] = 33.0f; TB.m.ramp[2] = 4.0f;    /* TC2 的水温 33 → 65：每步 4°C（同通道 500ms 间隔下
+                                                  * 合理性窗 ≤5°C/步；拒收期 dt 累积，第 8 次被问采纳）*/
     int n0 = TB.ntx, w = 120;
     while (!control_safety_latched() && w-- > 0) tb_tick();
     tb_run(4);                                   /* 旁路槽每拍只放一帧：另一路在随后的拍上线路 */

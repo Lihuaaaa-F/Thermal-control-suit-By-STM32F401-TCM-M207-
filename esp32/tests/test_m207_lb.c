@@ -4,7 +4,7 @@
  *   模块接着时这些帧经 TX 引脚真实下发。帧表与判定从 IDF 外壳抽进内核后，在这里钉住：
  *   过线帧只能是合法的 ? 查询（不许带 = 或 !），解析样本的语义逐条正确。
  * M12-F-15：去抖注释与行为不符。行为合理（只改注释），时延由常量推算并在这里钉住：
- *   轮询 500ms 一拍、通道交替，同一通道 1s 才被问一次；连续 3 次 =2 才坐实 → ≥2s。
+ *   2026-12-02 起轮询 250ms 一拍、通道交替，同一通道 500ms 被问一次；连续 3 次 =2 才坐实 → ≥1s。
  */
 #include <stdio.h>
 #include <string.h>
@@ -70,8 +70,9 @@ static void test_parse_samples(void)
 static void test_debounce_timing(void)
 {
     /* M12-F-15：注释说的时延必须等于常量推算出来的时延 */
-    /* 第一次、第二次、第三次 =2 分别落在 0s、1s、2s */
-    CHECK(m207_open_debounce_ms() == 2000u, "M12-F-15: 1st..3rd hit are 0s/1s/2s -> 2s");
+    /* 第一次、第二次、第三次 =2 分别落在 0s、0.5s、1s（2026-12-02：轮询 500→250ms，
+     * 同通道间隔 1s→500ms；(DEBOUNCE-1)×2×POLL_MS = 2×2×250 = 1000ms） */
+    CHECK(m207_open_debounce_ms() == 1000u, "M12-F-15: 1st..3rd hit are 0s/0.5s/1s -> 1s");
 }
 
 int main(void)

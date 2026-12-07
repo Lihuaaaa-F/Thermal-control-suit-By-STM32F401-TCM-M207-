@@ -3,8 +3,11 @@
  * 需求：模式页显示每路 TEC 的功率 = |实际输出电压| × 实际输出电流。模块认这两条只读状态
  *（厂商参数字典 TCx:TCACTVOL / TCx:TCACTCUR；真机 2026-11-26 实测：
  *   TC1:TCACTVOL=0.023、TC1:TCACTCUR=0.000、TC2:TCACTVOL=0.020、TC2:TCACTCUR=-0.000）。
- * 实现（m207_core.c）：每秒把四条查询各问一遍，只借温度轮询的空档；应答窗必须早于下一次
- * 温度轮询结束；电学查询的超时 / 被拒不计链路失败；连续 3 次拿不到就判"不支持"并停发。
+ * 实现（m207_core.c）：把四条查询轮着问，只借温度轮询的空档；应答窗必须早于下一次温度
+ * 轮询结束；电学查询的超时 / 被拒不计链路失败；连续 3 次拿不到就判"不支持"并停发。
+ * 2026-12-02（2e77c3a）节奏改为限速轮转：同一条至少隔 800ms（M207_ELEC_POLL_TICKS=16 拍），
+ * 应答窗 100ms（M207_ELEC_REPLY_TICKS=2 拍）；实测每 20 拍（1s）发一条、四条轮转 →
+ * 每个值约 4s 刷新一次，仍在 5s 陈旧判据（M207_ELEC_STALE_MS）内。
  *
  * 判别性：这些用例在加轮询之前的 m207_core.c 上编译不过（m207_elec_get /
  * m207_elec_supported 不存在）；用例 8 专抓"把别的帧的回码记到电学查询头上"。
@@ -50,11 +53,12 @@ static void test_elec_values(void)
     CHECK(m207_elec_supported() == 1, "not yet decided counts as supported");
     CHECK(m207_elec_get(1, &e) == 0 && e.valid == 0 && e.fresh == 0, "unknown before the first reply");
     CHECK(e.age_ms == 0xFFFFFFFFu, "age unknown before the first reply");
-    tb_run(60);                                  /* 3 s */
+    tb_run(80);                                  /* 4 s：四条轮转一圈（每 20 拍一条 × 4）后四值齐备 */
     CHECK(m207_elec_get(1, &e) == 0 && e.valid == 1, "TC1 voltage + current valid");
     CHECK(fabsf(e.volt - 8.234f) < 2e-3f, "TC1 voltage 8.234 V (got %f)", (double)e.volt);
     CHECK(fabsf(e.cur - 3.104f) < 2e-3f, "TC1 current 3.104 A (got %f)", (double)e.cur);
-    CHECK(e.age_ms < 2000u, "TC1 data age under 2 s (refreshed every second; got %lu)", (unsigned long)e.age_ms);
+    CHECK(e.age_ms < 5000u, "TC1 data age under the 5 s stale limit (each value refreshed about every 4 s; got %lu)",
+          (unsigned long)e.age_ms);
     CHECK(fabsf(fabsf(e.volt) * e.cur - 25.54f) < 0.05f, "TC1 power = |V| x I = 25.5 W");
     CHECK(m207_elec_get(2, &e) == 0 && e.valid == 1, "TC2 valid");
     CHECK(fabsf(e.volt + 0.023f) < 2e-3f, "TC2 negative voltage kept (got %f)", (double)e.volt);
@@ -65,12 +69,13 @@ static void test_elec_values(void)
     CHECK(m207_elec_supported() == 1, "still supported with an answering module");
 }
 
-/* 2. 节奏：温度轮询一步不让；每个电学量每秒至少刷新一次；电学查询不挤进温度轮询前的应答窗 */
+/* 2. 节奏：温度轮询 250ms 一步不让；电学量限速轮转（每条至少隔 800ms、每值约 4s 刷新，
+ *    仍在 5s 陈旧判据内）；电学查询的 100ms 应答窗不伸进温度轮询。 */
 static void test_elec_cadence(void)
 {
     static const char *const q[4] = { E0, E1, E2, E3 };
     int cnt[4] = { 0, 0, 0, 0 }, lastsame[4] = { -1, -1, -1, -1 };
-    int t = 0, last = -1, maxgap = 0, nelec = 0, tight = 0, maxsame = 0, n0, i, j;
+    int t = 0, last = -1, maxgap = 0, nelec = 0, tight = 0, maxsame = 0, minsame = 1 << 30, n0, i, j;
     tb_init();
     TB_CHECK(tb_wait_online(120), "online");
     tb_run(60);                                  /* 复联查询与模块状态查询发完 */
@@ -86,25 +91,32 @@ static void test_elec_cadence(void)
         } else if (is_elec(f)) {
             int kn = -1;
             nelec++;
-            /* 它的应答截止（发出后 6 拍）必须早于下一次温度轮询 */
+            /* 它的应答截止（发出后 2 拍 = 100ms）必须早于下一次温度轮询 */
             for (int k = i + 1; k < TB.ntx; k++) if (is_temp_poll(TB.tx[k].f)) { kn = (int)TB.tx[k].tick; break; }
-            if (kn >= 0 && kn - tk < 7) tight++;
+            if (kn >= 0 && kn - tk < 3) tight++;
             for (j = 0; j < 4; j++)
                 if (!strcmp(f, q[j])) {
+                    int gap;
                     cnt[j]++;
-                    if (lastsame[j] >= 0 && tk - lastsame[j] > maxsame) maxsame = tk - lastsame[j];
+                    if (lastsame[j] >= 0) {
+                        gap = tk - lastsame[j];
+                        if (gap > maxsame) maxsame = gap;
+                        if (gap < minsame) minsame = gap;
+                    }
                     lastsame[j] = tk;
                 }
         }
     }
-    CHECK(t == 20, "temperature polling cadence unchanged: 20 polls in 10 s (got %d)", t);
-    CHECK(maxgap == 10, "temperature polls stay 500 ms apart (largest gap %d ticks)", maxgap);
-    CHECK(cnt[0] >= 14 && cnt[1] >= 14 && cnt[2] >= 14 && cnt[3] >= 14,
-          "all four electrical queries polled regularly (10 s: %d/%d/%d/%d)", cnt[0], cnt[1], cnt[2], cnt[3]);
-    CHECK(cnt[0] <= 16 && cnt[1] <= 16 && cnt[2] <= 16 && cnt[3] <= 16,
-          "electrical polling keeps to about the 1 s rate (10 s: %d/%d/%d/%d)", cnt[0], cnt[1], cnt[2], cnt[3]);
-    CHECK(nelec > 0 && tight == 0, "no electrical query inside the 300 ms window before a temperature poll (%d)", tight);
-    CHECK(maxsame <= 20, "each quantity refreshed at least once per second (largest gap %d ticks)", maxsame);
+    /* 2026-12-02：轮询 500→250ms（每通道 2Hz）→ 10s = 40 次、间隔 5 拍 */
+    CHECK(t == 40, "temperature polling at the new 250 ms rate: 40 polls in 10 s (got %d)", t);
+    CHECK(maxgap == 5, "temperature polls stay 250 ms apart (largest gap %d ticks)", maxgap);
+    CHECK(cnt[0] >= 2 && cnt[1] >= 2 && cnt[2] >= 2 && cnt[3] >= 2,
+          "all four electrical queries polled regularly (10 s: %d/%d/%d/%d; ~4 s per value)", cnt[0], cnt[1], cnt[2], cnt[3]);
+    CHECK(cnt[0] <= 4 && cnt[1] <= 4 && cnt[2] <= 4 && cnt[3] <= 4,
+          "electrical polling keeps to the rate-limited rotation (10 s: %d/%d/%d/%d)", cnt[0], cnt[1], cnt[2], cnt[3]);
+    CHECK(nelec > 0 && tight == 0, "no electrical query inside the 100 ms reply window before a temperature poll (%d)", tight);
+    CHECK(minsame >= 16, "rate limit holds: no value refreshed faster than every 800 ms (fastest gap %d ticks)", minsame);
+    CHECK(maxsame <= 85, "each value refreshed within the 5 s stale limit (slowest gap %d ticks)", maxsame);
 }
 
 /* 3. 模块不认（回 CMD:REPLY=2）：三次后停发；不算链路失败；=2 不得被当成传感器开路 */
@@ -145,7 +157,7 @@ static void test_elec_timeout(void)
             if (last >= 0 && (int)TB.tx[i].tick - last > maxgap) maxgap = (int)TB.tx[i].tick - last;
             last = (int)TB.tx[i].tick;
         }
-    CHECK(t == 20 && maxgap == 10, "temperature polling never waits for an electrical reply (%d polls, gap %d)",
+    CHECK(t == 40 && maxgap == 5, "temperature polling never waits for an electrical reply (%d polls, gap %d)",
           t, maxgap);
     CHECK(m207_online() == 1 && m207_stats_offline() == 0, "electrical timeouts are not a comm failure");
     CHECK(g_tcs.m207_sensor_open == 0, "no false sensor-open from electrical timeouts");
@@ -158,7 +170,7 @@ static void test_elec_bad_values(void)
     tb_init();
     TB.m.volt[1] = 8.0f; TB.m.cur[1] = 3.0f;
     TB_CHECK(tb_wait_online(120), "online");
-    tb_run(60);
+    tb_run(80);                                  /* 4 s：四条轮转一圈，TC1 的两条都拿到 */
     CHECK(m207_elec_get(1, &e) == 0 && e.valid == 1, "(setup) good values cached");
     TB.m.cur[1] = -0.5f;                         /* 电流恒为正：负值是坏值 */
     tb_run(60);
@@ -171,21 +183,22 @@ static void test_elec_bad_values(void)
     CHECK(m207_elec_supported() == 1 && m207_online() == 1, "bad values do not count as failures");
 }
 
-/* 6. 数据龄：停更后龄继续增长，太旧按未知（旧值仍可读、fresh 保持）*/
+/* 6. 数据龄：停更后龄继续增长，太旧按未知（旧值仍可读、fresh 保持）。
+ * 2026-12-02：电学量限速轮转、每值约 4s 刷新 → 陈旧判据 3s 放宽到 5s（M207_ELEC_STALE_MS）。*/
 static void test_elec_stale(void)
 {
     m207_elec_t e;
     tb_init();
     TB.m.volt[1] = 8.0f; TB.m.cur[1] = 3.0f;
     TB_CHECK(tb_wait_online(120), "online");
-    tb_run(40);
+    tb_run(80);                                  /* 4 s：四条轮转一圈，TC1 的两条都拿到 */
     CHECK(m207_elec_get(1, &e) == 0 && e.valid == 1, "(setup) valid");
     TB.m.elec_mode = 2;                          /* 之后不应答 */
-    tb_run(30);                                  /* 1.5 s */
-    CHECK(m207_elec_get(1, &e) == 0 && e.valid == 1 && e.fresh == 1, "still valid at 1.5 s");
-    tb_run(50);                                  /* 再 2.5 s：已超过 3 s */
-    CHECK(m207_elec_get(1, &e) == 0 && e.valid == 0 && e.fresh == 1, "older than 3 s -> unknown");
-    CHECK(e.age_ms > 3000u, "age keeps growing (%lu)", (unsigned long)e.age_ms);
+    tb_run(30);                                  /* 停更 1.5 s */
+    CHECK(m207_elec_get(1, &e) == 0 && e.valid == 1 && e.fresh == 1, "still valid 1.5 s after updates stop");
+    tb_run(60);                                  /* 再 3 s：总龄已超过 5 s */
+    CHECK(m207_elec_get(1, &e) == 0 && e.valid == 0 && e.fresh == 1, "older than 5 s -> unknown");
+    CHECK(e.age_ms > 5000u, "age keeps growing past the 5 s stale limit (%lu)", (unsigned long)e.age_ms);
     CHECK(e.volt == 8.0f && e.cur == 3.0f, "last values still readable for diagnostics");
 }
 
@@ -208,7 +221,7 @@ static void test_elec_retry_after_reconnect(void)
     w = 150;
     while (!m207_online() && w-- > 0) tb_tick();
     TB_CHECK(m207_online(), "back online");
-    tb_run(60);
+    tb_run(80);                                  /* 4 s：轮转一圈，TC2 的两条（第 3、4 发）都拿到 */
     CHECK(elec_count_since(0) > n0, "electrical polling resumes after reconnect");
     CHECK(m207_elec_supported() == 1, "unsupported flag cleared on reconnect");
     CHECK(m207_elec_get(2, &e) == 0 && e.valid == 1, "values read after reconnect");

@@ -156,12 +156,18 @@ static void test_normal_sampling(void)
     CHECK(g_tcs.body_temp > 36.73f && g_tcs.body_temp < 36.77f, "present: 8-sample moving mean");
 }
 
-/* C4. 合理性：越界 / 跳变样本拒收并计错（H6.7；首样本也查范围 M06-F-09）*/
+/* C4. 合理性：越界 / 跳变样本拒收并计错（H6.7；首样本也查范围 M06-F-09）
+ * 2026-12-02 窗口 25~45°C 改 15~42°C（2e77c3a，用户裁定）：旧的越界探针 20.0 已合法，
+ * 换 12.0（<15 仍越界）；同时钉住 20.0 在新窗口下必须被接受（窗口若改回去会被抓）。*/
 static void test_plausibility(void)
 {
-    t_reset(1, 20.0f);
+    t_reset(1, 12.0f);
     t_run(10);
     CHECK(g_tcs.body_sensor_ok == 0 && g_tcs.body_temp == 0.0f, "first sample out of range: never used");
+    t_reset(1, 20.0f);
+    t_run(4);                                 /* 身份 → 写配置 → 回读 → 第一个样本 */
+    CHECK(g_tcs.body_sensor_ok == 1 && g_tcs.body_temp > 19.99f,
+          "first sample 20.0 is in range under the 15~42 window (2026-12-02)");
     t_reset(1, 36.5f);
     t_run(4);                                /* 身份 → 写配置 → 回读 → 第一个样本 */
     F.temp_raw = c_to_raw(40.0f);             /* 一拍跳 3.5°C：>2°C/s */
@@ -174,7 +180,7 @@ static void test_plausibility(void)
     CHECK(g_tcs.body_temp > 36.54f && g_tcs.body_temp < 36.56f, "small step accepted");
 }
 
-/* C5. 失联后回来：3 个成功样本恢复数据流；节拍回到 100ms */
+/* C5. 失联后回来：3 个成功样本恢复数据流；节拍回到 500ms（2026-12-02 采样 10Hz→2Hz）*/
 static void test_recover(void)
 {
     t_reset(1, 36.5f);
@@ -187,7 +193,7 @@ static void test_recover(void)
     CHECK(tmp117_core_ok(&C) == 0, "recover: 2 oks still down");
     t_tick();
     CHECK(tmp117_core_ok(&C) == 1 && C.recover_edges == 1, "recover: 3rd ok recovers");
-    CHECK(tmp117_core_period_ms(&C) == 100u, "recover: cadence back to 100ms");
+    CHECK(tmp117_core_period_ms(&C) == 500u, "recover: cadence back to 500ms (2Hz, 2026-12-02)");
 }
 
 /* C6. 配置字比对（手册 Table 7-6 / 7-7）：只比可读写字段，状态位不参与 */
@@ -225,21 +231,24 @@ static void test_sim_injection(void)
 /* ===== 修复用例开始 ===== */
 /* R1 [红] M13-F-04：失联降频到 1s 后，dt 必须按真实时间算。
  * 拍号是循环计数：失联降频到 1s 后一拍是 1s，按拍数算却只当 0.1s。
- * 失联 14 拍（真实约 5s；按拍数只有 1.4s）后回来时体温变了 5°C（1°C/s，合理）：
- * 按真实时间允许 10°C，按拍数只允许 2.8°C——后者会把合理样本当跳变拒收。 */
+ * 2026-12-02 采样 10Hz→2Hz 后：失联 14 拍 = 10×500ms + 4×1s ≈ 9s（按拍数只有 1.4s），
+ * 加开机 7×500ms 全程 ≈12.5s。回来时体温变了 5°C（≈0.56°C/s，合理）：
+ * 按真实时间允许 18°C，按拍数只允许 2.8°C——后者会把合理样本当跳变拒收。 */
 static void test_r_dt_is_real_time(void)
 {
     t_reset(1, 36.0f);
     t_run(7);                                /* 开机三拍 + 至少 3 个有效样本 */
     CHECK(g_tcs.body_temp > 35.99f && g_tcs.body_temp < 36.01f, "dt: valid before unplug");
     F.present = 0;
-    t_run(14);                                /* 失联 14 拍 = 10×100ms + 4×1s ≈ 5s 真实时间 */
+    t_run(14);                                /* 失联 14 拍 = 10×500ms + 4×1s ≈ 9s 真实时间 */
     CHECK(tmp117_core_ok(&C) == 0, "dt: lost");
-    CHECK(now_ms >= 4000u && now_ms <= 6000u, "dt: about 5s of real time have passed");
+    CHECK(now_ms >= 11000u && now_ms <= 14000u,
+          "dt: about 12.5s of real time have passed (7 boot ticks + 10 lost ticks @500ms + 4 @1s)");
     F.present = 1;
     F.temp_raw = c_to_raw(41.0f);
     uint32_t e0 = C.stat_err, n0 = C.stat_samples;
-    int guard = 4;                           /* 回来后的第一拍可能是周期校验（读配置、不读温度）*/
+    int guard = 4;                           /* 防御性上限：2e77c3a 后配置校验是同拍第二事务，
+                                              * 不再有"只读配置"的拍——回来后第一拍就应有样本 */
     while (C.stat_samples == n0 && guard-- > 0) t_tick();
     CHECK(C.stat_samples == n0 + 1 && C.stat_err == e0,
           "M13-F-04: the sample after a 5s loss (14 ticks) is judged over real time, not over ticks");
@@ -307,7 +316,7 @@ static void test_r_only_config_register_written(void)
 }
 
 /* R6 [红] M13-F-02：运行中配置被改成关断模式（温度寄存器冻结、I2C 照常应答）
- * (a) 器件肯认重写：1s 内的周期校验发现 → 重写并核对 → 自愈，不惊动健康机
+ * (a) 器件肯认重写：周期校验（2e77c3a 起 5s）发现 → 重写并核对 → 自愈，不惊动健康机
  * (b) 器件不认重写：温度一直不来 → 10 拍后掉线（不假装恢复）；重写每秒至多一次 */
 static void test_r_config_corruption_detected(void)
 {
@@ -317,7 +326,7 @@ static void test_r_config_corruption_detected(void)
     F.config = 0x04A0;                        /* MOD=01 关断（总线噪声把它改了）*/
     int guard = 15;
     while (F.config != TMP117_CFG_WORD && guard-- > 0) t_tick();
-    CHECK(F.config == TMP117_CFG_WORD, "M13-F-02: corrupted config detected within 1s and rewritten");
+    CHECK(F.config == TMP117_CFG_WORD, "M13-F-02: corrupted config detected within 5s and rewritten");
     CHECK(fake_count(1, FAKE_REG_CONFIG) == 2, "M13-F-02: (a) exactly one rewrite");
     t_run(10);
     CHECK(g_tcs.body_sensor_ok == 1, "M13-F-02: (a) a self-healing glitch never trips the health machine");
@@ -329,9 +338,14 @@ static void test_r_config_corruption_detected(void)
     F.cfg_stuck = 1;                         /* 从现在起器件不认写 */
     F.config = 0x04A0;
     int w0 = fake_count(1, FAKE_REG_CONFIG);
-    t_run(12);                                /* 发现 + 立即重写一次；1s 内不许再写 */
-    CHECK(fake_count(1, FAKE_REG_CONFIG) - w0 == 1,
-          "M13-F-02: (b) rewrite attempted once immediately, not hammered");
+    /* 2e77c3a 后拍长 500ms、cfg_check 5s：12 拍 = 6s，含一次完整"发现（第 13 拍校验到期，
+     * 5500ms 距上次重写已远超 cfg_rewrite_ms=1s → 允许重写）→ 下一拍立即写"，之后每 1s
+     * 至多再写一次（写→回读→节流到点→再写）。 */
+    t_run(12);
+    CHECK(fake_count(1, FAKE_REG_CONFIG) - w0 >= 1,
+          "M13-F-02: (b) rewrite attempted immediately after detection");
+    CHECK(fake_count(1, FAKE_REG_CONFIG) - w0 <= 6,
+          "M13-F-02: (b) rewrite never hammered: at most once per second (cfg_rewrite_ms) in the 6s window");
     guard = 12;
     while (tmp117_core_ok(&C) && guard-- > 0) t_tick();
     CHECK(g_tcs.body_sensor_ok == 0, "M13-F-02: (b) stuck shutdown config -> not-ok, no fake recovery");
@@ -352,15 +366,21 @@ static void test_r_absent_then_appears(void)
     CHECK(F.config == TMP117_CFG_WORD, "late: device configured before its temperature is used");
 }
 
-/* R8 M13-F-02：每拍仍只有一次 I2C 事务；配置约每秒回读一次（代替当拍的温度读） */
+/* R8 M13-F-02：每拍一次温度事务；配置校验由 2e77c3a 改为"同拍第二次事务"、每 5s 一次，
+ * 不再顶掉当拍的温度读——50s 全程：温度读恰 97 次（100 拍 − 3 拍开机流程），
+ * 配置读 10 次（1 次开机回读 + 9 次周期校验 @6500/11500/…/46500ms）。 */
 static void test_r_one_transaction_per_tick(void)
 {
     t_reset(1, 36.5f);
     int n0 = F.nlog;
-    t_run(100);                               /* 10s */
-    CHECK(F.nlog - n0 <= 100, "cadence: exactly one I2C transaction per tick (budget 500us)");
-    CHECK(fake_count(0, FAKE_REG_CONFIG) >= 10, "cadence: CONFIG read back about once per second");
-    CHECK(C.stat_samples >= 88, "cadence: temperature still sampled on almost every tick");
+    t_run(100);                               /* 50s（拍长 500ms）*/
+    CHECK(F.nlog - n0 <= 110,
+          "cadence: one temperature transaction per tick, plus <=10 same-tick config checks");
+    CHECK(fake_count(0, FAKE_REG_TEMP) == 97,
+          "cadence: temperature read on every sampling tick (100 ticks minus 3 boot ticks) — the config check no longer takes the sample's slot");
+    CHECK(fake_count(0, FAKE_REG_CONFIG) == 10,
+          "cadence: CONFIG checked about every 5s (1 boot read-back + 9 periodic checks in 50s)");
+    CHECK(C.stat_samples >= 95, "cadence: temperature still sampled on every tick");
 }
 /* ===== 修复用例结束 ===== */
 

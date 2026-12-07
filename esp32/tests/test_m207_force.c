@@ -299,7 +299,10 @@ static void test_overtemp_shutdown_holds(void)
     tb_run(30);
     TB_CHECK(TB.m.sw[1] == 1 && control_tec_cmd(1) == 1 && control_state() == CTRL_IDLE,
              "F7 precondition: TC1 on, command on, not in SAFE");
-    TB.m.ramp[1] = 6.0f;                             /* 水温每秒 +6°C：25 → 49（合理性滤波上限 10°C/s）*/
+    TB.m.ramp[1] = 4.0f;                             /* 水温每步 +4°C：2026-12-02 轮询 250ms 交替 =
+                                                      * 同通道 500ms 一次，合理性窗 |Δ|≤5°C/步
+                                                      * （10°C/s 不变；4°C/步 ≙ 旧节拍下的 6°C/s）。
+                                                      * 25 → 29 → … → 49：第 6 次被问进超温区。 */
     {
         int guard = 300;
         while (guard-- > 0 && !seen) {

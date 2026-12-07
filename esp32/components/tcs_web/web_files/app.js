@@ -355,13 +355,16 @@
     vis(chip, !!active.length);
     tab.classList.toggle('has-alarm', !!(active.length && (active[0][0] & (4 | 8))));
     tab.classList.toggle('has-warn', !!(active.length && !(active[0][0] & (4 | 8))));
-    if (!active.length) { vis($('alarmack'), false); return; }
+    if (!active.length) { store.canAck = false; vis($('alarmack'), false); return; }
     const top = active[0];
     txt(chip, '▲ ' + (ALARM_SHORT[top[1]] || top[2]) + (active.length > 1 ? ' +' + (active.length - 1) : ''));
     chip.dataset.lvl = (top[0] & (4 | 8)) ? 'alarm' : 'warn';
     chip.title = active.map((a) => a[2]).join('、') + '（点这里去总览）';
     const canAck = !!(alm & (4 | 8 | 16));
-    vis($('alarmack'), canAck);
+    store.canAck = canAck;
+    // 总览页的报警卡自带「解除」按钮：顶栏不再重复一个，避免三个解除入口，
+    // 也避免"解除"在视觉权重上压过"急停"（其余页签保留顶栏快捷入口）。
+    vis($('alarmack'), canAck && store.tab !== 'overview');
     $('alarmack').disabled = store.conn !== 'open';
   }
 
@@ -561,7 +564,7 @@
     ['体温传感器', (s) => [s.body_ok ? 'ok' : 'bad', '● ' + (s.body_ok ? '正常' : '失联')]],
     ['水温探头', (s) => [s.sens_open ? 'bad' : 'ok', '● ' + (s.sens_open ? '断线' : '正常')]],
     ['屏幕', (s) => [s.screen ? 'ok' : 'warn', s.screen ? '● 已连接' : '○ 未连接（设备照常独立控温）']],
-    ['往返延迟', () => { const r = store.rtt; return isFinite(r) ? [r <= T.rttWarnMs ? 'ok' : r <= T.rttBadMs ? 'warn' : 'bad', r + ' ms'] : '—'; }],
+    ['往返延迟', () => { const r = store.rtt; return Number.isFinite(r) ? [r <= T.rttWarnMs ? 'ok' : r <= T.rttBadMs ? 'warn' : 'bad', r + ' ms'] : '—'; }],
     ['水温采样龄', (s) => (num(s.age) >= 65535 || !s.m207 ? '离线 / 未知' : isFinite(num(s.age)) ? s.age + ' ms' : '—')],
     ['重连次数', () => store.reconn + ' 次']];
   function buildDevice() {
@@ -590,6 +593,8 @@
     store.tab = TABS.indexOf(name) < 0 ? 'overview' : name;
     closeModal(false);
     TABS.forEach((t) => { $('tab-' + t).setAttribute('aria-selected', t === store.tab); vis($('view-' + t), t === store.tab); });
+    // 顶栏「解除」只在非总览页出现：总览页由报警卡内的按钮承担，避免重复入口
+    vis($('alarmack'), !!store.canAck && store.tab !== 'overview');
     if (store.tab === 'log') renderLog();
     else renderChart();
     if (store.tab === 'device') loadLink();

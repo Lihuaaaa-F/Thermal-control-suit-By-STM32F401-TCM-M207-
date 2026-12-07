@@ -314,8 +314,22 @@ void app_main(void)
 
     svc_status_t svc;                       /* P1-12：服务启动结果汇总 */
     svc_init(&svc);
+#ifdef CONFIG_TCS_DIAG_WIFI_ONLY
+    /* 台架诊断档：只起 WiFi/AP 后原地挂起，判定 BOD 是否与业务负载无关。
+     * 生产/交付构建必须关闭（见 main/Kconfig.projbuild）。 */
+    ESP_LOGW(TAG, "[DIAG] WiFi-only test: no link/M207/control/web");
+    softap_start();
+    ESP_LOGI(TAG, "[DIAG] WiFi-only: AP up, holding");
+    while (1) vTaskDelay(pdMS_TO_TICKS(1000));
+#endif
+#ifdef CONFIG_TCS_DIAG_NO_WIFI
+    /* 台架诊断档：不启动 WiFi/AP，先让链路任务跑起来验证 H743 UART。
+     * 生产/交付构建必须关闭（见 main/Kconfig.projbuild）。 */
+    ESP_LOGW(TAG, "[DIAG] WiFi/AP skipped (TCS_DIAG_NO_WIFI=1), link-first boot");
+#else
     softap_start();
     svc_note(&svc, SVC_BIT_SOFTAP, softap_probe());
+#endif
     link_loopback_run();          /* WP-F.1：真机自环自测（独占 UART1，~2.5s，证据=[LPBK]）*/
     /* P1-12 的另一半（i3）：link / web 改成带返回值，启动结果进汇总——任务没起来就不再说 all up */
     svc_note(&svc, SVC_BIT_LINK, link_start());

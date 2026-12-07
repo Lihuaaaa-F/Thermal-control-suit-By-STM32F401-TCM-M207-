@@ -24,6 +24,24 @@ config TCS_DIAG
         它会绕过控制层的安全门控，因此**只允许出现在台架/出厂构建**。
         生产/交付固件必须关闭（R1 复核 R-01）。
 
+config TCS_DIAG_NO_WIFI
+    bool "诊断：跳过 WiFi/AP 启动（先验 H743 UART 链路）"
+    default n
+    help
+        台架专用：跳过 softap_start()，不触发 WiFi PHY 上电电流尖峰，
+        用于供电吃紧或无线未部署时单独验证 H743↔ESP32 UART 链路。
+        开启后日志出现 `[DIAG] WiFi/AP skipped`，网页不可达（无 AP）。
+        生产/交付固件必须关闭。
+
+config TCS_DIAG_WIFI_ONLY
+    bool "诊断：只起 WiFi/AP 后原地挂起（判定 BOD 是否与程序负载无关）"
+    default n
+    help
+        台架专用：只做 nvs/netif/event 初始化 + softap_start()，然后原地挂起，
+        不启动链路/M207/TMP117/控制/网页。用于区分 WiFi 上电电流问题
+        到底来自硬件供电还是业务初始化负载。
+        生产/交付固件必须关闭。
+
 endmenu
 
 menu "TCS R1e 取证"

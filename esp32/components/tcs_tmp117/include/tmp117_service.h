@@ -1,9 +1,11 @@
 /**
  * tmp117_service.h — TMP117 体温采样服务（ESP32-S3 主控侧；R1c，任务书 v11.3 第十一章）
  *
- * I2C0（GPIO8 SDA / GPIO9 SCL @100kHz，接线表 T1-T3；内部上拉，模块板载上拉则并联无害）。
+ * I2C0（GPIO8 SDA / GPIO9 SCL @50kHz，接线表 T1-T3；内部上拉约 45kΩ 仅为兜底，
+ * SDA/SCL 必须各外接 4.7kΩ 上拉到 3.3V——2026-12-02 实测：只靠内部上拉 + 100kHz 时
+ * WiFi 开启后 NACK 率 >80%，降到 50kHz 可先保通，根治仍需外部上拉）。
  * 100ms 采样（核 1）；大端 2B×0.0078125=°C；滑动均值窗口 8；
- * H6.7 合理性滤波（25~45°C 且 |Δ|≤2°C/s，post_body_sanity_ok）；不合理样本按通信错误计。
+ * H6.7 合理性滤波（15~42°C 且 |Δ|≤2°C/s，post_body_sanity_ok）；不合理样本按通信错误计。
  * 健康机：连续 10 错→掉线沿 ALM_BODY_SENSOR（粘滞至人工 ack）；连续 3 成功→恢复数据（报警位保持）。
  * 注入 API（E-21/E-22 与 R1e console 共用）：tmp117_sim_set/disable。
  * 纯函数复用 tmp117_pure.c（Q5 提取自 project_tcs tmp117.c）。

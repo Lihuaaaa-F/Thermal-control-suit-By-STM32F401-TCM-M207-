@@ -1,6 +1,6 @@
 /* test_post.c — H6 PC 单测：合理性滤波 + 布防三态机 + POST 聚合（向量含边沿）
  * 向量口径（任务书 v7.3 §2 H6/H6.7）：
- *   体温 25~45°C、|Δ|>2°C/s 不可信；M207 |Δ|>10°C/s 不可信；
+ *   体温 15~42°C、|Δ|>2°C/s 不可信；M207 |Δ|>10°C/s 不可信；
  *   三态 UNARMED_ABSENT ⇄ ARMED_ONLINE ⇄ LOST_ALARM；上线补入=连续 10 次健康采样+人工清。
  */
 #include <stdio.h>
@@ -15,11 +15,11 @@ static int g_pass, g_fail;
 /* ====== 1. 合理性滤波 ====== */
 static void test_body_sanity(void)
 {
-    /* 范围边沿：25.0/45.0 过，24.9/45.1 不过 */
-    CHECK(post_body_sanity_ok(0, 25.0f, 0) == 1, "body 25.0 in range");
-    CHECK(post_body_sanity_ok(0, 45.0f, 0) == 1, "body 45.0 in range");
-    CHECK(post_body_sanity_ok(0, 24.9f, 0) == 0, "body 24.9 out of range");
-    CHECK(post_body_sanity_ok(0, 45.1f, 0) == 0, "body 45.1 out of range");
+    /* 范围边沿（2026-12-02 用户裁定改 15~42）：15.0/42.0 过，14.9/42.1 不过 */
+    CHECK(post_body_sanity_ok(0, 15.0f, 0) == 1, "body 15.0 in range");
+    CHECK(post_body_sanity_ok(0, 42.0f, 0) == 1, "body 42.0 in range");
+    CHECK(post_body_sanity_ok(0, 14.9f, 0) == 0, "body 14.9 out of range");
+    CHECK(post_body_sanity_ok(0, 42.1f, 0) == 0, "body 42.1 out of range");
     /* 首样本（dt=0）只查范围 */
     CHECK(post_body_sanity_ok(0, 36.8f, 0) == 1, "body first sample range only");
     /* 速率边沿：|Δ|=2.0°C/s 过（≤），2.1°C/s 不过 */

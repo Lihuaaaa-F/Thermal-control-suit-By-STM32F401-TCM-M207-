@@ -55,19 +55,23 @@ static portMUX_TYPE s_qmux = portMUX_INITIALIZER_UNLOCKED;
 
 /* ====== 节律常量（第八章 / 正典）====== */
 #define M207_TICK_MS     50u     /* 队列服务节拍 = 铁律间隔 */
-#define M207_POLL_MS     500u    /* 轮询交替周期 */
-#define M207_REPLY_TICKS 6u      /* 应答窗 300ms（6 拍）。原 100ms 对 57600 波特+模块行
-                                  * 组装过紧：偶发超时累计 5 次即误判离线→SAFE，实测表现
-                                  * 为「拔插一次线就停机、要人工确认」。（2026-11-19）*/
+#define M207_POLL_MS     250u    /* 轮询交替周期（2026-12-02：500→250，每通道 2Hz；实测应答 ≤50ms）*/
+#define M207_REPLY_TICKS 4u      /* 温度应答窗 200ms（4 拍）。实测 lat_max=50ms，4× 余量 */
+#define M207_ELEC_REPLY_TICKS 2u /* 电学量应答窗 100ms（2 拍；只借温度空档，不能占满温度窗）*/
 #define M207_FAIL_LIMIT  5       /* 5 连败离线（F5）*/
 #define M207_PROBE_TICKS 20u     /* 离线探测 1s */
+/* 电学量(V/I)最小间隔 500ms：4 个量轮转 → 每个值约 2s 刷新一次。
+ * 2026-12-02 用户要求放慢；上限受 M207_ELEC_STALE_MS=3s 约束，不能再慢。
+ * （试过 1s 间隔：温度应答窗把空档吃掉，实测掉到 ~11s/值 → 功率显示变未知，已回退。）*/
+#define M207_ELEC_POLL_TICKS 16u /* 电学量(V/I)最小间隔 800ms：4 个量轮转 → 每个值约 3.2s
+                                  * （受 M207_ELEC_STALE_MS=5s 约束，不能再慢）*/
 #define M207_Q_LEN       16
 #define M207_CMD_MAX     40
 #define M207_OPEN_DEBOUNCE 3   /* 连续 =2 次数达标才判断线（防交错误归属）*/
 #define M207_PEND_MAX    4       /* 在途写确认事务（FIFO）*/
 #define M207_PERF_WIN    200u    /* perf 汇报窗 = 200 拍 = 10s */
 #define M207_SAVE_N      32u     /* "保存到模块"的帧数：TC1/TC2 各 16 个参数（映射表前 32 项）*/
-#define M207_STATUS_POLL_TICKS 1200u   /* 模块自带保护状态轮询：60s（X04-F-05 ①）*/
+#define M207_STATUS_POLL_TICKS 400u    /* 模块自带保护状态轮询：20s（X04-F-05 ①；2026-12-02 由 60s 加快）*/
 #define M207_LINE_IDLE_MS 500u   /* M12-F-10：半行空闲超过这么久就丢弃（一行在 57600 下最长 11ms 到齐）*/
 
 /* ====== 队列消息（生产者：任意任务 API/内部；消费者：服务任务）====== */
@@ -132,7 +136,9 @@ static struct {
     uint16_t linedrop;                  /* M12-F-10：没进解析器的行（超长整行 / 空闲半行 / 溢出清缓冲）*/
     uint32_t tx, rx_lines, parse_err;
     uint32_t tick_max_us, fsm_max_us;    /* perf 窗口内最大值 */
+    uint32_t lat_max_ms, lat_sum_ms, lat_n;  /* 温度应答延迟统计（2026-12-02）*/
 } s_stat;
+static uint32_t s_poll_sent_ms;          /* 本次温度询问发出的时刻（0=无在途）*/
 static uint32_t s_txdrop;                /* 发送环满丢帧（服务出口报 -1 的次数）*/
 static uint8_t  s_perf_due;
 
@@ -585,7 +591,7 @@ static void m207_elec_result(int ok, const char *why)
 static void m207_elec_yield(void)
 {
     s_elec_wait = 0;
-    s_elec_next_tick = s_tick + M207_REPLY_TICKS + 1u;
+    s_elec_next_tick = s_tick + M207_ELEC_REPLY_TICKS + 1u;
 }
 
 static void m207_elec_tx_note(int sent)
@@ -606,12 +612,13 @@ static const char *m207_elec_poll(void)
     if ((int32_t)(s_tick - s_elec_next_tick) < 0) return NULL;
     /* 空档要放得下一个应答窗：截止拍必须早于下一次温度轮询（温度轮询永不被它挤后，
      * 它的回码也永远不会落进温度查询的等待窗）*/
-    if (s_tick + M207_REPLY_TICKS >= s_next_poll) return NULL;
+    if (s_tick + M207_ELEC_REPLY_TICKS >= s_next_poll) return NULL;
     q = (uint8_t)((s_elec_idx + 1u) % 4u);
     s_elec_idx = q;
     s_elec_wait = 1;
     s_elec_issued_tick = s_tick;
-    s_elec_deadline = s_tick + M207_REPLY_TICKS;
+    s_elec_deadline = s_tick + M207_ELEC_REPLY_TICKS;
+    s_elec_next_tick = s_tick + M207_ELEC_POLL_TICKS;   /* 电学量限速：每个值约 2s */
     return s_elec_q[q];
 }
 
@@ -764,6 +771,17 @@ static void m207_handle_line(const char *line)
         return;
     }
     if (r.kind == M207_KIND_REPLY && strcmp(r.param, "TCACTTEMP") == 0) {
+        /* 2026-12-02：温度应答延迟统计（真实毫秒）。只统计温度轮询的应答，
+         * 供"应答窗 300ms 能否缩到 200ms"的决策；超时样本已在超时分支作废。 */
+        if (s_poll_sent_ms) {
+            uint32_t lat = s_now_ms - s_poll_sent_ms;
+            if (lat < 5000u) {
+                if (lat > s_stat.lat_max_ms) s_stat.lat_max_ms = lat;
+                s_stat.lat_sum_ms += lat;
+                s_stat.lat_n++;
+            }
+            s_poll_sent_ms = 0;
+        }
         if (s_have_temp[r.module]) {
             /* dt 用真实毫秒：服务拍被饿后拍号落后于真实时间（M12-F-07 的追赶拍被吞），
              * 按拍号算会把隔了很久才来的合理样本误判成跳变。*/
@@ -941,6 +959,7 @@ static const char *m207_fsm_poll(void)
                 }
                 s_fail++;                /* 总链路失败计数（全通道静默才判离线）*/
                 s_waiting = 0;
+                s_poll_sent_ms = 0;      /* 超时：本次延迟样本作废 */
                 if (s_fail >= M207_FAIL_LIMIT) { m207_go_offline(); return NULL; }
             }
             return NULL;
@@ -952,6 +971,7 @@ static const char *m207_fsm_poll(void)
             snprintf(cmd, sizeof(cmd), "TC%u:TCACTTEMP?\r", (unsigned)s_poll_ch);
             s_poll_ch = (s_poll_ch == 1) ? 2u : 1u;
             s_waiting = 1;
+            s_poll_sent_ms = s_now_ms;   /* 延迟统计起点（真实毫秒）*/
             return cmd;
         }
         /* m1（模式页）：温度轮询的空档借给电学量查询——不占温度轮询的位置、不拖后它的应答截止 */
@@ -1176,6 +1196,9 @@ int m207_core_perf_take(m207_core_perf_t *out)
     if (out) {
         out->tick_max_us = s_stat.tick_max_us;
         out->fsm_max_us = s_stat.fsm_max_us;
+        out->lat_max_ms = s_stat.lat_max_ms;
+        out->lat_avg_ms = s_stat.lat_n ? (s_stat.lat_sum_ms / s_stat.lat_n) : 0u;
+        out->lat_n = s_stat.lat_n;
         out->tx = s_stat.tx; out->rx_lines = s_stat.rx_lines; out->parse_err = s_stat.parse_err;
         out->nak = s_stat.nak; out->verify_ok = s_stat.verify_ok; out->resend = s_stat.resend;
         out->offline = s_stat.offline; out->qdrop = s_stat.qdrop; out->wdrop = s_stat.wdrop;
@@ -1185,6 +1208,9 @@ int m207_core_perf_take(m207_core_perf_t *out)
     }
     s_stat.tick_max_us = 0;
     s_stat.fsm_max_us = 0;
+    s_stat.lat_max_ms = 0;
+    s_stat.lat_sum_ms = 0;
+    s_stat.lat_n = 0;
     return 1;
 }
 

@@ -27,6 +27,10 @@
 
 #define TMP117_ADDR7        0x48
 #define TMP117_I2C_TIMEOUT_MS 10
+/* I2C 速率：默认 50kHz（原 100kHz）。内部上拉只有 ~45kΩ，100kHz 下上升沿余量太小，
+ * WiFi 一开就大量 NACK（2026-12-02 实测 err≈7/s、有效样本≈1.6/s）。降频先保通；
+ * 根治仍需 SDA/SCL 各外接 4.7kΩ 上拉到 3.3V。 */
+#define TMP117_I2C_HZ       50000
 
 static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
@@ -95,7 +99,7 @@ int tmp117_service_start(void)
     i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = TMP117_ADDR7,
-        .scl_speed_hz = 100000,
+        .scl_speed_hz = TMP117_I2C_HZ,
     };
     err = i2c_master_bus_add_device(s_bus, &dev_cfg, &s_dev);
     if (err != ESP_OK) {
@@ -114,7 +118,7 @@ int tmp117_service_start(void)
     if (xTaskCreatePinnedToCore(tmp117_task, "tmp117_svc", 4096, NULL,
                                 5, &s_task, 1) != pdPASS) return -1;
     s_started = 1;
-    ESP_LOGI(TAG, "service started i2c0 sda=8 scl=9 100k core=1");
+    ESP_LOGI(TAG, "service started i2c0 sda=8 scl=9 %dkHz core=1", TMP117_I2C_HZ / 1000);
     return 0;
 }
 

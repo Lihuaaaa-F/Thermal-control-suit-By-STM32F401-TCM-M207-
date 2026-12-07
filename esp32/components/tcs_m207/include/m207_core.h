@@ -61,6 +61,9 @@ void m207_core_rx_flush(void);
 typedef struct {
     uint32_t tick_max_us;      /* 窗口内最长的拍（队列服务+节拍，预算 1000µs）*/
     uint32_t fsm_max_us;       /* 窗口内最长的轮询状态机调用（预算 300µs）*/
+    uint32_t lat_max_ms;       /* 温度轮询应答延迟：窗口内最大值（2026-12-02 加，用于定应答窗）*/
+    uint32_t lat_avg_ms;       /* 平均应答延迟（lat_n>0）*/
+    uint32_t lat_n;            /* 本窗口计入延迟的应答数 */
     /* 累计计数快照（[M207P] 汇报行用）*/
     uint32_t tx, rx_lines, parse_err;
     uint16_t nak, verify_ok, resend, offline, qdrop, wdrop;

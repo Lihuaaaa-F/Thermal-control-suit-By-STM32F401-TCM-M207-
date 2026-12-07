@@ -133,7 +133,10 @@ static void m207_task(void *arg)
          * 使下行间隔 <50ms，违反正典 §4 铁律。这里吞掉过早的追赶拍（不消费队列、不发帧）。*/
         {
             int64_t now_us = esp_timer_get_time();
-            if (last_proc_us && (now_us - last_proc_us) < 50000) continue;
+            /* 2026-12-02：原判据 <50000us 对抖动过敏——只要本拍比上拍早 0.1ms
+             * （49.9ms）就整拍跳过，下一拍变成 ~100ms；实测节拍被拉长到 ~85ms，
+             * 温度轮询实际只有 0.65Hz/通道。放宽到 45ms：只吞真正的追赶拍。*/
+            if (last_proc_us && (now_us - last_proc_us) < 45000) continue;
             last_proc_us = now_us;
         }
 #if CONFIG_TCS_M207_SELFLOOP
@@ -170,7 +173,8 @@ static void m207_task(void *arg)
             ESP_LOGI(TAG,
                      "[M207P] tick_max=%luous (fsm_max=%luous; budget 1000/300) "
                      "tx=%lu rxline=%lu perr=%lu nak=%u vok=%u rsend=%u off=%u "
-                     "qdrop=%u wdrop=%u stk=%uW | unexpected=%u txdrop=%lu linedrop=%u",
+                     "qdrop=%u wdrop=%u stk=%uW | unexpected=%u txdrop=%lu linedrop=%u "
+                     "lat_max=%lums lat_avg=%lums lat_n=%lu",
                      (unsigned long)pf.tick_max_us,
                      (unsigned long)pf.fsm_max_us,
                      (unsigned long)pf.tx, (unsigned long)pf.rx_lines,
@@ -180,7 +184,9 @@ static void m207_task(void *arg)
                      (unsigned)pf.wdrop, (unsigned)stk,
                      /* M12-F-14：这三项原来不可见（unexpected 只有字面量、txdrop 是函数内静态、
                       * linedrop 没有出口）——它们恰恰是"发出去的没到 / 回来的没懂"的痕迹 */
-                     (unsigned)pf.unexpected, (unsigned long)pf.txdrop, (unsigned)pf.linedrop);
+                     (unsigned)pf.unexpected, (unsigned long)pf.txdrop, (unsigned)pf.linedrop,
+                     (unsigned long)pf.lat_max_ms, (unsigned long)pf.lat_avg_ms,
+                     (unsigned long)pf.lat_n);
         }
     }
 }

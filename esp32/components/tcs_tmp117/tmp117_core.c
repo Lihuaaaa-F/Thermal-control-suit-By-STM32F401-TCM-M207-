@@ -30,10 +30,15 @@ static const char *TAG = "TMP117";
 #endif
 
 static const tmp117_cfg_t s_default_cfg = {
-    .sample_ms      = 100u,
+    /* 2026-12-02 用户裁定：采样 10Hz → 2Hz（体温变化慢，降 I2C/CPU 负载）。
+     * 注意时序副作用：健康机仍是 10 错/3 成 → 掉线沿 5s（原 1s）、恢复 1.5s（原 0.3s）。
+     * 若要保住 F4 的 1s 掉线沿，需改成时间判据（≥2 错且 ≥1s）——待用户裁决。*/
+    .sample_ms      = 500u,
     .lost_ms        = 1000u,    /* 失联降频：错满 10 次后 1s 试联（F4 恢复检测 ≤1s 首样）*/
     .id_retry_ms    = 5000u,
-    .cfg_check_ms   = 1000u,
+    /* 配置周期校验 5s（原 1s）。2Hz 采样下 1s 校验会把一半的拍变成"只读配置"，
+     * 有效样本掉到 1/s；5s 校验 → 约 1.8 样本/s。代价：被外部改成关断模式的发现延迟 5s。*/
+    .cfg_check_ms   = 5000u,
     .cfg_rewrite_ms = 1000u,
 };
 
@@ -56,10 +61,10 @@ static void on_sensor_lost(void)
     T117_LOGW("LOST (%u err-run) -> ALM_BODY_SENSOR (sticky)", TMP117_ERR_TRIP);
 }
 
-/* ====== 门③：单样本接受——H6.7 合理性（25~45°C 且 |Δ|≤2°C/s）====== */
+/* ====== 门③：单样本接受——H6.7 合理性（15~42°C 且 |Δ|≤2°C/s）====== */
 static int sample_accept(const tmp117_core_t *c, float cv, uint32_t now_ms)
 {
-    /* R1 修复 M13-F-03：首样本也过 25–45°C 范围检查（dt=0 → 只查范围，不查变化率）*/
+    /* R1 修复 M13-F-03：首样本也过 15–42°C 范围检查（dt=0 → 只查范围，不查变化率）*/
     if (!c->have_valid) return post_body_sanity_ok(cv, cv, 0.0f);
     /* M13-F-04：dt 用真实毫秒。失联降频到 1s 后一拍是 1s，按拍数算却只当 0.1s——
      * 恢复期的变化率判据被收紧 10 倍，物理上合理的首样会被当 implausible 丢掉并再计一次错。 */
@@ -157,26 +162,6 @@ int tmp117_core_tick(tmp117_core_t *c, uint32_t now_ms)
         T117_LOGI("CONFIG read back OK (0x%04X)", be16(buf));
         goto no_data;
     }
-    if ((uint32_t)(now_ms - c->last_cfg_ms) >= c->cfg.cfg_check_ms) {
-        /* 周期校验：这一拍读配置代替读温度。器件若被改成关断模式，温度寄存器冻结而
-         * I2C 照常应答——只看读数永远发现不了。 */
-        uint16_t v;
-        c->last_cfg_ms = now_ms;
-        if (io->read_reg(io->ctx, TMP117_REG_CONFIG, buf) != 0) goto comm_err;
-        v = be16(buf);
-        if (!tmp117_cfg_matches(v)) {
-            c->cfg_ok = 0;
-            c->cfg_bad_cnt++;
-            if ((uint32_t)(now_ms - c->last_rewrite_ms) >= c->cfg.cfg_rewrite_ms)
-                c->cfg_written = 0;
-            T117_LOGW("CONFIG changed under us: 0x%04X (expected 0x%04X) -> stop sampling, rewrite",
-                      v, TMP117_CFG_WORD);
-            goto no_data;
-        }
-        ok = 1;                               /* 通信正常、模式正确：数据流健康，只是这一拍没有新样本 */
-        goto decided;
-    }
-
     /* ===== 读温度 → 门③ ===== */
     if (io->read_reg(io->ctx, TMP117_REG_TEMP, buf) != 0) goto comm_err;
     {
@@ -192,6 +177,25 @@ int tmp117_core_tick(tmp117_core_t *c, uint32_t now_ms)
         } else {
             c->stat_err++;
             T117_LOGW("implausible sample %.2f dropped (H6.7)", (double)cv);
+        }
+    }
+
+    /* 配置周期校验（2026-12-02：不再"这一拍只读配置"，改成同拍第二次事务）。
+     * 原实现每 cfg_check_ms 用读配置替换读温度——2Hz 采样下等于每 2 拍丢 1 个样本
+     * （实测只有 1/s）。现在每 5s 多一次事务，采样率保持 2Hz 不丢。 */
+    if ((uint32_t)(now_ms - c->last_cfg_ms) >= c->cfg.cfg_check_ms) {
+        uint16_t v;
+        c->last_cfg_ms = now_ms;
+        if (io->read_reg(io->ctx, TMP117_REG_CONFIG, buf) != 0) goto comm_err;
+        v = be16(buf);
+        if (!tmp117_cfg_matches(v)) {
+            c->cfg_ok = 0;
+            c->cfg_bad_cnt++;
+            if ((uint32_t)(now_ms - c->last_rewrite_ms) >= c->cfg.cfg_rewrite_ms)
+                c->cfg_written = 0;
+            T117_LOGW("CONFIG changed under us: 0x%04X (expected 0x%04X) -> stop sampling, rewrite",
+                      v, TMP117_CFG_WORD);
+            /* 本拍样本已取；下一拍起走 cfg_ok=0 的重写/复核路径 */
         }
     }
     goto decided;

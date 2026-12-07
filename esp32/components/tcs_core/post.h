@@ -9,7 +9,7 @@
  *   - ARMED→LOST：源失联沿（报警由 control FMEA 置位，本机记状态）
  *   - LOST→ARMED：人工清报警(acked) 且 连续 10 次健康采样(上线补入)
  *   - 任意态→UNARMED：mode08==2
- * 合理性滤波（H6.7）：体温 25~45°C 且 |Δ|≤2°C/s；M207 |Δ|>10°C/s → 按失联路径。
+ * 合理性滤波（H6.7）：体温 15~42°C 且 |Δ|≤2°C/s；M207 |Δ|>10°C/s → 按失联路径。
  *
  * 纯逻辑（零 HAL）PC 单测：post_arm_step/post_*_sanity_ok/post_set_result 聚合；
  * 目标机侧 post_init/post_poll 在 main 装配（TCS_UNIT_TEST 下不编译）。
@@ -45,7 +45,7 @@ typedef enum {
 #define POST_M207_WAIT_MS     2500u /* M207 一拍宽限（≤ boot→UI 3s 预算内不阻塞）*/
 
 /* ====== 纯逻辑 1：合理性滤波（H6.7）====== */
-/* 体温：25~45°C 且 |Δ| ≤ 2°C/s（dt_s 为距上一有效样本的秒数）。首样本（dt=0）只查范围。 */
+/* 体温：15~42°C 且 |Δ| ≤ 2°C/s（dt_s 为距上一有效样本的秒数）。首样本（dt=0）只查范围。 */
 uint8_t post_body_sanity_ok(float prev, float cur, float dt_s);
 /* M207 水温：|Δ| > 10°C/s 判不可信（调用方走失联路径）；首样本放行。 */
 uint8_t post_m207_sanity_ok(float prev, float cur, float dt_s);

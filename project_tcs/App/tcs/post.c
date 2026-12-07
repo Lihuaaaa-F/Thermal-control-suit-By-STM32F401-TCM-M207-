@@ -12,8 +12,8 @@
 /*                       纯逻辑（PC 单测覆盖）                             */
 /* ===================================================================== */
 
-#define POST_BODY_MIN_C    25.0f
-#define POST_BODY_MAX_C    45.0f
+#define POST_BODY_MIN_C    15.0f   /* 2026-12-02 用户裁定：体温窗口 15~42（原 25~45）*/
+#define POST_BODY_MAX_C    42.0f
 #define POST_BODY_MAX_RATE 2.0f    /* °C/s */
 #define POST_M207_MAX_RATE 10.0f   /* °C/s */
 

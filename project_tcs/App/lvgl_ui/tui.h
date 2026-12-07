@@ -41,8 +41,13 @@ void tui_p0_build(lv_obj_t *scr);   int tui_p0_update(void);   /* 主页 */
 void tui_p1_build(lv_obj_t *scr);   int tui_p1_update(void);   void tui_p1_set_banner_room(int room);
 void tui_p2_build(lv_obj_t *scr);   int tui_p2_update(void);   void tui_p2_set_banner_room(int room);
 void tui_p3_build(lv_obj_t *scr);   int tui_p3_update(void);   void tui_p3_set_banner_room(int room);
-/* m1"模式"页（2026-11-26）：手动模式下两路 TEC 各点"制冷 / 暂停 / 制热"，手动 / 自动两页都显示功率 */
+/* m1"模式"页（2026-11-26）：手动模式下两路 TEC 各点"制冷 / 暂停 / 制热"，手动 / 自动两页都显示功率。
+ * WP-PUMP（2026-12-07）：标题行右侧多了"温控 | 水泵"两个标签页；tab 0 = 温控（上面的内容），
+ * tab 1 = 水泵（两路水泵各"自动 / 开 / 关"）。底栏风扇 / 切换模式 / 急停两个标签页共用。 */
 void tui_p4_build(lv_obj_t *scr);   int tui_p4_update(void);   void tui_p4_set_banner_room(int room);
+/* 选哪个标签页（0 温控 / 1 水泵）。只在台架 / 仿真档给走查命令用（tui.c 的 g_ui_cmd 18 / 19）；
+ * 真机上点标题行的两个标签键。改了之后由走查命令自己请求重建当前页。*/
+void tui_p4_set_tab(int tab);
 #if TCS_PROFILE >= 1
 void tui_diag_build(lv_obj_t *scr, int mode);                   /* 诊断页（只走查用；交付档不编译）*/
 void tui_diag_set_mode(int mode);
@@ -70,6 +75,7 @@ void ui_toast(const char *text);
  * 1=dlg_estop 2=dlg_mode 3=goto 调参 4=goto 曲线 5=goto 连接 6=风扇切换 7=切手动
  * 8=点击横幅 9=TUNE +step 10=TUNE -step 11=TUNE 步进切换 12=TUNE 行选择+1 13=HOME
  * 14=TUNE 滑条中点 15=关弹窗 16=关旧弹窗→开急停弹窗 100..103=诊断页 17=goto 模式页（m1，2026-11-26）
+ * 18=模式页·温控标签 19=模式页·水泵标签（WP-PUMP，2026-12-07；只换页面内容，不发任何执行器命令）
  * 审查条目 M03-F-12：g_ui_cmd 能开弹窗、切页、切风扇、切手动——交付档里没有这个变量，
  * 也没有消费它的代码。tui_step_toggle 不在此列：调参页自己的步进按钮在用。 */
 #if TCS_PROFILE >= 1

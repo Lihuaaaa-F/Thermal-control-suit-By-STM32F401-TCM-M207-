@@ -371,6 +371,9 @@ void tui_dlg_mode(void)
 void tui_goto(tui_page_t p)
 {
     s_page = p;
+    /* WP-PUMP：离开模式页（去别的页）就把标签页复位——下次进来回到"温控"。
+     * 停在模式页上的整页重建（手动 / 自动互换、点标签键）不经过这一句，标签页保持。*/
+    if (p != TUI_MODE) tui_p4_set_tab(0);
     tui_dlg_close();
     toast_hide();                      /* 提示是说刚才能那一页的事，换了页就不再挂着 */
     ui_ack_cancel(&s_ack);
@@ -426,6 +429,10 @@ static void ui_cmd_dispatch(uint32_t cmd)
         case 15: tui_dlg_close(); break;
         case 16: tui_dlg_close(); tui_dlg_estop(); break;
         case 17: tui_request(TUI_MODE); break;      /* m1（模式页）：走查 / estop_matrix 用 */
+        /* WP-PUMP：模式页的两个标签页之间切换（只换页面内容，不碰任何执行器）。
+         * 走查 / 截图工具靠它到"水泵"标签页——不需要注入点击，也就点不到水泵键上。*/
+        case 18: tui_p4_set_tab(0); tui_request(TUI_MODE); break;
+        case 19: tui_p4_set_tab(1); tui_request(TUI_MODE); break;
         /* —— 诊断页（只走查用）—— */
         case 100: tui_diag_set_mode(0); tui_request(TUI_DIAG); break;
         case 101: tui_diag_set_mode(1); tui_request(TUI_DIAG); break;
@@ -476,6 +483,14 @@ static void input_refresh(void)
         s_in.tec_known = t.known;                   /* S 线 i3：哪一路的开关状态可信 */
         /* S 线 i3（条目 11）：链路不新鲜 + 版本拒收计数还在涨 -> 横幅换「主控固件与屏不匹配」*/
         s_in.ver_mismatch = ui_vr_mismatch(&s_vr, tcs_link_snap_ver_rejects(), s_in.now_ms);
+    }
+    /* WP-PUMP：两路水泵的开关 / 设置 / 强关告警（main.c 从 0x20 / 0x21 落下来的镜像）*/
+    {
+        tcs_link_pump_t p;
+        tcs_link_pump_copy(&p);
+        s_in.pump_on   = (uint8_t)((p.on1 ? 1u : 0u) | (p.on2 ? 2u : 0u));
+        s_in.pump_mode = (uint8_t)((p.mode1 & 0x03u) | (uint8_t)((p.mode2 & 0x03u) << 2));
+        s_in.pump_warn = (uint8_t)(p.warn & 0x03u);
     }
     s_lv = ui_link_view(&s_in);
 }

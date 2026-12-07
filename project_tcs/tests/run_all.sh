@@ -577,6 +577,10 @@ run ui_known    tests/test_ui_known.c        App/lvgl_ui/ui_model.c
 run ui_svc      tests/test_ui_svc.c          App/lvgl_ui/ui_model.c
 # S-G i3（条目 11）：协议版本不配对时屏上的表现——版本拒收计数在涨 + 链路不新鲜 → 横幅换文案（行为不变）
 run ui_mismatch tests/test_ui_mismatch.c     App/lvgl_ui/ui_model.c
+# WP-PUMP（2026-12-07 用户裁决）：主页"泵开 / 泵关"、模式页"水泵"标签页（输出 / 设置 / 高亮 / 点击规则 / 等回读）、
+# TEC 运行时强关泵的红色横幅——判定都在 ui_model.c，画在 tui_p0.c / tui_p4_mode.c。
+# 判别性：mutation_ui_model.py 的 P 系列逐个改坏，本用例必须变红。
+run ui_pump     tests/test_ui_pump.c         App/lvgl_ui/ui_model.c
 if [ -n "$PYBIN" ] && "$PYBIN" tools/proto_ref.py selftest; then :; else echo "[proto_ref_selftest] FAIL"; FAIL=1; fi
 
 

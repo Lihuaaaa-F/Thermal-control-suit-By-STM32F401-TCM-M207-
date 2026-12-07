@@ -22,6 +22,8 @@ SRC = PROJ / "App" / "lvgl_ui" / "ui_model.c"
 TEST = HERE / "test_ui_model.c"
 # S 线 i3（2026-11-26）：TEC 开关状态"未知"的用例。变异表里带第 4 个元素的条目配这一份编译运行。
 TEST_KNOWN = HERE / "test_ui_known.c"
+# WP-PUMP（2026-12-07）：主页泵胶囊 / 模式页"水泵"标签页 / 强关告警横幅的用例。P 系列变异配这一份。
+TEST_PUMP = HERE / "test_ui_pump.c"
 VARS64 = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 
 # (名称, 文件内唯一原文, 替换文)。原文必须在 ui_model.c 里恰好出现一次。
@@ -146,6 +148,71 @@ MUTATIONS = [
     # S-G r9f（R9-08，2026-11-26）：ALM_PROTO 是提示位——不进"还有 N 条"（用户找不到那一条）。
     ("M35 ALM_PROTO 重新算进\"还有 N 条\"（提示位虚增未知报警）",
      "    alarm = (uint16_t)(alarm & (uint16_t)~UI_ALARM_TIPS_MASK);\n", ""),
+    # ---- WP-PUMP（2026-12-07）：主页"泵开 / 泵关"、模式页"水泵"标签页、强关告警横幅、等回读。
+    #      用例 tests/test_ui_pump.c（每条的第 4 个元素）。----
+    ("P01 主页：泵2 的开关跟着泵1 走",
+     "    out->pump2 = (uint8_t)((in->pump_on >> 1) & 1u);\n    out->pump_warn",
+     "    out->pump2 = (uint8_t)(in->pump_on & 1u);\n    out->pump_warn", TEST_PUMP),
+    ("P02 主页：强关告警不上主页（胶囊不会画红）",
+     "    out->pump_warn = (uint8_t)(in->pump_warn & 0x03u);",
+     "    out->pump_warn = 0;", TEST_PUMP),
+    ("P03 主页：告警变了不重画泵胶囊",
+     "        was->pump_warn != now->pump_warn) m |= UI_H_PUMP;",
+     "        0) m |= UI_H_PUMP;", TEST_PUMP),
+    ("P04 水泵页：泵2 的实际输出跟着泵1 走",
+     "    out->on[1]   = (uint8_t)((in->pump_on >> 1) & 1u);",
+     "    out->on[1]   = (uint8_t)(in->pump_on & 1u);", TEST_PUMP),
+    ("P05 水泵页：泵2 的设置读成泵1 的",
+     "    out->mode[1] = (uint8_t)((in->pump_mode >> 2) & 0x03u);",
+     "    out->mode[1] = (uint8_t)(in->pump_mode & 0x03u);", TEST_PUMP),
+    ("P06 水泵页：主控断了仍把旧的设置 / 输出当真",
+     "    if (out->link != UI_LINK_UP) return;\n    out->safe    = (uint8_t)((in->alarm & UI_SAFE_ALARMS) != 0);",
+     "    out->safe    = (uint8_t)((in->alarm & UI_SAFE_ALARMS) != 0);", TEST_PUMP),
+    ("P07 水泵页：三个键全高亮",
+     '    return (s->mode[ch] == (uint8_t)mode) ? UI_MD_BTN_ON : UI_MD_BTN_NORMAL;',
+     "    return UI_MD_BTN_ON;", TEST_PUMP),
+    ("P08 水泵页：主控断了键不置灰",
+     "    if (s->link != UI_LINK_UP) return UI_MD_BTN_OFF;\n    if (ch < 0 || ch > 1) return UI_MD_BTN_NORMAL;\n    /* 高亮的是主控回读里",
+     "    if (ch < 0 || ch > 1) return UI_MD_BTN_NORMAL;\n    /* 高亮的是主控回读里", TEST_PUMP),
+    ("P09 水泵页：安全态下点了照发",
+     '    if (s->safe)               return "安全态下不可操作，请先解除报警";\n    return NULL;',
+     "    return NULL;", TEST_PUMP),
+    ("P10 水泵页：链路断了点了照发",
+     '    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";\n    /* 安全态下两泵由主控强制开',
+     "    /* 安全态下两泵由主控强制开", TEST_PUMP),
+    ("P11 水泵页：安全态强制开时仍只写\"停止 / 运行\"（设置停在关时看着像没生效）",
+     '    if (s->safe && on)         return "强制运行";',
+     "", TEST_PUMP),
+    ("P12 水泵页：强关告警不写进状态文字",
+     '    if (s->warn[ch])           return "强关告警";',
+     '    if (0)           return "强关告警";', TEST_PUMP),
+    ("P13 水泵页：告警变了不重画那一张卡",
+     "        if (was->warn[ch]   != now->warn[ch])   m |= (uint32_t)UI_P_WARN << ch;",
+     "        if (was->warn[ch]   != now->warn[ch])   ;", TEST_PUMP),
+    ("P14 等回读：点击之前到的那一帧也算回话",
+     "    if (mode_now == c->mode && in->snap_seq != c->seq_at_send) {",
+     "    if (mode_now == c->mode) {", TEST_PUMP),
+    ("P15 等回读：去掉静置期（拿在途旧帧下结论）",
+     '    if (dt < UI_ACK_SETTLE_MS) return UI_MC_WAIT;      /* 与"点确认"同一个静置口径 */\n    /* 点击之后链路断了：屏上残留的设置',
+     '    if (0) return UI_MC_WAIT;      /* 与"点确认"同一个静置口径 */\n    /* 点击之后链路断了：屏上残留的设置', TEST_PUMP),
+    ("P16 等回读：点击之后断链仍拿陈旧设置下结论",
+     '屏上残留的设置是断开那一刻的旧值，说明不了"没改成" */\n    if (link_is_stale(in)) {',
+     '屏上残留的设置是断开那一刻的旧值，说明不了"没改成" */\n    if (0) {', TEST_PUMP),
+    ("P17 横幅：强关泵不出横幅",
+     "    if (in->pump_warn & 0x03u) {\n        uint8_t w = (uint8_t)(in->pump_warn & 0x03u);",
+     "    if (0) {\n        uint8_t w = (uint8_t)(in->pump_warn & 0x03u);", TEST_PUMP),
+    ("P18 横幅：强关泵画成黄底",
+     'set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_HINT, who,',
+     'set_banner(out, UI_BN_PUMP_WARN, 0, UI_BN_TAP_HINT, who,', TEST_PUMP),
+    ("P19 横幅：强关泵点击去发确认（确认清不掉它）",
+     'set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_HINT, who,',
+     'set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_ACK, who,', TEST_PUMP),
+    ("P20 横幅：泵1 / 泵2 写反",
+     '                       : (w & 0x01u) ? "贴身水泵被强制关闭" : "环境水泵被强制关闭";',
+     '                       : (w & 0x01u) ? "环境水泵被强制关闭" : "贴身水泵被强制关闭";', TEST_PUMP),
+    ("P21 横幅：别的报警不算进\"还有 N 条\"",
+     '                   "TEC 运行中 · 请打开水泵", alarm_count(a));',
+     '                   "TEC 运行中 · 请打开水泵", 0);', TEST_PUMP),
 ]
 
 

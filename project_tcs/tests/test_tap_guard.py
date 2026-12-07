@@ -100,8 +100,9 @@ def main():
     print("test_tap_guard: 模式页执行器禁区（site_common.tap_guarded）")
 
     # 0) 矩形表本身
-    check(len(sc.ACTUATOR_RECTS) == 6, "ACTUATOR_RECTS 应有 6 个矩形（两行制冷/制热 + 风扇 + 切自动）")
-    check(sc.MODE_PAGE == 4, "MODE_PAGE 应是 4（s_page：0 首页 … 4 模式）")
+    check(len(sc.ACTUATOR_RECTS) == 8,
+          "ACTUATOR_RECTS 应有 8 个矩形（两行制冷/制热 + 风扇 + 切自动 + WP-PUMP 水泵标签页两行）")
+    check(sc.MODE_PAGE == 4, "MODE_PAGE 应是 4（s_page：0 首页 … 4 模式；水泵标签页与温控同页码）")
     src = (SITE / "site_common.py").read_text(encoding="utf-8")
     check("shots7/02_mode_manual.png" in src, "矩形表旁应写明坐标来源（真机截图文件名）")
 
@@ -125,10 +126,23 @@ def main():
         check(allowed(mb, px, py, 0), "首页导航键 (%d,%d) 应放行" % (px, py))
 
     # 3) 矩形边界语义：左闭右开。右下角外侧点放行、左上角点拒绝
+    #    （下边界外侧取 TEC2 行"制冷"的下方 (504,444)：TEC1 行的正下方 (504,348) 自 WP-PUMP 起落在
+    #     水泵页第二行键区的禁区里，不再是"外侧"。）
     x0, y0, x1, y1 = sc.ACTUATOR_RECTS[0]
     check(refused(FakeMB(4), x0, y0, 4), "矩形左上角 (%d,%d) 属禁区（左闭）" % (x0, y0))
     check(allowed(FakeMB(4), x1, y0, 4), "矩形右边界外侧 (%d,%d) 放行（右开）" % (x1, y0))
-    check(allowed(FakeMB(4), x0, y1, 4), "矩形下边界外侧 (%d,%d) 放行（下开）" % (x0, y1))
+    bx0, by0, bx1, by1 = sc.ACTUATOR_RECTS[2]
+    check(allowed(FakeMB(4), bx0, by1, 4), "矩形下边界外侧 (%d,%d) 放行（下开）" % (bx0, by1))
+    # WP-PUMP：水泵页两行键区的四个角与中心同样被拒（页码分不出标签页，一律拒）
+    for (px0, py0, px1, py1) in sc.ACTUATOR_RECTS[6:8]:
+        for (px, py) in ((px0, py0), (px1 - 1, py0), (px0, py1 - 1), (px1 - 1, py1 - 1),
+                         ((px0 + px1) // 2, (py0 + py1) // 2), (px1 - 40, py0 + 10)):
+            mb = FakeMB(4)
+            check(refused(mb, px, py, 4), "水泵键区 (%d,%d)-(%d,%d) 内的 (%d,%d) 应被拒" % (px0, py0, px1, py1, px, py))
+            check(mb.writes == [], "被拒的水泵键点击不得写探针（(%d,%d) 写了 %d 次）" % (px, py, len(mb.writes)))
+    # 标签键（温控 | 水泵，x 376..624，y 8..48）只换页面内容，放行
+    for (px, py) in ((376, 8), (495, 47), (504, 8), (623, 47)):
+        check(allowed(FakeMB(4), px, py, 4), "标签键 (%d,%d) 在模式页应放行（不是执行器）" % (px, py))
 
     # 4) 其它页：同样的执行器坐标放行（首页同位是导航键）
     for page in (0, 1, 2, 3):

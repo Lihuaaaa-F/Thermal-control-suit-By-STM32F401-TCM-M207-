@@ -174,6 +174,18 @@ void ui_banner_select(const ui_in_t *in, const ui_link_view_t *lv, ui_banner_t *
                    "已停止加热 · 降下来后点击解除", (uint8_t)(alarm_count(a) - 1u));
         return;
     }
+    /* WP-PUMP（2026-12-07）：TEC 在转、水泵却被强制关（主控 pump_policy 判定，经快照的 pump 字节带来）。
+     * 它不是报警位——"确认"清不掉它，把水泵切回自动 / 打开（或 TEC 停下）才消失：所以只给提示、不发确认。
+     * 排在急停 / 超温之后：那两位在的时候两泵本来就是强制开的，不会与它同时出现；
+     * 排在会自己好的通信类之前：水泵停着而 TEC 在转是眼下就要处理的事。*/
+    if (in->pump_warn & 0x03u) {
+        uint8_t w = (uint8_t)(in->pump_warn & 0x03u);
+        const char *who = (w == 0x03u) ? "两路水泵被强制关闭"
+                       : (w & 0x01u) ? "贴身水泵被强制关闭" : "环境水泵被强制关闭";
+        set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_HINT, who,
+                   "TEC 运行中 · 请打开水泵", alarm_count(a));
+        return;
+    }
     /* S 线 i3（P1-12 的另一半）：主控有后台服务没能启动（ALM_SERVICE）。这一位确认不掉——要断电重启，
      * 所以不给"点击解除"，只给提示；排在急停 / 超温之后（安全第一），压过会自己好的通信类（根因在这儿）。*/
     if (a & ALM_SERVICE) {
@@ -225,6 +237,7 @@ const char *ui_banner_tap_hint(const ui_banner_t *b)
             if (b->kind == UI_BN_ESTOP_PENDING) return "主控确认执行后才能解除";
             if (b->kind == UI_BN_SERVICE)       return "功能没能恢复，请断电重启";
             if (b->kind == UI_BN_VER_MISMATCH)  return "屏只能经探针烧录，请先烧屏";   /* S 线 i3，条目 11 */   /* S 线 i3；字库覆盖率门禁限定了用字 */
+            if (b->kind == UI_BN_PUMP_WARN)     return "到模式页的水泵标签，把水泵切回自动或打开";   /* WP-PUMP：确认清不掉它 */
             return "接好后会自动恢复，不需要点确认";
         default:              return NULL;
     }
@@ -310,6 +323,10 @@ void ui_home_state(const ui_in_t *in, const ui_link_view_t *lv, ui_home_t *out)
     /* S 线 i3（P1-09 收口）：主控说这一路的开关状态不可信（M207 离线）时，胶囊画"未知"，
      * 不拿命令意图冒充"已关"（tui_p0.c 的 paint_tec 同时看这两个量）*/
     out->tec_known = (uint8_t)(in->tec_known & 0x03u);
+    /* WP-PUMP：两路水泵的实际输出（主页"泵开 / 泵关"）与强关告警（胶囊画红）。主控不在时保持 0 */
+    out->pump1 = (uint8_t)(in->pump_on & 1u);
+    out->pump2 = (uint8_t)((in->pump_on >> 1) & 1u);
+    out->pump_warn = (uint8_t)(in->pump_warn & 0x03u);
 }
 
 uint32_t ui_home_diff(const ui_home_t *was, const ui_home_t *now)
@@ -324,6 +341,8 @@ uint32_t ui_home_diff(const ui_home_t *was, const ui_home_t *now)
     if (was->tec2 != now->tec2)   m |= UI_H_TEC2;
     if (was->estop != now->estop) m |= UI_H_ESTOP;
     if (was->tec_known != now->tec_known) m |= UI_H_TECK;
+    if (was->pump1 != now->pump1 || was->pump2 != now->pump2 ||
+        was->pump_warn != now->pump_warn) m |= UI_H_PUMP;
     return m;
 }
 
@@ -516,4 +535,97 @@ const char *ui_mode_cmd_hint(ui_mode_cmd_result_t r)
         case UI_MC_REJECTED:   return "主控没有接受这次操作，请重试";
         default:               return NULL;           /* 成了 / 还在等：不出提示 */
     }
+}
+
+/* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页 ====== */
+
+void ui_pump_state(const ui_in_t *in, const ui_link_view_t *lv, ui_pump_state_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->link = lv->link;
+    /* 主控不在：设置与输出都是断开那一刻的旧值——一律"未知 / 不可点"，不抢先也不假装实时 */
+    if (out->link != UI_LINK_UP) return;
+    out->safe    = (uint8_t)((in->alarm & UI_SAFE_ALARMS) != 0);
+    out->on[0]   = (uint8_t)(in->pump_on & 1u);
+    out->on[1]   = (uint8_t)((in->pump_on >> 1) & 1u);
+    out->mode[0] = (uint8_t)(in->pump_mode & 0x03u);
+    out->mode[1] = (uint8_t)((in->pump_mode >> 2) & 0x03u);
+    out->warn[0] = (uint8_t)(in->pump_warn & 0x01u);
+    out->warn[1] = (uint8_t)((in->pump_warn >> 1) & 0x01u);
+}
+
+uint32_t ui_pump_diff(const ui_pump_state_t *was, const ui_pump_state_t *now)
+{
+    uint32_t m = 0;
+    if (was->link != now->link) m |= UI_P_LINK;
+    if (was->safe != now->safe) m |= UI_P_SAFE;
+    for (int ch = 0; ch < 2; ch++) {
+        if (was->on[ch]   != now->on[ch])   m |= (uint32_t)UI_P_ON   << ch;
+        if (was->mode[ch] != now->mode[ch]) m |= (uint32_t)UI_P_MODE << ch;
+        if (was->warn[ch] != now->warn[ch]) m |= (uint32_t)UI_P_WARN << ch;
+    }
+    return m;
+}
+
+int ui_pump_btn_style(const ui_pump_state_t *s, int ch, int mode)
+{
+    if (s->link != UI_LINK_UP) return UI_MD_BTN_OFF;
+    if (ch < 0 || ch > 1) return UI_MD_BTN_NORMAL;
+    /* 高亮的是主控回读里"当前设置"；设置是没见过的码（3）→ 三个都不高亮 */
+    return (s->mode[ch] == (uint8_t)mode) ? UI_MD_BTN_ON : UI_MD_BTN_NORMAL;
+}
+
+const char *ui_pump_state_text(const ui_pump_state_t *s, int ch)
+{
+    uint8_t on = s->on[ch ? 1 : 0];
+    if (s->link != UI_LINK_UP) return "未知";
+    /* 安全态：两泵由主控强制开——设置可能停在"关"，如实说"强制运行"，免得看着像设置没生效 */
+    if (s->safe && on)         return "强制运行";
+    if (s->warn[ch])           return "强关告警";    /* TEC 在转、泵被强制关 */
+    return on ? "运行" : "停止";
+}
+
+const char *ui_pump_tap_block(const ui_pump_state_t *s)
+{
+    /* 链路不新鲜时不发 0x15（与模式页方向键 / 风扇键同一条口径）*/
+    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";
+    /* 安全态下两泵由主控强制开，手动设置会被拒（主控 control_manual_pump 回 -2）*/
+    if (s->safe)               return "安全态下不可操作，请先解除报警";
+    return NULL;
+}
+
+void ui_pump_cmd_start(ui_pump_cmd_t *c, const ui_in_t *in, uint8_t ch, uint8_t mode)
+{
+    c->waiting = 1;
+    c->ch = (uint8_t)(ch & 1u);
+    c->mode = mode;
+    c->sent_ms = in->now_ms;
+    c->seq_at_send = in->snap_seq;
+}
+
+ui_mode_cmd_result_t ui_pump_cmd_poll(ui_pump_cmd_t *c, const ui_in_t *in, uint8_t mode_now)
+{
+    uint32_t dt;
+    if (!c->waiting) return UI_MC_DONE;
+    dt = in->now_ms - c->sent_ms;
+    /* 主控回读的设置已经是它（而且是点击之后来的新快照）：成了。不用等满静置时间 */
+    if (mode_now == c->mode && in->snap_seq != c->seq_at_send) {
+        c->waiting = 0;
+        return UI_MC_DONE;
+    }
+    if (dt < UI_ACK_SETTLE_MS) return UI_MC_WAIT;      /* 与"点确认"同一个静置口径 */
+    /* 点击之后链路断了：屏上残留的设置是断开那一刻的旧值，说明不了"没改成" */
+    if (link_is_stale(in)) {
+        c->waiting = 0;
+        return UI_MC_NO_REPLY;
+    }
+    if (in->snap_seq == c->seq_at_send) {              /* 一帧新快照都没来 */
+        if (dt < UI_ACK_TIMEOUT_MS) return UI_MC_WAIT;
+        c->waiting = 0;
+        return UI_MC_NO_REPLY;
+    }
+    /* 来了新快照、设置还是没变：按主控当前状态说原因（主控的拒绝码不透传到屏端）*/
+    c->waiting = 0;
+    if (in->alarm & UI_SAFE_ALARMS) return UI_MC_SAFE;
+    return UI_MC_REJECTED;
 }

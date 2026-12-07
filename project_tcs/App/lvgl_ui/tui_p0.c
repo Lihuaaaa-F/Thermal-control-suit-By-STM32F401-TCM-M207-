@@ -19,6 +19,7 @@
 #define CARD_PAD    24
 #define FAN_TRACK_X (CARD2_X + 308)   /* 风扇拨杆轨道左端 */
 #define FAN_KNOB_DX 64
+#define PUMP_Y      156               /* WP-PUMP：泵胶囊的顶 = TEC 胶囊底（148）+ 8 */
 
 /* 数值文字：不透明底（卡底色）。变值时 label 连背景一起重画——PARTIAL 模式下
  * 双写帧缓冲的旧帧残影/黑带就是这么消掉的（G5-Z25 四象限矩阵实测）。*/
@@ -48,6 +49,7 @@ static lv_obj_t *s_scr;
 static struct {
     ui_pill_t mode;
     ui_pill_t tec[2];
+    ui_pill_t pump[2];          /* WP-PUMP：每张水箱卡的"泵开 / 泵关"，在 TEC 胶囊正下方（只显示，不可点）*/
     tc_t      tc[2];
     lv_obj_t *body_card, *body_val, *body_unit;
     ui_pill_t body_badge;
@@ -114,6 +116,19 @@ static void paint_tec(int i, ui_src_t module, uint8_t on, uint8_t known)
                     on ? TKS_GREEN : TKS_TX2, UI_PILL_DOT_R, on ? TKS_GREEN : TKS_GRAY);
 }
 
+/* WP-PUMP（2026-12-07）："泵开 / 泵关"只说主控回读的实际输出，不显示设置（设置在模式页的水泵标签页）。
+ * 主控断开画"泵？"置灰；TEC 在转而泵被强制关（主控的强关告警）画红。胶囊不可点。*/
+static void paint_pump(int i, uint8_t online, uint8_t on, uint8_t warn)
+{
+    if (!online)
+        ui_pill_set(&H.pump[i], "泵？", TKS_CARD, TKS_TX2, UI_PILL_DOT_R, TKS_GRAY);
+    else if (warn)
+        ui_pill_set(&H.pump[i], "泵关", TKS_CARD, TKS_RED, UI_PILL_DOT_R, TKS_RED);
+    else
+        ui_pill_set(&H.pump[i], on ? "泵开" : "泵关", TKS_CARD,
+                    on ? TKS_GREEN : TKS_TX2, UI_PILL_DOT_R, on ? TKS_GREEN : TKS_GRAY);
+}
+
 static void paint_body(ui_src_t body)
 {
     lv_obj_set_style_border_color(H.body_card, body == UI_SRC_LOST ? TKS_YELLOW : TKS_BORDER, 0);
@@ -171,6 +186,8 @@ static void paint_all_state(const ui_home_t *s)
     uint8_t online = (uint8_t)(s->link == UI_LINK_UP);
     paint_tec(0, s->module, s->tec1, (uint8_t)(s->tec_known & 1u));
     paint_tec(1, s->module, s->tec2, (uint8_t)((s->tec_known >> 1) & 1u));
+    paint_pump(0, online, s->pump1, (uint8_t)(s->pump_warn & 1u));
+    paint_pump(1, online, s->pump2, (uint8_t)((s->pump_warn >> 1) & 1u));
     paint_body(online ? s->body : UI_SRC_UNKNOWN);
     paint_mode(online, s->mode);
     paint_fan(online, s->fan);
@@ -228,6 +245,9 @@ static void tc_build(int i, int cx, const char *title)
     /* "运行 / 停止 / 未知" 都是两个字：胶囊等宽，右缘不跳 */
     int pw = ui_pill_width(&tcs_font_lv24, "停止", UI_PILL_DOT_R);
     H.tec[i] = ui_pill(s_scr, cx + CARD_W - CARD_PAD - pw, 108, 40, &tcs_font_lv24);
+    /* WP-PUMP："泵开 / 泵关 / 泵？"也都是两个字——与上面的 TEC 胶囊等宽、右缘对齐、正在其下方。
+     * 右缘 x 同上；左缘约在卡内 x+346，与左下的大号温度数值（最宽 5 个字符 + 单位，到约 x+300）不相遇。*/
+    H.pump[i] = ui_pill(s_scr, cx + CARD_W - CARD_PAD - pw, PUMP_Y, 40, &tcs_font_lv24);
     t->val = value_label(s_scr, cx + CARD_PAD, 160, TKS_GRAY, &tcs_font_lv96, "--.-");
     t->unit = ui_text32(s_scr, cx + CARD_PAD, 224, "°C", TKS_TX2);
     ui_text24(s_scr, cx + CARD_PAD, 272, "设定", TKS_TX2);
@@ -307,6 +327,10 @@ int tui_p0_update(void)
         } else {
             if (m & (UI_H_MODULE | UI_H_TEC1 | UI_H_TECK)) paint_tec(0, now.module, now.tec1, (uint8_t)(now.tec_known & 1u));
             if (m & (UI_H_MODULE | UI_H_TEC2 | UI_H_TECK)) paint_tec(1, now.module, now.tec2, (uint8_t)((now.tec_known >> 1) & 1u));
+            if (m & UI_H_PUMP) {
+                paint_pump(0, 1, now.pump1, (uint8_t)(now.pump_warn & 1u));
+                paint_pump(1, 1, now.pump2, (uint8_t)((now.pump_warn >> 1) & 1u));
+            }
             if (m & UI_H_BODY)  paint_body(now.body);
             if (m & UI_H_MODE)  paint_mode(1, now.mode);
             if (m & UI_H_FAN)   paint_fan(1, now.fan);

@@ -12,7 +12,13 @@
  * 版面（1024×600，8px 网格）：顶栏 0–64；横幅位 64–120（版面给它留着，内容从 128 起，不用挪）；
  * 温度卡 y 128–256；TEC 两行 y 268–348 / 364–444（信息卡 x 32–488，三个键 x 504 / 676 / 848、宽 144、高 80）；
  * 底栏 y 472–568：风扇 32–264，切换模式 280–744，急停与首页同位同尺寸（TUI_ESTOP_*，顶 464）。
- * 2026-11-27（U2 用户现场）：TEC 行高度 88→80、整体上移 4/12px，TEC2 键底 444 与急停顶 464 之间留 20px。 */
+ * 2026-11-27（U2 用户现场）：TEC 行高度 88→80、整体上移 4/12px，TEC2 键底 444 与急停顶 464 之间留 20px。
+ *
+ * WP-PUMP（2026-12-07）：标题行右侧多了一对标签键"温控 | 水泵"。温控标签页就是上面这一页（内容没动）；
+ * 水泵标签页放两张泵卡（贴身水泵 TEC1 / 环境水泵 TEC2）：名称、"运行 / 停止"、一行说明，
+ * 右侧三个键"自动 / 开 / 关"（高亮跟主控回读的设置）。底栏风扇 / 切换模式 / 急停两个标签页共用。
+ * 两个标签页版面不同，切换 = 整页重建；离开模式页再进来回到"温控"。
+ * 显示什么、能不能点、点了之后提示什么，同样全由 ui_model 决定（ui_pump_*），这里只负责画。 */
 #include "tui.h"
 #include "ui_common.h"
 #include "control.h"
@@ -41,9 +47,27 @@
 #define SWITCH_X     280
 #define SWITCH_W     464
 #define PAD          24
+/* WP-PUMP：标签键与水泵页 */
+#define TAB_Y        8                         /* 与"返回"键同高同尺寸（120×40）*/
+#define TAB_W        120
+#define TAB_X(t)     (376 + (t) * 128)         /* 376 / 504：标题（右缘 304）与顶栏状态条（左缘最靠左约 688）之间 */
+#define PCARD_X      32
+#define PCARD_W      960
+#define PCARD_Y(i)   (128 + (i) * 164)         /* 128 / 292 */
+#define PCARD_H      152                       /* 第二张底 444：与急停顶 464 之间留 20px */
+#define PKEY_X(k)    (504 + (k) * 160)         /* 504 / 664 / 824；右缘 968 = 卡右 992 − 24 */
+#define PKEY_W       144
+#define PKEY_H       80                        /* 与温控标签页的 TEC 键同高 */
+#define PKEY_DY      12                        /* 键顶相对卡顶 */
 
 static const char *const s_key_name[3] = { "制冷", "暂停", "制热" };
 static const uint8_t s_key_dir[3] = { TCS_TEC_DIR_COOL, TCS_TEC_DIR_PAUSE, TCS_TEC_DIR_HEAT };   /* 键 → 参数值 */
+static const char *const s_pump_name[3] = { "自动", "开", "关" };
+static const uint8_t s_pump_mode[3] = { TCS_PUMP_MODE_AUTO, TCS_PUMP_MODE_ON, TCS_PUMP_MODE_OFF };  /* 键 → 设置 */
+static const char *const s_pump_card[2] = { "贴身水泵（TEC1）", "环境水泵（TEC2）" };
+/* 两张泵卡共用的一行说明：自动模式下泵什么时候开、什么时候关，以及安全态下的兜底 */
+static const char *const s_pump_note =
+    "自动：TEC 运行时开，TEC 停后延迟 30 秒关；保护或急停时强制开";
 
 typedef struct {
     lv_obj_t *val, *unit;
@@ -56,16 +80,30 @@ typedef struct {
     uint8_t   shown;                 /* 上次画的时候有没有数（0 = 转灰）*/
 } tecrow_t;
 
+typedef struct {
+    lv_obj_t  *status;               /* "运行 / 停止 / 强制运行 / 强关告警 / 未知" */
+    ui_button_t key[3];              /* 自动 / 开 / 关 */
+} pumprow_t;
+
 static struct {
     ui_button_t fan, bottom_switch, estop;
+    ui_button_t tab[2];              /* WP-PUMP：标题行的"温控 | 水泵" */
     tcard_t  tc[3];
     tecrow_t tec[2];
     ui_mode_state_t st;              /* 上次画上去的状态（diff 的基准）*/
     ui_mode_cmd_t cmd;               /* 点了方向键之后等主控回读 */
+    pumprow_t pump[2];               /* WP-PUMP：只在"水泵"标签页建 */
+    ui_pump_state_t pst;
+    ui_pump_cmd_t  pcmd;             /* 点了水泵键之后等主控回读 */
     uint8_t  built, manual, grayed;
+    uint8_t  tab_now;                /* 本页建的是哪个标签页：0 温控 / 1 水泵 */
 } H;
 static lv_obj_t *s_scr;
 static uint8_t s_cmd_ch;             /* H.cmd 等的是哪一路 */
+static uint8_t s_tab;                /* 下一次建模式页用哪个标签页：0 温控（默认）/ 1 水泵 */
+
+/* 走查命令（tui.c 的 g_ui_cmd 18 / 19）与 tui_goto 用：0 温控 / 1 水泵。之后由调用方请求建页。*/
+void tui_p4_set_tab(int tab) { s_tab = tab ? 1u : 0u; }
 
 /* 数值文字：不透明底（卡底色），同首页——PARTIAL 模式下变值时连背景一起重画，不留残影 */
 static lv_obj_t *value_label(lv_obj_t *p, int x, int y, lv_color_t c, const lv_font_t *f, const char *txt)
@@ -95,6 +133,39 @@ static void set_color(lv_obj_t *o, lv_color_t c)
 
 static void clk_back(lv_event_t *e)  { LV_UNUSED(e); tui_request(TUI_HOME); }
 static void clk_chart(lv_event_t *e) { LV_UNUSED(e); tui_request(TUI_CHART); }   /* 与首页水箱卡同一条路径 */
+
+/* WP-PUMP：标题行的两个标签键。只换页面内容，不碰任何执行器；两个标签页版面不同 → 整页重建。
+ * （切页时 H 整个重建，等回读的 H.cmd / H.pcmd 一并作废，不会冒出过时的提示。）*/
+static void clk_tab(lv_event_t *e)
+{
+    int t = (int)(intptr_t)lv_event_get_user_data(e);
+    LV_UNUSED(e);
+    if (t == (int)H.tab_now) return;
+    tui_p4_set_tab(t);
+    tui_request_rebuild();
+}
+
+/* WP-PUMP：水泵键。user = 行 × 4 + 键。以主控回读的设置为准，不抢先高亮。*/
+static void clk_pump(lv_event_t *e)
+{
+    int id = (int)(intptr_t)lv_event_get_user_data(e);
+    int row = id >> 2, k = id & 3;
+    const ui_in_t *in;
+    const ui_link_view_t *lv;
+    ui_pump_state_t now;
+    const char *blk;
+    tui_input_refresh();                   /* 要"此刻"的快照序号：点击前到的那一帧不算回话 */
+    tui_input(&in, &lv);
+    ui_pump_state(in, lv, &now);
+    blk = ui_pump_tap_block(&now);
+    if (blk) { ui_toast(blk); return; }    /* 主控会拒的：不发帧，直接说原因 */
+    if (now.mode[row] == s_pump_mode[k]) return;   /* 已经是这个设置 */
+    if (control_pump_set((uint8_t)(row + 1), s_pump_mode[k]) != 0) {
+        ui_toast("主控没有响应，请检查连接");
+        return;
+    }
+    ui_pump_cmd_start(&H.pcmd, in, (uint8_t)row, s_pump_mode[k]);
+}
 
 static void clk_estop(lv_event_t *e)
 {
@@ -224,13 +295,72 @@ static void paint_estop(uint8_t estop)
     ui_button_set_style(&H.estop, estop ? UI_BTN_LATCHED : UI_BTN_DANGER);
 }
 
+/* WP-PUMP：当前标签页实心蓝、另一个幽灵样式（与"返回"键同观感）*/
+static void paint_tabs(void)
+{
+    for (int t = 0; t < 2; t++)
+        ui_button_set_style(&H.tab[t], (t == (int)H.tab_now) ? UI_BTN_ON_COOL : UI_BTN_GHOST);
+}
+
+/* WP-PUMP：一张泵卡——"运行 / 停止"跟主控回读的实际输出，三个键的高亮跟回读的设置。
+ * 强关告警（TEC 在转却被强制关）状态文字画红；主控断开画灰。*/
+static void pump_paint_ch(int ch, const ui_pump_state_t *s)
+{
+    lv_color_t c;
+    if (s->warn[ch])                  c = TKS_RED;
+    else if (s->link != UI_LINK_UP)   c = TKS_GRAY;
+    else if (s->on[ch])               c = TKS_GREEN;
+    else                              c = TKS_TX2;
+    ui_lab_set(H.pump[ch].status, ui_pump_state_text(s, ch));
+    set_color(H.pump[ch].status, c);
+    for (int k = 0; k < 3; k++) {
+        int st = ui_pump_btn_style(s, ch, s_pump_mode[k]);
+        ui_button_set_style(&H.pump[ch].key[k],
+                            (st == UI_MD_BTN_ON) ? UI_BTN_ON_COOL :
+                            (st == UI_MD_BTN_OFF) ? UI_BTN_DISABLED : UI_BTN_PRIMARY);
+    }
+}
+
+static void pump_paint_all(const ui_pump_state_t *s)
+{
+    pump_paint_ch(0, s);
+    pump_paint_ch(1, s);
+}
+
 static void paint_all(const ui_mode_state_t *s)
 {
-    paint_tec(0, s);
-    paint_tec(1, s);
+    if (H.tab_now == 0) {                 /* 水泵标签页没有 TEC 行 */
+        paint_tec(0, s);
+        paint_tec(1, s);
+    }
     paint_fan(s);
     paint_switch(s);
     paint_estop(s->estop);
+}
+
+/* WP-PUMP：水泵标签页每拍的就地刷新 + 点键之后等主控回读 */
+static void pump_update(const ui_in_t *in, const ui_link_view_t *lv)
+{
+    ui_pump_state_t now;
+    uint32_t m;
+    ui_pump_state(in, lv, &now);
+    m = ui_pump_diff(&H.pst, &now);
+    if (m) {
+        if (m & UI_P_LINK) {
+            pump_paint_all(&now);         /* 链路在/不在：两卡的输出与可点性都变了 */
+        } else {
+            for (int ch = 0; ch < 2; ch++)
+                if (m & ((UI_P_ON | UI_P_MODE | UI_P_WARN) << ch)) pump_paint_ch(ch, &now);
+        }
+        H.pst = now;
+        g_ui_stat[1]++;
+    }
+    /* 点了水泵键：成了不出声（高亮自己会动），没成说原因 */
+    if (H.pcmd.waiting) {
+        ui_mode_cmd_result_t r = ui_pump_cmd_poll(&H.pcmd, in, now.mode[H.pcmd.ch]);
+        const char *hint = ui_mode_cmd_hint(r);
+        if (hint) ui_toast(hint);
+    }
 }
 
 /* 数值：三张温度卡 + 两路功率。每拍就地刷新（同文不重设）*/
@@ -297,6 +427,22 @@ static void paint_values(const ui_in_t *in, const ui_link_view_t *lv, const ui_m
 
 /* ================= 构建 ================= */
 
+/* WP-PUMP：两张泵卡（整卡不可点；能点的只有右侧三个键）*/
+static void pump_build(void)
+{
+    for (int i = 0; i < 2; i++) {
+        int y = PCARD_Y(i);
+        ui_card(s_scr, PCARD_X, y, PCARD_W, PCARD_H, TKS_CARD, TKS_BORDER);
+        ui_text24(s_scr, PCARD_X + PAD, y + 14, s_pump_card[i], TKS_TX);
+        H.pump[i].status = value_label(s_scr, PCARD_X + PAD, y + 48, TKS_GRAY, &tcs_font_lv24, "");
+        ui_text24(s_scr, PCARD_X + PAD, y + 108, s_pump_note, TKS_TX2);
+        for (int k = 0; k < 3; k++)
+            H.pump[i].key[k] = ui_button(s_scr, PKEY_X(k), y + PKEY_DY, PKEY_W, PKEY_H, s_pump_name[k],
+                                         UI_BTN_PRIMARY, &tcs_font_lv24, clk_pump,
+                                         (void *)(intptr_t)(i * 4 + k));
+    }
+}
+
 void tui_p4_build(lv_obj_t *scr)
 {
     static const char *const tc_name[3] = { "贴身水箱", "环境水箱", "体温" };
@@ -307,6 +453,7 @@ void tui_p4_build(lv_obj_t *scr)
     s_scr = scr;
     memset(&H, 0, sizeof H);
     s_cmd_ch = 0;
+    H.tab_now = s_tab;
     tui_input(&in, &lv);
     ui_mode_state(in, lv, &H.st);
     /* 主控断了进来时模式是旧值：按手动版面建（键都是灰的），链路回来再按真值重建 */
@@ -314,9 +461,20 @@ void tui_p4_build(lv_obj_t *scr)
 
     ui_button(scr, 24, 8, 120, 40, "‹ 返回", UI_BTN_GHOST, &tcs_font_lv24, clk_back, NULL);
     ui_text32(scr, 176, 16, H.manual ? "手动模式" : "自动模式", TKS_TX);
+    /* WP-PUMP：标题行右侧的"温控 | 水泵" */
+    for (int t = 0; t < 2; t++)
+        H.tab[t] = ui_button(scr, TAB_X(t), TAB_Y, TAB_W, 40, t ? "水泵" : "温控", UI_BTN_GHOST,
+                             &tcs_font_lv24, clk_tab, (void *)(intptr_t)t);
+    paint_tabs();
+
+    if (H.tab_now != 0) {
+        pump_build();
+        ui_pump_state(in, lv, &H.pst);
+        pump_paint_all(&H.pst);
+    }
 
     /* 三张温度卡：整卡可点 → 曲线页 */
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3 && H.tab_now == 0; i++) {
         int x = TCARD_X(i);
         ui_button(scr, x, CARD_Y, TCARD_W, CARD_H, "", UI_BTN_CARD, &tcs_font_lv24, clk_chart, NULL);
         ui_box(scr, x + 1, CARD_Y + CARD_H - 3, TCARD_W - 2, 2, TKS_CLINE, 0);   /* 卡片底饰线 */
@@ -328,7 +486,7 @@ void tui_p4_build(lv_obj_t *scr)
     }
 
     /* 两路 TEC */
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 && H.tab_now == 0; i++) {
         tecrow_t *r = &H.tec[i];
         int w = H.manual ? INFO_W : INFO_W_AUTO;
         r->right = INFO_X + w - PAD;
@@ -338,13 +496,13 @@ void tui_p4_build(lv_obj_t *scr)
         r->power  = value_label(scr, r->right - 200, TEC_Y(i) + 12, TKS_GRAY, &tcs_font_lv32, "");
         r->vi     = value_label(scr, r->right - 200, TEC_Y(i) + 50, TKS_GRAY, &tcs_font_lv24, "");
     }
-    for (int i = 0; i < 2 && H.manual; i++)
+    for (int i = 0; i < 2 && H.manual && H.tab_now == 0; i++)
         for (k = 0; k < 3; k++)
             H.tec[i].key[k] = ui_button(scr, KEY_X(k), TEC_Y(i), KEY_W, TEC_H, s_key_name[k],
                                         UI_BTN_PRIMARY, &tcs_font_lv24, clk_key,
                                         (void *)(intptr_t)(i * 4 + k));
 
-    /* 底栏：风扇 / 切换模式 / 急停（与首页同位同尺寸）*/
+    /* 底栏：风扇 / 切换模式 / 急停（与首页同位同尺寸；两个标签页共用）*/
     H.fan = ui_button(scr, FAN_X, BAR_Y, FAN_W, BAR_H, "", UI_BTN_PRIMARY, &tcs_font_lv24, clk_fan, NULL);
     H.bottom_switch = ui_button(scr, SWITCH_X, BAR_Y, SWITCH_W, BAR_H, "", UI_BTN_PRIMARY,
                                 &tcs_font_lv24, clk_switch, NULL);
@@ -353,7 +511,8 @@ void tui_p4_build(lv_obj_t *scr)
 
     H.built = 1;
     paint_all(&H.st);
-    paint_values(in, lv, &H.st, 1);
+    if (H.tab_now == 0)
+        paint_values(in, lv, &H.st, 1);
 }
 
 /* ================= 每拍更新 ================= */
@@ -374,13 +533,19 @@ int tui_p4_update(void)
         if (m & UI_M_LINK) {
             paint_all(&now);                 /* 链路在/不在：所有控件的可信度都变了 */
         } else {
-            if (m & (UI_M_DIR1 | UI_M_SAFE)) paint_tec(0, &now);
-            if (m & (UI_M_DIR2 | UI_M_SAFE)) paint_tec(1, &now);
+            if (H.tab_now == 0) {            /* 水泵标签页没有 TEC 行 */
+                if (m & (UI_M_DIR1 | UI_M_SAFE)) paint_tec(0, &now);
+                if (m & (UI_M_DIR2 | UI_M_SAFE)) paint_tec(1, &now);
+            }
             if (m & UI_M_FAN)   paint_fan(&now);
             if (m & UI_M_ESTOP) paint_estop(now.estop);
         }
         H.st = now;
         g_ui_stat[1]++;
+    }
+    if (H.tab_now != 0) {
+        pump_update(in, lv);                 /* WP-PUMP：水泵标签页没有温度卡 / 功率可刷 */
+        return 0;
     }
     paint_values(in, lv, &now, 0);
 

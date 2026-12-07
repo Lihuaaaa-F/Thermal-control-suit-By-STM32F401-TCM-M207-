@@ -46,6 +46,11 @@ typedef struct {
      * bit0 = TEC1 bit1 = TEC2；0 = 主控的 M207 离线、无从得知——这一路显示"未知"，不显示"运行 / 停止"。
      * 默认（没填）是 0 = 未知：宁可少显示，不可把"不知道"画成"已关"。只在主控在线时有意义。*/
     uint8_t  tec_known;
+    /* WP-PUMP（2026-12-07）：两路水泵，取自主控快照（0x20 偏移 39 / 0x21 的 TCS_D_PUMP）。
+     * 同样只在主控在线时有意义；页面按"主控在不在"决定画状态还是画未知。*/
+    uint8_t  pump_on;                    /* bit0 = 泵1 在转，bit1 = 泵2（主控回读的实际输出）*/
+    uint8_t  pump_mode;                  /* bits0-1 = 泵1、bits2-3 = 泵2 的设置：TCS_PUMP_MODE_AUTO / ON / OFF */
+    uint8_t  pump_warn;                  /* bit0 = 泵1、bit1 = 泵2：TEC 在转却被强制关（主控判定的告警）*/
 } ui_in_t;
 
 /* ====== 连接视图 ====== */
@@ -76,6 +81,7 @@ typedef enum {
     UI_BN_ESTOP,         /* 急停：主控已执行，必须人工解除 */
     UI_BN_ESTOP_PENDING, /* 急停指令已发出，主控快照里还没有这一位 */
     UI_BN_OVERTEMP,      /* 超温：必须人工解除 */
+    UI_BN_PUMP_WARN,     /* WP-PUMP：TEC 运行时水泵被强制关——切回自动 / 打开后自己消失，确认不掉 */
     UI_BN_AUTO,          /* 体温 / 模块 / 探头：源恢复后自动恢复 */
     UI_BN_INFO,          /* 提示级：未布防时传感器不在、参数校验失败 */
     UI_BN_SERVICE,       /* S 线 i3：有后台服务没能启动（ALM_SERVICE）——确认不掉，要断电重启 */
@@ -142,6 +148,8 @@ typedef struct {
     uint8_t   tec2;
     uint8_t   estop;             /* 急停已记下（主控断了也算）：急停键变灰 */
     uint8_t   tec_known;         /* S 线 i3：bit0 = TEC1 bit1 = TEC2 的开关状态可信；主控不在时为 0 */
+    uint8_t   pump_warn;         /* WP-PUMP：bit0 = 泵1、bit1 = 泵2 强关告警（主页胶囊画红）；主控不在时为 0 */
+    uint8_t   pump1, pump2;      /* WP-PUMP：两路水泵在转（主页"泵开 / 泵关"胶囊）；主控不在时为 0（画"泵？"）*/
 } ui_home_t;
 
 #define UI_H_LINK   (1u << 0)   /* 顶栏状态条（主控 / 模块两枚胶囊一起重画）*/
@@ -153,6 +161,7 @@ typedef struct {
 #define UI_H_TEC2   (1u << 6)
 #define UI_H_ESTOP  (1u << 7)
 #define UI_H_TECK   (1u << 8)   /* S 线 i3：某一路 TEC 的开关状态在"可信 / 未知"之间变了：TEC 胶囊重画 */
+#define UI_H_PUMP   (1u << 9)   /* WP-PUMP：某一路水泵的开关 / 强关告警变了：泵胶囊重画（页面自己看是哪一路）*/
 
 void     ui_home_state(const ui_in_t *in, const ui_link_view_t *lv, ui_home_t *out);
 uint32_t ui_home_diff(const ui_home_t *was, const ui_home_t *now);   /* 位或：UI_H_* */
@@ -238,6 +247,56 @@ typedef enum {
 void                  ui_mode_cmd_start(ui_mode_cmd_t *c, const ui_in_t *in, uint8_t dir);
 ui_mode_cmd_result_t  ui_mode_cmd_poll(ui_mode_cmd_t *c, const ui_in_t *in, ui_tec_dir_t now);
 const char           *ui_mode_cmd_hint(ui_mode_cmd_result_t r);
+
+/* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页 ======
+ * 两路水泵各三个键"自动 / 开 / 关"。与 TEC 方向键的三点不同：
+ *   ① 不分手动 / 自动温控模式——水泵的自动只跟 TEC 开没开走，任何模式下都可以改；
+ *   ② 主控在安全态（急停 / 超温 / 模块或探头报警）时两泵强制开，此时主控会拒绝手动设置；
+ *   ③ 没有方向，只有设置（AUTO / ON / OFF）与实际输出两件事：高亮跟设置，"运行 / 停止"跟实际输出。
+ * 模式码与协议 TCS_PUMP_MODE_* 同值（0 自动 / 1 开 / 2 关）。画在 tui_p4_mode.c。 */
+typedef struct {
+    ui_link_t link;
+    uint8_t   safe;              /* 1 = 主控在安全态（与 ui_mode_state_t.safe 同一口径）：点了会被拒 */
+    uint8_t   on[2];             /* 下标 0 = 泵1（TEC1），1 = 泵2（TEC2）：实际输出 */
+    uint8_t   mode[2];           /* 当前设置：UI_PUMP_AUTO / ON / OFF */
+    uint8_t   warn[2];           /* 1 = TEC 在转却被强制关 */
+} ui_pump_state_t;
+
+#define UI_PUMP_AUTO TCS_PUMP_MODE_AUTO
+#define UI_PUMP_ON   TCS_PUMP_MODE_ON
+#define UI_PUMP_OFF  TCS_PUMP_MODE_OFF
+
+#define UI_P_LINK   (1u << 0)   /* 链路在/不在：整页重画 */
+#define UI_P_SAFE   (1u << 1)
+#define UI_P_ON     (1u << 2)   /* UI_P_ON << ch */
+#define UI_P_MODE   (1u << 4)   /* UI_P_MODE << ch */
+#define UI_P_WARN   (1u << 6)   /* UI_P_WARN << ch */
+
+void        ui_pump_state(const ui_in_t *in, const ui_link_view_t *lv, ui_pump_state_t *out);
+uint32_t    ui_pump_diff(const ui_pump_state_t *was, const ui_pump_state_t *now);   /* 位或：UI_P_* */
+
+/* 三个键的样式：当前设置那一个高亮；主控断开全部置灰 */
+int ui_pump_btn_style(const ui_pump_state_t *s, int ch, int mode);
+
+/* 实际输出的文字："运行" / "停止"；安全态下被强制开 = "强制运行"（设置可能停在"关"）；
+ * TEC 在转却被强制关 = "强关告警"；主控断开 = "未知" */
+const char *ui_pump_state_text(const ui_pump_state_t *s, int ch);
+
+/* 点水泵键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）*/
+const char *ui_pump_tap_block(const ui_pump_state_t *s);
+
+/* 点了之后：以主控回读的设置为准，不抢先高亮。结果与提示语沿用 ui_mode_cmd_result_t / ui_mode_cmd_hint
+ * （不会出现 UI_MC_NOT_MANUAL：水泵不看温控模式）*/
+typedef struct {
+    uint8_t  waiting;
+    uint8_t  ch;                 /* 0 = 泵1，1 = 泵2 */
+    uint8_t  mode;               /* 要的设置 */
+    uint32_t sent_ms;
+    uint32_t seq_at_send;        /* 点击那一刻的快照序号：变了才说明来过新帧 */
+} ui_pump_cmd_t;
+
+void                  ui_pump_cmd_start(ui_pump_cmd_t *c, const ui_in_t *in, uint8_t ch, uint8_t mode);
+ui_mode_cmd_result_t  ui_pump_cmd_poll(ui_pump_cmd_t *c, const ui_in_t *in, uint8_t mode_now);
 
 #ifdef __cplusplus
 }

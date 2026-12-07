@@ -57,6 +57,7 @@ REGISTRY = [
     ("ui_known",    "asserts", "tests_ui_known.exe",      PASS_N),
     ("ui_svc",      "asserts", "tests_ui_svc.exe",        PASS_N),
     ("ui_mismatch", "asserts", "tests_ui_mismatch.exe",   PASS_N),
+    ("ui_pump",     "asserts", "tests_ui_pump.exe",       PASS_N),
     ("prodlink",    "asserts", "tests_prodlink.exe",      PASS_N),
     ("linkfollow_prod", "asserts", "tests_linkfollow_prod_exe.exe", PASS_N),
     ("auditring_prod",  "asserts", "tests_auditring_prod_exe.exe",  PASS_N),

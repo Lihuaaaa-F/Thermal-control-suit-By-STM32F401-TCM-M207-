@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.0.0', TABS = ['overview', 'params', 'device', 'log'], BACKOFF = [1, 2, 4, 8, 10];
+  const VERSION = '2.1.0', TABS = ['overview', 'params', 'device', 'log'], BACKOFF = [1, 2, 4, 8, 10];
   // every timing/limit in one place, with where it comes from
   const T = {
     ackMs: 1500,        // set/cmd: no pv/ack with our ref by then => "未确认" (ARQ on the device side is 0.5 s x 3)
@@ -22,23 +22,25 @@
     hardCutC: 48,       // over-temperature hard cut-off (control.h ALM_OVERTEMP_HARD_C)
     rttWarnMs: 100, rttBadMs: 400
   };
-  const CMD = { 1: '贴身 TEC 开', 2: '贴身 TEC 关', 3: '环境 TEC 开', 4: '环境 TEC 关', 5: '风扇切换', 6: '切到自动', 7: '切到手动', 8: '急停', 9: '解除报警', 10: '保存到模块',
-    /* WP-PUMP：双水泵三态（12..17，与 protocol/tcs_proto.h 的 TCS_CMD_P* 对应）*/
-    12: '泵1 自动', 13: '泵1 开', 14: '泵1 关', 15: '泵2 自动', 16: '泵2 开', 17: '泵2 关' };
+  const CMD = { 1: 'TEC1 开', 2: 'TEC1 关', 3: 'TEC2 开', 4: 'TEC2 关', 5: '风扇切换', 6: '切到自动', 7: '切到手动', 8: '急停', 9: '解除报警', 10: '保存到模块',
+    /* WP-PUMP：双水泵三态（12..17，与 protocol/tcs_proto.h 的 TCS_CMD_P* 对应）。1 号泵 = TEC1 那一路的水泵；
+     * WP-ZONE（20..36：分区体温加减 / 分区阀切换 / 模拟体温恢复默认）的名字随水箱走，见 zoneCmdName。*/
+    12: '1 号泵 回自动', 13: '1 号泵 强制开', 14: '1 号泵 强制关', 15: '2 号泵 回自动', 16: '2 号泵 强制开', 17: '2 号泵 强制关' };
   const SW_CMD = { fan: [5, 5], mode: [7, 6] };
   // WS err 帧是"设备拒绝执行"而不是"解析失败"（例如屏链路断开期间点"解除"）。按 code 给人话；
   // 未知 code 用设备自带的 msg，再不行才落到通用文案（前端冻结解除，2026-11-28）。
   const ERR_TEXT = {
     link_down: '屏链路断开，急停只能在屏上确认',
     bad_set: '参数指令格式不对（需要整数 id 与数值 v）',
-    bad_cmd: '命令编号不合法（只接受 1..10 或 12..17）',
+    bad_cmd: '命令编号不合法（只接受 1..10、12..17 或 20..36）',
     wifi_auth: '当前热点口令不对，未修改',
     wifi: '热点设置无效：名称 1–32 字、口令 8–63 位'
   };
   // parameters shown as labelled segments instead of a number: id => label per value
   const ENUM = { 6: ['手动', '自动'], 8: ['自动', '强制布防', '强制不布防'], 9: ['暂停', '制冷', '制热'], 10: ['暂停', '制冷', '制热'] };
-  const GROUPS = [[0x100, 0x102, 'PID（贴身）'], [0x110, 0x112, 'PID（环境）'], [0x103, 0x10A, '保护（贴身）'], [0x113, 0x11A, '保护（环境）'],
-    [0x10B, 0x10F, '输出/温度选项（贴身）'], [0x11B, 0x11F, '输出/温度选项（环境）'], [0x120, 0x126, '系统/PCB']];
+  // WP-ZONE：高级参数按 TEC 分组（原先叫"贴身 / 环境"；水箱的名字现在跟 TEC 的方向走，分组名只认 TEC 号）
+  const GROUPS = [[0x100, 0x102, 'PID（TEC1）'], [0x110, 0x112, 'PID（TEC2）'], [0x103, 0x10A, '保护（TEC1）'], [0x113, 0x11A, '保护（TEC2）'],
+    [0x10B, 0x10F, '输出/温度选项（TEC1）'], [0x11B, 0x11F, '输出/温度选项（TEC2）'], [0x120, 0x126, '系统/PCB']];
   // alarm bit => [bit, key, title, what to do, latched, foot-tag?]. latched: needs 解除; otherwise it clears by itself about 2 s after its source recovers
   // （64/128 是提示位：不自动 2 s 恢复——64 要断电重启、128 要两端版本一致；没有可点的确认动作）。
   // "what to do" is a function of safe (= the device is in its safe state). 通信类故障在未布防时不进安全态
@@ -48,8 +50,8 @@
   const ALARM_SHORT = { estop: '急停', overtemp: '超温', body: '体温失联', m207: '模块失联', probe: '探头断线', eeprom: '参数校验', service: '功能启动失败', proto: '版本不匹配' };
   // 顺序 = 严重度顺序（2026-11-28 视觉盘点 W-03）：急停 / 超温永远排最前，多报警时最先看到。
   const ALARMS = [
-    [4, 'estop', '急停已触发', () => 'TEC 已全部停止、风扇全速，设备已切到手动模式。确认安全后点「解除」。', 1],
-    [8, 'overtemp', '水温过高', () => '水温超过 48 °C，已停止温控。等水温回落到 48 °C 以下再点「解除」。', 1],
+    [4, 'estop', '急停已触发', () => 'TEC 已全部停止、风扇全速、分区阀全关，设备已切到手动模式。确认安全后点「解除」。', 1],
+    [8, 'overtemp', '水温过高', () => '水温超过 48 °C，已停止温控、分区阀全关。等水温回落到 48 °C 以下再点「解除」。', 1],
     [1, 'body', '体温传感器失联', (z) => stopped(z) + '请插紧体温传感器接头；接好后自动恢复。', 0],
     [2, 'm207', '温控模块通信中断', (z) => stopped(z) + '请检查温控模块的通信线与供电；接好后自动恢复。', 0],
     [32, 'probe', '水温探头断线', (z) => stopped(z) + '请检查水温探头接线；接好后自动恢复。', 0],
@@ -61,12 +63,15 @@
   // 日志右侧的事件码给中文短名（W-14）；未知事件保留原始码，便于排查。
   const EV = {
     boot: '上电', ws_open: '网页连接', estop_on: '急停', estop_off: '急停解除', safe_in: '进安全态', safe_out: '出安全态',
-    tec1_on: '贴身TEC开', tec1_off: '贴身TEC关', tec2_on: '环境TEC开', tec2_off: '环境TEC关',
+    tec1_on: 'TEC1 开', tec1_off: 'TEC1 关', tec2_on: 'TEC2 开', tec2_off: 'TEC2 关',
     fan_on: '风扇开', fan_off: '风扇关', mode: '模式', body_lost: '体温失联', body_ok: '体温恢复',
-    /* WP-PUMP：泵的实际输出沿与强关告警沿（固件 web_status.c 的 web_status_diff_log 同款事件码）*/
-    pump1_on: '贴身泵开', pump1_off: '贴身泵关', pump2_on: '环境泵开', pump2_off: '环境泵关',
-    pump1_warn_on: '泵1强关告警', pump1_warn_off: '泵1告警解除',
-    pump2_warn_on: '泵2强关告警', pump2_warn_off: '泵2告警解除',
+    /* WP-PUMP：泵的实际输出沿与强关告警沿（固件 web_status.c 的 web_status_diff_log 同款事件码）；
+     * WP-ZONE：阀的输出沿（事件码 valve；文案里带着是哪个阀、开还是关）。日志里的水箱 / 水泵叫冷水箱 / 热水泵，
+     * 跟各自 TEC 的方向走——短名只认 TEC / 泵的编号，免得名字翻转时对不上。*/
+    pump1_on: '泵1 开', pump1_off: '泵1 关', pump2_on: '泵2 开', pump2_off: '泵2 关',
+    pump1_warn_on: '泵1 强关告警', pump1_warn_off: '泵1 告警解除',
+    pump2_warn_on: '泵2 强关告警', pump2_warn_off: '泵2 告警解除',
+    valve: '分区阀',
     m207_offline: '模块离线', m207_online: '模块回线', sens_open: '水温探头断线', sens_closed: '水温探头恢复',
     screen_down: '屏链路断', screen_up: '屏链路恢复', overtemp_on: '超温', overtemp_off: '超温解除',
     web_cmd: '网页命令', m207_save: '模块保存'
@@ -78,9 +83,96 @@
     reg: new Map(),
     pending: new Map(),
     logs: [], logFrom: 0, logTo: 0, logPause: false,
-    series: ['贴身水箱', '环境水箱', '体温'].map((name, i) => ({ id: ['tc1', 'tc2', 'body'][i], name: name, points: [] }))
+    // 曲线的两条水箱线：名字跟各自 TEC 的方向走（renderNames 刷新 series[].name）；CSV 表头固定用 tc1 / tc2
+    series: ['冷水箱', '热水箱', '体温'].map((name, i) => ({ id: ['tc1', 'tc2', 'body'][i], name: name, points: [] }))
   };
   const rows = new Map();
+
+  /* ====== WP-ZONE（2026-12-10，老师新要求）：水箱的名字跟各自 TEC 的方向走 ======
+   * 制冷 = 冷水箱、制热 = 热水箱；方向是暂停 / 未知时沿用页面上一次见到的方向；页面打开后还没出现过方向时
+   * 按"左冷右热"（TEC1 冷水箱、TEC2 热水箱）。与主控日志（web_status.c 的 web_tank_prefix）和屏幕
+   * （ui_tank_remember）是同一条规则。泵、阀随它那一路的水箱叫：冷水泵 / 冷水阀。*/
+  const tankDir = [1, 2];                                   // [TEC1, TEC2]：1 制冷 / 2 制热
+  const tankName = (ch) => (tankDir[ch - 1] === 2 ? '热水' : '冷水');
+  function rememberTanks(tecDir) {
+    const d1 = tecDir & 0x0F, d2 = (tecDir >> 4) & 0x0F;
+    if (d1 === 1 || d1 === 2) tankDir[0] = d1;
+    if (d2 === 1 || d2 === 2) tankDir[1] = d2;
+  }
+  let tankKey = '';
+  function renderNames() {
+    const n1 = tankName(1), n2 = tankName(2), key = n1 + n2;
+    if (key === tankKey) return;                           // 同文不重设（与其它文字节点同一口径）
+    tankKey = key;
+    txt($('name-tc1'), n1 + '箱'); txt($('name-tc2'), n2 + '箱');
+    txt($('name-tec1'), n1 + '箱 TEC'); txt($('name-tec2'), n2 + '箱 TEC');
+    txt($('name-pump1'), n1 + '泵'); txt($('name-pump2'), n2 + '泵');
+    txt($('lg-tc1'), n1 + '箱'); txt($('lg-tc2'), n2 + '箱');
+    $('card-tc1').setAttribute('aria-label', n1 + '箱，查看温度曲线');
+    $('card-tc2').setAttribute('aria-label', n2 + '箱，查看温度曲线');
+    store.series[0].name = n1 + '箱'; store.series[1].name = n2 + '箱';
+  }
+  // WP-ZONE 命令 20..36 的名字（阀随它那一路的水箱叫冷水阀 / 热水阀）：用在"设备未确认 …"一类的提示里
+  const zoneCmdName = (c) => (c >= 20 && c <= 27) ? '分区' + ((c - 20) % 4 + 1) + ' 体温' + (c < 24 ? ' −0.1' : ' +0.1')
+    : (c >= 28 && c <= 35) ? tankName(c <= 31 ? 1 : 2) + '阀' + ((c - 28) % 4 + 1) + ' 切换'
+    : (c === 36) ? '分区体温恢复默认' : '';
+  /* 分区面板：四个分区（腋下 / 前胸 / 后背 / 手臂）。分区体温是主控内存里的模拟值（30.0–42.0，步进 0.1，
+   * 命令 20..27 = 减 / 加）；目标是参数 0x0B..0x0E（走 set，与参数页同一条路）；阀是模拟的开关（命令 28..35 =
+   * 切换；st.valve 的 bit0-3 是 1 号泵的分区 1..4、bit4-7 是 2 号泵的分区 1..4）。*/
+  const ZONE_NAME = ['腋下', '前胸', '后背', '手臂'], ZONE_TGT_ID = [0x0B, 0x0C, 0x0D, 0x0E], ZONE_T_MIN = 30, ZONE_T_MAX = 42;
+  const zrows = [];
+  function buildZones() {
+    $('zones').innerHTML = ZONE_NAME.map((name, z) => {
+      const t = (sfx) => ' data-testid="zone-' + (z + 1) + '-' + sfx + '"';
+      return '<div class="zone-row" data-z="' + z + '" data-testid="zone-' + (z + 1) + '">' +
+        '<div class="zone-name">' + name + '</div>' +
+        '<div class="zone-temp"><b class="zbig"' + t('t') + '>—</b><span class="u">°C</span>' +
+          '<button type="button" class="step ztemp" data-c="' + (20 + z) + '" aria-label="' + name + '体温减 0.1 °C"' + t('minus') + '>－</button>' +
+          '<button type="button" class="step ztemp" data-c="' + (24 + z) + '" aria-label="' + name + '体温加 0.1 °C"' + t('plus') + '>＋</button></div>' +
+        '<div class="zone-valves">' + [1, 2].map((p) =>
+          '<button type="button" class="valve" data-pump="' + p + '" data-c="' + (28 + (p - 1) * 4 + z) + '" aria-pressed="false"' + t('valve' + p) + '>阀</button>').join('') + '</div>' +
+        '<div class="ztarget"><span class="u">目标</span>' +
+          '<button type="button" class="step" data-d="-1" aria-label="' + name + '目标温度减 0.1 °C"' + t('tgt-minus') + '>－</button>' +
+          '<b class="ztgt"' + t('tgt') + '>—</b>' +
+          '<button type="button" class="step" data-d="1" aria-label="' + name + '目标温度加 0.1 °C"' + t('tgt-plus') + '>＋</button></div>' +
+        '</div>';
+    }).join('');
+    zrows.length = 0;
+    $('zones').querySelectorAll('.zone-row').forEach((row, z) => {
+      const q = (s) => row.querySelector(s);
+      zrows.push({ t: q('.zbig'), minus: q('[data-c="' + (20 + z) + '"]'), plus: q('[data-c="' + (24 + z) + '"]'),
+        v: row.querySelectorAll('.valve'), tgt: q('.ztgt'), tminus: q('[data-d="-1"]'), tplus: q('[data-d="1"]') });
+    });
+  }
+  /* 分区面板的刷新。数值与高亮只按 st 的回读刷新（阀的命令是"切换"，不抢先）；数据过期或没连上时数值给"—"、
+   * 全部不可点。分区体温的 − / ＋ 改的是主控内存里的模拟值，主控在安全态下也接受（与屏幕同一口径），所以它们
+   * 只看"数据是不是实时的"；目标温度是参数，跟参数页同一把锁；自动模式下阀由主控规则接管（主控会拒绝），按钮变灰。*/
+  function renderZones(s) {
+    const zone = Array.isArray(s.zone) ? s.zone : null, valve = num(s.valve, 0), auto = num(s.mode) === 1;
+    const fresh = !!store.st && !store.stale && store.conn === 'open';
+    const locked = document.body.classList.contains('locked');   // setLocked 先于本函数跑（renderStatus 里的顺序）
+    zrows.forEach((r, z) => {
+      const v = zone ? num(zone[z], NaN) : NaN, live = fresh && isFinite(v), id = ZONE_TGT_ID[z], p = store.reg.get(id);
+      const pd = pendOf(id), show = pd ? pd.v : val(id, NaN), ok = isFinite(show);
+      set(r.t, live ? v.toFixed(1) : ['na', '—']);
+      r.minus.disabled = !live || v <= ZONE_T_MIN;              // 分区体温的 − / ＋ 不进锁：安全态下也能点
+      r.plus.disabled = !live || v >= ZONE_T_MAX;
+      for (let p2 = 1; p2 <= 2; p2++) {
+        const on = fresh && ((valve >> ((p2 - 1) * 4 + z)) & 1) === 1, b = r.v[p2 - 1];
+        b.setAttribute('aria-pressed', on);
+        txt(b, (on ? '● ' : '○ ') + tankName(p2) + '阀');
+        b.title = tankName(p2) + '箱那一泵在' + ZONE_NAME[z] + '的阀（模拟）；' + (auto ? '自动模式下由规则接管' : '点一下切换开 / 关');
+        b.disabled = locked || !fresh || auto;                  // 阀进锁：这里写全，免得把 setLocked 刚禁用的又放开
+      }
+      txt(r.tgt, ok ? show.toFixed(1) : '—');
+      r.tminus.disabled = locked || !ok || show <= (p ? p.min : 31);
+      r.tplus.disabled = locked || !ok || show >= (p ? p.max : 40);
+    });
+    vis($('zone-sim'), fresh && (num(s.zflags, 0) & 1) === 1);
+    txt($('zone-hint'), auto
+      ? '自动模式：每 0.5 秒比较分区体温与目标——高出 1.5 °C 开冷水阀，低于 1.0 °C 开热水阀；阀由规则接管，切到手动后才能点。'
+      : '手动模式：分区体温用 − / ＋ 调（模拟值，30.0–42.0 °C），阀点一下切换；切到自动后由规则接管。');
+  }
 
   const $ = (id) => document.getElementById(id), on = (id, ev, fn) => $(id).addEventListener(ev, fn);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -238,13 +330,17 @@
     const p = store.pending.get(num(m.ref, 0));
     if (!p) return;
     drop(p);
-    const rv = num(m.rv);
-    if (rv === -2) toast(p.c === 10 ? '温控模块离线，未保存' : p.c === 6 ? '急停或超温未解除，不能切到自动' : '安全态下不可操作，请先解除报警', 'error');
+    const rv = num(m.rv), valveCmd = p.c >= 28 && p.c <= 35;
+    // -2 = 主控拒绝：按是哪条命令说原因（WP-ZONE：自动模式下的阀切换是"阀归规则"，不是安全态）
+    if (rv === -2) toast(p.c === 10 ? '温控模块离线，未保存' : p.c === 6 ? '急停或超温未解除，不能切到自动'
+      : valveCmd && store.st && store.st.mode ? '自动模式下阀由规则接管，切到手动后才能点' : '安全态下不可操作，请先解除报警', 'error');
     else if (rv < 0) toast('设备不支持「' + p.label + '」', 'error');
-    else if (p.c === 8) toast('急停已执行：TEC 全停、风扇全速', 'error');
+    else if (p.c === 8) toast('急停已执行：TEC 全停、风扇全速、分区阀全关', 'error');
     else if (p.c === 9) setTimeout(released, 700);
     // rv is the number of parameters handed to the module for saving — not a confirmation that it stored them
     else if (p.c === 10) toast('已把 ' + rv + ' 条参数下发给温控模块保存');
+    // WP-ZONE：分区体温的 − / ＋ 回 1（CLAMP）= 已经在范围端点（30.0 / 42.0），值没再变
+    else if (rv === 1) toast('「' + p.label + '」没有变化：分区体温已是 ' + (p.c < 24 ? ZONE_T_MIN : ZONE_T_MAX) + ' °C（范围端点）', 'warn');
   }
   function released() {
     const s = store.st, a = s ? num(s.alarm) : 0;
@@ -267,14 +363,18 @@
     ['v-tc1', (s) => (s.m207 ? fix(s.tc1, 1) : ['na', '—'])], ['v-tc2', (s) => (s.m207 ? fix(s.tc2, 1) : ['na', '—'])],
     ['v-body', (s) => (s.body_ok ? fix(s.body, 1) : ['na', '—'])],
     ['sub-tc1', (s) => '设定 ' + fix(s.tc1_set, 1) + ' °C'], ['sub-tc2', (s) => '设定 ' + fix(s.tc2_set, 1) + ' °C'],
-    ['sub-body', (s) => '阈值 ' + fix(val(4, 36.5), 1) + ' – ' + fix(val(3, 37.5), 1)],
+    // WP-ZONE：这张卡是体温探头的实测值。自动模式不再看单点阈值（过热 / 过冷两个参数留着但不驱动输出），
+    // 改按四个分区的体温对各自目标开关阀——所以不再写"阈值带内 / 高于阈值"，指向下面的分区面板。
+    ['sub-body', () => '自动按分区控温'],       // 7 个字：390px 手机上三张卡并排也放得下（长了会被截成"…"）
     ['state-tc1', (s) => tank(s.tec1, s.m207)], ['state-tc2', (s) => tank(s.tec2, s.m207)],
-    ['state-body', (s) => (!s.body_ok ? ['bad', '● 传感器失联'] : s.body > val(3, 37.5) ? ['warn', '▲ 高于阈值'] : s.body < val(4, 36.5) ? ['warn', '▲ 低于阈值'] : ['on', '▶ 在阈值带内'])]
+    ['state-body', (s) => (!s.body_ok ? ['bad', '● 传感器失联'] : ['on', '▶ 实测体温'])]
   ].map((f) => [$(f[0]), f[1]]);
 
   let almKey = '';
   function renderStatus() {
     const s = store.st || {}, safe = num(s.state) === 3;
+    rememberTanks(num(s.tec_dir, 0));                    // WP-ZONE：水箱的名字跟 TEC 的方向走
+    renderNames();
     FIELDS.forEach((f) => set(f[0], f[1](s)));
     [['fan', s.fan], ['mode', s.mode]].forEach((w) => {
       const b = $('sw-' + w[0]), lock = safe;
@@ -294,7 +394,7 @@
       const box = $('pump-mode-' + n2);
       if (box) box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.v === num(mode, 0)));
       const warn = !!(pwarn & (1 << (n2 - 1)));
-      set($('pump-st-' + n2), warn ? ['bad', '⚠ 强制关，但 TEC 仍在运行'] : on ? ['on', '▶ 运行中'] : ['off', '○ 已停止']);
+      set($('pump-st-' + n2), warn ? ['bad', '⚠ 强制关，但 TEC 在运行或阀开着'] : on ? ['on', '▶ 运行中'] : ['off', '○ 已停止']);
     });
     const pw = (id, ok, v, i) => {
       let t = '—';
@@ -307,6 +407,7 @@
     vis($('screenchip'), !!store.st && num(s.screen, 1) === 0);
     renderEstopBtn();
     setLocked(safe || store.stale || store.conn !== 'open');
+    renderZones(s);                                       // WP-ZONE：分区体温 / 阀 / 目标（排在 setLocked 之后：阀的禁用态以它为准）
     const key = [s.alarm, s.latch, s.body_ok, s.m207, s.sens_open, num(s.tc1) > T.hardCutC, num(s.state) === 3, store.stale].join();
     if (key !== almKey) { almKey = key; renderAlarms(); }
   }
@@ -315,7 +416,9 @@
   function setLocked(on) {
     document.body.classList.toggle('locked', on);
     vis($('lockhint'), on);
-    const sel = '.sw, .tec-dir button, .pump-mode button, #params .step, #params .num, #params input[type=range], #params .seg button,'
+    /* WP-ZONE：分区体温的 − / ＋（命令）不进这把锁——主控在安全态下也接受，与屏幕同一口径；
+     * 阀、目标温度的 − / ＋（参数）与"体温恢复默认"跟执行器同一把锁。*/
+    const sel = '.sw, .tec-dir button, .pump-mode button, .zone-row .valve, .zone-row .ztarget .step, #btn-zone-reset, #params .step, #params .num, #params input[type=range], #params .seg button,'
       + ' #adv .step, #adv .num, #adv input[type=range], #adv .seg button, #btn-save, #btn-defaults';
     document.querySelectorAll(sel).forEach((n) => { n.disabled = on; });
   }
@@ -561,7 +664,7 @@
   // 下载程序、或电脑打开串口（DTR/RTS 翻转）都会让芯片复位——看到它不用慌，不是死机。
   const RESET = ['未知', '上电', '外部复位', '软件复位', '程序异常', '中断看门狗', '任务看门狗', '其它看门狗', '深度睡眠唤醒', '欠压',
     'SDIO 复位', 'USB 串口复位（下载程序或电脑打开串口）', 'JTAG 复位', 'eFuse 错误', '电源毛刺', 'CPU 锁死（连续两次异常）'];
-  const STATE = ['待机', '制冷', '制热', '安全态'], ARMED = ['未布防', '已布防', '布防但源丢失报警中'];
+  const STATE = ['待机', '制冷', '制热', '安全态', '制冷 + 制热'], ARMED = ['未布防', '已布防', '布防但源丢失报警中'];
   const LATCH = [[1, '超温锁存'], [2, '体温传感器丢失锁存'], [4, '温控模块/探头丢失锁存'], [8, '急停锁存']];
   /* [label, formatter]; a formatter gives text, or [state colour, text] (colour first: that is what set() expects) */
   const DEV = [
@@ -692,11 +795,12 @@
   }
 
   // wiring and start-up
-  const cmd = (c, node, hint) => { closeModal(false); send({ t: 'cmd', c: c }, CMD[c], node, hint); };
+  const cmd = (c, node, hint) => { closeModal(false); send({ t: 'cmd', c: c }, CMD[c] || zoneCmdName(c), node, hint); };
   const cmdPending = (c) => { let busy = false; store.pending.forEach((p) => { if (p.c === c) busy = true; }); return busy; };
   function init() {
     buildAlarms();
     buildDevice();
+    buildZones();
     chart = TCSChart.create($('chart'));
     chart.setData(store.series);
     TABS.forEach((t) => on('tab-' + t, 'click', () => setTab(t)));
@@ -711,8 +815,8 @@
       if (document.body.classList.contains('locked')) { toast('当前不可操作：安全态 / 数据过期 / 连接断开', 'warn'); return; }
       const on = !!(store.st && store.st[k]);
       const c = SW_CMD[k][k !== 'fan' && on ? 0 : 1];
-      /* F1：切到自动与屏端同口径，先确认（自动模式会自己开停 TEC）。*/
-      if (k === 'mode' && c === 6 && !(await confirmDialog('切到自动模式？', '自动模式会按体温/水温自动开停 TEC。', '切到自动'))) return;
+      /* F1：切到自动与屏端同口径，先确认（自动模式会自己开关阀、泵和 TEC）。*/
+      if (k === 'mode' && c === 6 && !(await confirmDialog('切到自动模式？', '自动模式会每 0.5 秒比较各分区的体温与目标，自动开关分区阀、水泵和 TEC。', '切到自动'))) return;
       if (cmdPending(c)) return;                     // still on its way: a second tap would toggle the device twice
       send({ t: 'cmd', c: c }, CMD[c], $('sw-' + k));
     }));
@@ -729,10 +833,38 @@
       if (!b) return;
       cmd(+b.dataset.c, box);
     }));
+    /* WP-ZONE：分区面板（事件委托，每一行知道自己第几个分区：data-z）。
+     * - 分区体温 − / ＋（命令 20..27）：改的是主控内存里的模拟值，主控在安全态下也接受——只看数据是否实时；
+     * - 阀（命令 28..35）：命令是"切换"，高亮等 st 回读（不抢先）；自动模式下阀归规则，主控会拒绝，这里直接说清；
+     * - 目标 − / ＋：参数 0x0B..0x0E，走 set（与参数页同一条路、同一把锁，回执带 ref）。*/
+    on('zones', 'click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.classList.contains('ztemp')) {
+        if (b.disabled || cmdPending(+b.dataset.c)) return;
+        cmd(+b.dataset.c, b);
+        return;
+      }
+      if (document.body.classList.contains('locked')) { toast('当前不可操作：安全态 / 数据过期 / 连接断开', 'warn'); return; }
+      if (b.dataset.c) {
+        if (store.st && store.st.mode) { toast('自动模式下阀由规则接管，切到手动后才能点', 'warn'); return; }
+        if (cmdPending(+b.dataset.c)) return;
+        cmd(+b.dataset.c, b);
+      } else {
+        const id = ZONE_TGT_ID[+b.closest('.zone-row').dataset.z], p = store.reg.get(id);
+        requestSet(id, shownVal(id) + +b.dataset.d * (p ? p.step : 0.1));
+      }
+    });
+    /* WP-ZONE：四个分区的模拟体温恢复默认（36.5 °C，命令 36）；阀不动。跟执行器同一把锁。*/
+    on('btn-zone-reset', 'click', () => {
+      if (document.body.classList.contains('locked')) { toast('当前不可操作：安全态 / 数据过期 / 连接断开', 'warn'); return; }
+      if (cmdPending(36)) return;
+      cmd(36, $('btn-zone-reset'));
+    });
     /* 急停与设备屏幕同一口径：先确认再执行（手机在口袋里误触、小孩乱点都不该直接把设备停掉）。
        确认页不挡底栏；真要急停时多一次点击换来的是不误停。*/
     on('btn-estop', 'click', async () => {
-      if (await confirmDialog('确认急停？', 'TEC 将全部停止、风扇全开，设备切到手动模式。确认安全后点「解除」才能恢复控制。', '确认急停', true))
+      if (await confirmDialog('确认急停？', 'TEC 将全部停止、风扇全开、分区阀全关，设备切到手动模式。确认安全后点「解除」才能恢复控制。', '确认急停', true))
         cmd(8, null, '请改用设备屏幕上的急停');
     });
     on('alarms', 'click', (e) => { if (e.target.hasAttribute('data-ack')) cmd(9); });   // every 解除 is cmd 9; the device decides what clears

@@ -30,8 +30,9 @@ int main(void)
     CHECK(param_get(PARAM_ID_BODY_HOT) == 37.5f, "default body_hot");
     CHECK(param_get(PARAM_ID_MODE) == 0.0f, "default mode manual (F9)");
     /* P1-13：0x127（BTN 动作项）入表后 51 条；条数由初始化器决定（X01-F-06）
-     * m1（模式页，2026-11-26）：再加 0x09 / 0x0A 两路 TEC 手动输出 → 53 条 */
-    CHECK(param_count() == 53, "registry count=53 (incl. 0x127 BTN + 0x09/0x0A manual TEC)");
+     * m1（模式页，2026-11-26）：再加 0x09 / 0x0A 两路 TEC 手动输出 → 53 条；
+     * WP-ZONE（2026-12-09）：再加 0x0B..0x0E 四个分区目标温度 → 57 条（上限 64） */
+    CHECK(param_count() == 57, "registry count=57 (incl. 0x127 BTN + 0x09/0x0A manual TEC + 0x0B..0x0E zone targets)");
     {
         const param_desc_t *m1 = param_find(PARAM_ID_TEC1_MANUAL);
         const param_desc_t *m2 = param_find(PARAM_ID_TEC2_MANUAL);
@@ -46,6 +47,36 @@ int main(void)
         CHECK(param_set(PARAM_ID_TEC1_MANUAL, 2.0f, PARAM_SRC_TOUCH) == 0
               && param_get(PARAM_ID_TEC1_MANUAL) == 2.0f,
               "screen registry takes the write (it travels to the ESP32 as 0x12)");
+    }
+    {
+        /* WP-ZONE（2026-12-09）：四个分区的目标温度 0x0B..0x0E（掉电保存、步长 0.1、31.0–40.0、默认 36.5）*/
+        static const char *const zn[4] = { "腋下目标温度", "前胸目标温度", "后背目标温度", "手臂目标温度" };
+        int i, ok = 1, nm = 1;
+        for (i = 0; i < 4; i++) {
+            const param_desc_t *p = param_find(PARAM_ID_ZONE_TGT(i));
+            if (!p) { ok = 0; nm = 0; continue; }
+            ok = ok && p->type == PARAM_TYPE_F32 && (p->flags & PF_RW) && (p->flags & PF_SCREEN)
+                 && (p->flags & PF_WEB) && (p->flags & PF_PERSIST) && p->min == 31.0f && p->max == 40.0f
+                 && p->step == 0.1f && param_get(PARAM_ID_ZONE_TGT(i)) == 36.5f;
+            nm = nm && strcmp(p->name, zn[i]) == 0 && strcmp(p->unit, "°C") == 0;
+        }
+        CHECK(ok, "0x0B..0x0E: F32, RW + SCREEN + WEB + PERSIST, 31.0..40.0 / 0.1, default 36.5");
+        CHECK(nm, "0x0B..0x0E: names for the four zones, unit °C");
+        CHECK(PARAM_ID_ZONE_TGT(0) == 0x0B && PARAM_ID_ZONE_TGT(3) == 0x0E && PARAM_ID_ZONE_TGT_N == 4,
+              "zone target ids are contiguous 0x0B..0x0E");
+        CHECK(param_set(PARAM_ID_ZONE_TGT(2), 41.0f, PARAM_SRC_TOUCH) >= 0
+              && param_get(PARAM_ID_ZONE_TGT(2)) == 40.0f, "zone target clamps to the max");
+        CHECK(param_set(PARAM_ID_ZONE_TGT(2), 30.0f, PARAM_SRC_TOUCH) >= 0
+              && param_get(PARAM_ID_ZONE_TGT(2)) == 31.0f, "zone target clamps to the min");
+        CHECK(param_set(PARAM_ID_ZONE_TGT(2), 36.5f, PARAM_SRC_TOUCH) >= 0
+              && param_get(PARAM_ID_ZONE_TGT(2)) == 36.5f, "zone target back to default");
+    }
+    {
+        /* WP-ZONE：0x01 / 0x02 改叫"水箱设定温度"（老师：全局都改——主页 / 模式页 / 参数名 / 网页 / 日志）*/
+        const param_desc_t *a = param_find(PARAM_ID_TC1_SET);
+        const param_desc_t *b = param_find(PARAM_ID_TC2_SET);
+        CHECK(a && b && strcmp(a->name, "TEC1 水箱设定温度") == 0 && strcmp(b->name, "TEC2 水箱设定温度") == 0,
+              "0x01/0x02 renamed to the tank set temperatures");
     }
     {
         const param_desc_t *bt = param_find(0x127);
@@ -114,7 +145,8 @@ int main(void)
     {
         uint8_t img[EE_IMG_SIZE];
         CHECK(param_serialize(img) == 0, "serialize");
-        CHECK(img[0] == 0xA6 && img[1] == 2 && img[2] == 8, "header magic/ver/count (10 持久化参数)");
+        CHECK(img[0] == 0xA6 && img[1] == 2 && img[2] == 12,
+              "header magic/ver/count (12 persisted: the first 8 + the 4 WP-ZONE zone targets)");
         CHECK(img[3] == 0, "rfu");
         /* 记录 1：id=0x01 type=0(f32) value=45.0 位型小端 */
         CHECK(img[4] == 0x01 && img[5] == 0x00 && img[6] == 0 && img[7] == 0, "rec1 id/type");

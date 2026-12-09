@@ -12,6 +12,26 @@
 
 static uint16_t rgb565(lv_color_t c) { return (uint16_t)lv_color_to_u16(c); }
 
+#if TCS_PROFILE >= 1
+/* ---- 台架 / 仿真档：控件坐标登记（说明见 ui_common.h；交付档不编译）---- */
+volatile uint32_t g_ui_rects[UI_RECT_MAX * 5];
+volatile uint32_t g_ui_rect_n;
+void ui_rect_reset(void) { g_ui_rect_n = 0; }
+static void rect_log(int x, int y, int w, int h, int kind)
+{
+    uint32_t n = g_ui_rect_n;
+    if (n >= UI_RECT_MAX) return;
+    g_ui_rects[n * 5 + 0] = (uint32_t)x;
+    g_ui_rects[n * 5 + 1] = (uint32_t)y;
+    g_ui_rects[n * 5 + 2] = (uint32_t)w;
+    g_ui_rects[n * 5 + 3] = (uint32_t)h;
+    g_ui_rects[n * 5 + 4] = (uint32_t)kind;
+    g_ui_rect_n = n + 1;
+}
+#else
+#define rect_log(x, y, w, h, kind)   ((void)0)
+#endif
+
 typedef struct { lv_image_dsc_t dsc; uint8_t *data; } spr_alloc_t;
 
 static void spr_delete_cb(lv_event_t *e)
@@ -95,6 +115,7 @@ void ui_outline(lv_obj_t *p, int x0, int y0, int x1, int y1, lv_color_t c)
 
 lv_obj_t *ui_card(lv_obj_t *p, int x, int y, int w, int h, lv_color_t base, lv_color_t bd)
 {
+    rect_log(x, y, w, h, 2);
     lv_obj_t *o = ui_box(p, x, y, w, h, base, 8);
     lv_obj_set_style_border_width(o, 1, 0);
     lv_obj_set_style_border_color(o, bd, 0);
@@ -182,12 +203,14 @@ static btn_look_t btn_look(int style)
         case UI_BTN_ON_COOL:  k.bg = TKS_BLUE;   k.bd = TKS_BLUE;  k.tx = TKS_WHITE; k.bg_press = TKS_BLUE;   break;
         case UI_BTN_ON_HEAT:  k.bg = TKS_YELLOW; k.bd = TKS_YELLOW; k.tx = TKS_WHITE; k.bg_press = TKS_YELLOW; break;
         case UI_BTN_ON_PAUSE: k.bg = TKS_GRAY;   k.bd = TKS_GRAY;  k.tx = TKS_WHITE; k.bg_press = TKS_GRAY;   break;
+        /* WP-ZONE：开着的热阀——红底白字（白 on 红 4.83:1，UI_CR_WHITE_RED）*/
+        case UI_BTN_ON_HOT:   k.bg = TKS_RED;    k.bd = TKS_RED;   k.tx = TKS_WHITE; k.bg_press = TKS_REDDK;  break;
         default: break;
     }
     return k;
 }
 
-#define UI_BTN_STYLE_MAX  UI_BTN_ON_PAUSE
+#define UI_BTN_STYLE_MAX  UI_BTN_ON_HOT
 
 void ui_button_set_style(ui_button_t *b, int style)
 {
@@ -219,6 +242,7 @@ ui_button_t ui_button(lv_obj_t *p, int x, int y, int w, int h, const char *text,
     lv_obj_set_scrollable(b.obj, false);
     lv_obj_set_clickable(b.obj, true);
     if (cb) lv_obj_add_event_cb(b.obj, cb, LV_EVENT_CLICKED, user);
+    rect_log(x, y, w, h, cb ? 1 : 0);
     b.label = ui_text_center(b.obj, f, TKS_TX, text);
     b.style = 0xFF;
     ui_button_set_style(&b, style);
@@ -229,6 +253,74 @@ void ui_button_set_text(ui_button_t *b, const char *text)
 {
     if (!b || !b->label) return;
     ui_lab_set(b->label, text);
+}
+
+/* ---- 长按连调（WP-ZONE）：记号放在对象的 user_data 上——ui_button 自己不用它 ---- */
+
+static void press_mark(lv_event_t *e)
+{
+    lv_obj_t *o = (lv_obj_t *)lv_event_get_target(e);
+    lv_obj_set_user_data(o, (void *)(intptr_t)(lv_event_get_code(e) == LV_EVENT_LONG_PRESSED ? 1 : 0));
+}
+
+ui_button_t ui_button_repeat(lv_obj_t *p, int x, int y, int w, int h, const char *text, int style,
+                             const lv_font_t *f, lv_event_cb_t cb, void *user)
+{
+    ui_button_t b = ui_button(p, x, y, w, h, text, style, f, cb, user);
+    /* 记号回调先挂：同一个事件里它先于页面回调执行（LVGL 按挂接顺序派发）*/
+    lv_obj_add_event_cb(b.obj, press_mark, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(b.obj, press_mark, LV_EVENT_LONG_PRESSED, NULL);
+    lv_obj_add_event_cb(b.obj, cb, LV_EVENT_PRESSED, user);
+    lv_obj_add_event_cb(b.obj, cb, LV_EVENT_LONG_PRESSED, user);
+    lv_obj_add_event_cb(b.obj, cb, LV_EVENT_LONG_PRESSED_REPEAT, user);
+    return b;
+}
+
+int ui_press_was_long(lv_obj_t *btn)
+{
+    return (btn && lv_obj_get_user_data(btn)) ? 1 : 0;
+}
+
+/* ---- 状态块：不可点的"按钮" ---- */
+
+ui_button_t ui_chip(lv_obj_t *p, int x, int y, int w, int h, const char *text, const lv_font_t *f)
+{
+    ui_button_t b = ui_button(p, x, y, w, h, text, UI_BTN_GHOST, f, NULL, NULL);
+    lv_obj_set_clickable(b.obj, false);
+#if TCS_PROFILE >= 1
+    if (g_ui_rect_n) g_ui_rects[(g_ui_rect_n - 1u) * 5u + 4u] = 3u;    /* 刚登记的那一条改记成"状态块" */
+#endif
+    return b;
+}
+
+void ui_chip_set(ui_button_t *c, const char *text, int style)
+{
+    if (!c || !c->obj) return;
+    ui_button_set_style(c, style);              /* set_style 会把可点性改回来：下面再关掉 */
+    lv_obj_set_clickable(c->obj, false);
+    ui_button_set_text(c, text);
+}
+
+/* ---- 矢量 − / ＋ ---- */
+
+ui_sym_t ui_symbol(lv_obj_t *btn, int plus, int arm, int thick, lv_color_t c)
+{
+    ui_sym_t s;
+    s.a = ui_box(btn, 0, 0, arm, thick, c, thick / 2);
+    lv_obj_align(s.a, LV_ALIGN_CENTER, 0, 0);
+    s.b = NULL;
+    if (plus) {
+        s.b = ui_box(btn, 0, 0, thick, arm, c, thick / 2);
+        lv_obj_align(s.b, LV_ALIGN_CENTER, 0, 0);
+    }
+    return s;
+}
+
+void ui_symbol_color(const ui_sym_t *s, lv_color_t c)
+{
+    if (!s) return;
+    if (s->a) lv_obj_set_style_bg_color(s->a, c, 0);
+    if (s->b) lv_obj_set_style_bg_color(s->b, c, 0);
 }
 
 /* ================= 状态胶囊 ================= */

@@ -89,6 +89,13 @@ void  control_fan_toggle(void);
 /* WP-PUMP（2026-12-07）：双水泵三态控制（ch = 1/2，mode = TCS_PUMP_MODE_AUTO/ON/OFF）。
  * 屏侧无本地水泵硬件，统一经 0x15 CMD 12..17 下发主控执行；0 = 已下发，-1 = 坏参数或无命令钩子。*/
 int   control_pump_set(uint8_t ch, uint8_t mode);
+/* WP-ZONE（2026-12-09）：分区体温加减、分区阀切换、模拟体温恢复默认——都经 0x15 CMD 20..36 下发主控
+ * （命令码由 protocol/tcs_proto.h 的 tcs_cmd_zone_step / tcs_cmd_valve_toggle 合成）。
+ * zone = 0..3；pump = 1 / 2。0 = 已下发，-1 = 坏参数或无命令钩子。
+ * 改的是模拟量 / 模拟阀，但自动模式按它们开关阀，阀一开泵就会真的转——不是"只是改个数"。*/
+int   control_zone_step(uint8_t zone, int up);
+int   control_valve_toggle(uint8_t pump, uint8_t zone);
+int   control_zone_reset(void);
 /* 超温判据（PROD 由主循环用快照温度调用；BENCH 由 control_poll 调用）。*/
 void  control_observe_temp(float tc1_act);
 /* mode 切换通知（param on_mode_change 钩子转发）；退出自动时保持当前输出 */

@@ -6,6 +6,9 @@
  * 源 = esp32/components/tcs_core：control.c + control_manual.c + link_loss_guard.c +
  *      param_registry.c + post_pure.c + tcs_link/proto.c。
  * control_service.c 里"判定 → 急停"那 10 行接线的逐字核对在 tests/test_m1_gates.py。
+ * WP-ZONE（2026-12-10，老师新要求）：自动模式的判据换成"分区模拟体温 → 冷热阀 → 冷源 / 热源两路"
+ * （zone_sim.h），见 test_control_esp32.c 文件头。本文件里靠"体温 36.0 / 38.0 / 40.0"摆出 HEAT / COOL 的用例
+ * 改用 zone_demand()；HEAT 的载体是热源那一路 TEC2；自动模式下切风扇一律被拒（风扇全自动）。
  */
 #include <stdio.h>
 #include <string.h>
@@ -93,6 +96,18 @@ static void release_estop_unarmed(void)
     tick();
 }
 
+/* WP-ZONE：摆出"有区要冷 / 有区要热"（与 test_control_esp32.c 的同名助手同一口径）。
+ * 要冷 = 分区 0 实际 38.1 → 冷阀开 → TEC1 制冷；要热 = 分区 1 实际 35.4 → 热阀开 → TEC2 制热。
+ * 都不要 = 四区回 36.5 且阀清零。调完要再跑一拍规则才生效。*/
+static void zone_demand(uint8_t cool, uint8_t heat)
+{
+    control_test_valve_set(0);
+    control_test_zone_set(0, cool ? 381u : 365u);
+    control_test_zone_set(1, heat ? 354u : 365u);
+    control_test_zone_set(2, 365u);
+    control_test_zone_set(3, 365u);
+}
+
 /* ====== r7f（独立复核 R7-01，2026-11-26）：断链 × 安全态原因 矩阵（L04）======
  * control_service.c 的 link_loss_check（控制节拍：先 control_poll，再问一次判定；要触发就走急停路径）
  * 在主机上的同构物。already_safe 一行与固件同一写法——逐字核对在 tests/test_m1_gates.py 第 1 项。*/
@@ -128,6 +143,7 @@ static void heal_m207(void)  { g_tcs.m207_online = 1; }
 static void heal_water(void) { g_tcs.tc1_act = 25.0f; }
 static uint8_t s_ll_flick;
 static void heal_body(void)  { s_ll_flick = (uint8_t)!s_ll_flick; g_tcs.body_sensor_ok = 1; g_tcs.body_temp = s_ll_flick ? 35.99f : 36.01f; }
+static void heal_water2(void) { s_ll_flick = (uint8_t)!s_ll_flick; g_tcs.tc2_act = s_ll_flick ? 24.99f : 25.01f; }   /* 热源那一路的水温重新动起来 */
 static void ll_begin(link_loss_guard_t *g) { memset(g, 0, sizeof *g); g_ll_estops = 0; log_reset(); }
 static void ll_print(const char *row, const link_loss_guard_t *g)
 {
@@ -142,7 +158,7 @@ static void enter_auto_heat(void)
     g_tcs.body_sensor_ok = 1;
     set_armed(1);
     (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
-    g_tcs.body_temp = 36.0f;                 /* < cold - hyst → 制热 */
+    zone_demand(0, 1);                         /* 分区 2 要热 → 热源那一路 TEC2 制热（旧用例是体温 36.0）*/
     tick(); tick();
 }
 
@@ -242,14 +258,14 @@ int main(void)
           "M06 manual applied state cleared");
     CHECK(bc_has(PARAM_ID_TEC1_MANUAL) && bc_has(PARAM_ID_TEC2_MANUAL),
           "M06 clearing is broadcast to the screen (0x11 mirror follows)");
-    /* 自动状态机接管：体温 38.0 → 第一路制冷；第二路保持暂停 */
+    /* 自动规则接管：分区 1 要冷 → 冷源那一路（TEC1）制冷；热源那一路（TEC2）保持暂停 */
     g_tcs.body_sensor_ok = 1;
-    g_tcs.body_temp = 38.0f;
+    control_test_zone_set(0, 381u);           /* 分区 1 实际 38.1 > 目标 36.5 + 1.5 → 冷阀开（旧用例是体温 38.0）*/
     tick(); tick();
-    CHECK(control_state() == CTRL_COOL, "M06 auto FSM takes over (body 38.0 -> COOL)");
-    CHECK(has_temp(1, TEC_COOL_TARGET_C) && has_sw(1, 1), "M06 FSM drives TEC1 cool");
+    CHECK(control_state() == CTRL_COOL, "M06 auto rule takes over (zone 1 too hot -> COOL)");
+    CHECK(has_temp(1, TEC_COOL_TARGET_C) && has_sw(1, 1), "M06 the rule drives TEC1 cool");
     CHECK(control_tec_dir(1) == TEC_DIR_COOL && control_tec_dir(2) == TEC_DIR_PAUSE,
-          "M06 snapshot: TEC1 cool by FSM, TEC2 pause");
+          "M06 snapshot: TEC1 cool by the rule, TEC2 pause");
 
     /* ====== M07 风扇联动与恢复 ====== */
     enter_manual();
@@ -288,18 +304,19 @@ int main(void)
     tick();
     CHECK(g_tcs.fan_on == 1, "M07 one channel still running -> fan stays on");
 
-    /* ====== M07b（r7f，独立复核 R7-03，2026-11-26）：自动模式 TEC 运行中风扇不许被关 ======
+/* ====== M07b（r7f，独立复核 R7-03，2026-11-26）：自动模式 TEC 运行中风扇不许被关 ======
      * 修前：TCS_CMD_FAN_TOGGLE 只在安全态拒绝，自动状态机只在进 COOL / HEAT 那一拍开一次风扇——
      * 网页 / 屏上点一下风扇就把风扇关了，TEC 继续按状态机运行，直到下一次状态迁移（只剩 48°C 硬切断）。
      * 修后：自动模式 COOL / HEAT 下每拍重申风扇开（与手动的 fan_link 同做法），
      * 并在该状态下拒绝"关风扇"（回 -2，与安全态同一拒绝码）。
+     * WP-ZONE（2026-12-10）：自动模式的风扇是"自动输出的一部分"——有自动输出就开、没有就关，切风扇的命令
+     * 在整个自动模式里一律拒绝（连自动 IDLE 也是）；载体从体温换成 zone_demand()。
      * 用例 = 执行器不变量扫描：自动模式每个状态 × 每条命令。判别性见 mutation_control_manual.py 的 E01 / E02。
-     * 不变量只管状态机自己的 COOL / HEAT：自动 IDLE 下网页旧命令开的 TEC2 不在此列
-     * （F 模式页 D3 的已知项，W2-20 的"TEC2 复原后风扇归状态机管"也不变）。*/
+     * 不变量只管规则自己的 COOL / HEAT：自动 IDLE 下网页旧命令开的 TEC 不在此列（已知的旧口径，W2-20 同）。*/
     {
         static const uint8_t CMDS[] = { TCS_CMD_TEC1_ON, TCS_CMD_TEC1_OFF, TCS_CMD_TEC2_ON,
                                         TCS_CMD_TEC2_OFF, TCS_CMD_FAN_TOGGLE };
-        static const float BODY_OF_STATE[3] = { 37.0f, 40.0f, 36.0f };   /* IDLE / COOL / HEAT */
+        static const uint8_t ZONE_OF_STATE[3][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 } };   /* IDLE / COOL / HEAT：要冷、要热 */
         int bad = 0, n = 0;
         for (int st = 0; st < 3; st++) {
             for (size_t c = 0; c < sizeof CMDS / sizeof CMDS[0]; c++) {
@@ -307,51 +324,52 @@ int main(void)
                 g_tcs.body_sensor_ok = 1;
                 set_armed(1);
                 (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
-                g_tcs.body_temp = BODY_OF_STATE[st];
+                zone_demand(ZONE_OF_STATE[st][0], ZONE_OF_STATE[st][1]);
                 tick(); tick();
                 (void)control_apply_cmd_src(CMDS[c], PARAM_SRC_WEB);
-                for (int i = 0; i < 6; i++) { g_tcs.body_temp = BODY_OF_STATE[st]; tick100(); }
+                for (int i = 0; i < 6; i++) tick100();
                 n++;
                 if ((control_state() == CTRL_COOL || control_state() == CTRL_HEAT)
                     && (control_tec_cmd(1) || control_tec_cmd(2)) && !g_tcs.fan_on) bad++;
             }
         }
         CHECK(n == 15, "M07b (sanity) 3 states x 5 commands scanned");
-        CHECK(bad == 0, "M07b auto mode: the state machine's output never runs with the fan off (all states x all commands)");
+        CHECK(bad == 0, "M07b auto mode: the rule's output never runs with the fan off (all states x all commands)");
 
         /* 自动制热中"关风扇"被拒；有别处把风扇关了，下一拍重申开回来 */
         enter_manual();
         g_tcs.body_sensor_ok = 1;
         set_armed(1);
         (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
-        g_tcs.body_temp = 36.0f;
+        zone_demand(0, 1);
         tick(); tick();
-        CHECK(control_state() == CTRL_HEAT && control_tec_cmd(1) == 1 && g_tcs.fan_on == 1,
-              "M07b precondition: auto HEAT, TEC1 on, fan on");
+        CHECK(control_state() == CTRL_HEAT && control_tec_cmd(2) == 1 && g_tcs.fan_on == 1,
+              "M07b precondition: auto HEAT, TEC2 on, fan on");
         CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_WEB) == -2,
-              "M07b fan off is refused while the auto state drives TEC1");
+              "M07b fan off is refused while the auto output drives TEC2");
         CHECK(g_tcs.fan_on == 1, "M07b fan stays on after the refused command");
         control_manual_fan(0);                      /* 别的入口把风扇关了（网页旧命令 / 台架）*/
-        CHECK(g_tcs.fan_on == 0, "M07b (setup) fan forced off behind the state machine's back");
+        CHECK(g_tcs.fan_on == 0, "M07b (setup) fan forced off behind the rule's back");
         tick100();
         CHECK(g_tcs.fan_on == 1, "M07b the next tick re-asserts the fan (auto HEAT)");
-        /* 自动制冷同理（HEAT → IDLE → COOL 要走两拍：自动评估每 500ms 只做一次迁移） */
-        g_tcs.body_temp = 40.0f; tick(); tick();
+        /* 自动制冷同理 */
+        zone_demand(1, 0); tick(); tick();
         CHECK(control_state() == CTRL_COOL && g_tcs.fan_on == 1, "M07b auto COOL, fan on");
         CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_WEB) == -2,
-              "M07b fan off is refused while the auto state drives TEC1 (cool)");
+              "M07b fan off is refused while the auto output drives TEC1 (cool)");
         control_manual_fan(0);
         tick100();
         CHECK(g_tcs.fan_on == 1, "M07b the next tick re-asserts the fan (auto COOL)");
-        /* 自动 IDLE（没有 TEC 在输出）：风扇切换照旧可用 */
-        g_tcs.body_temp = 37.0f; tick();
-        CHECK(control_state() == CTRL_IDLE, "M07b auto IDLE with the body in band");
-        {
-            uint8_t before = g_tcs.fan_on;
-            CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_WEB) == 0,
-                  "M07b fan toggle is still accepted when no TEC is running");
-            CHECK(g_tcs.fan_on != before, "M07b the fan actually toggled");
-        }
+        /* 自动 IDLE（没有自动输出）：风扇关，切风扇同样被拒——自动模式里风扇不留给"网页点一下"的口子 */
+        zone_demand(0, 0); tick();
+        CHECK(control_state() == CTRL_IDLE && g_tcs.fan_on == 0, "M07b auto IDLE: nothing on, fan off");
+        CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_WEB) == -2 && g_tcs.fan_on == 0,
+              "M07b auto IDLE: the fan toggle is refused too (the fan is an automatic output)");
+        /* 退回手动：风扇切换恢复可用 */
+        (void)param_set(PARAM_ID_MODE, 0.0f, PARAM_SRC_WEB);
+        tick100();
+        CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_WEB) == 0 && g_tcs.fan_on == 1,
+              "M07b manual mode: the fan toggle works again");
     }
 
     /* ====== M08 进安全态：两路清零；自愈解除后不自己恢复输出；风扇回到用户选择 ====== */
@@ -557,7 +575,7 @@ int main(void)
 
         /* ① 急停：屏先按了急停、然后线才断 */
         enter_auto_heat();
-        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1, "L04 estop row: precondition HEAT");
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec2_on == 1, "L04 estop row: precondition HEAT");
         tcs_emergency_stop_src(PARAM_SRC_TOUCH);
         ll_begin(&g);
         link_lost_run(&g, 5000u, 0u, 0);
@@ -653,13 +671,15 @@ int main(void)
         CHECK(control_state() == CTRL_IDLE && control_safety_latched() == 0 && count_sw_on() == 0 && g_tcs.mode == 0,
               "L04 body row: acknowledged -> IDLE in manual mode, nothing restarted");
 
-        /* ⑤ 读数卡死（会自愈）：体温冻住、TEC 开满 30 秒进的安全态；同上 */
+/* ⑤ 读数卡死（会自愈）：水温读数冻住、TEC 开满 10 分钟进的安全态；同上
+         *     （WP-ZONE：体温那一路的卡死判据停用，这一行换成水温自己判出来——自动 HEAT 的 TEC2 开着，
+         *     热源那一路的水温读数 tc2_act 一直是 0.0 不动，冻满 10 分钟 → STUCK，锁存里只有这一位）*/
         enter_auto_heat();
-        for (int i = 0; i < 301; i++) { g_tcs.tc1_act = (i & 1) ? 24.99f : 25.01f; tick100(); }
+        for (int i = 0; i < 6100; i++) { g_tcs.tc1_act = (i & 1) ? 24.99f : 25.01f; tick100(); }
         CHECK(control_state() == CTRL_SAFE && control_safety_latched() == SAFETY_BIT_STUCK,
               "L04 stuck row: precondition SAFE (STUCK, no estop)");
         ll_begin(&g);
-        link_lost_run(&g, 5000u, 1500u, heal_body);
+        link_lost_run(&g, 5000u, 1500u, heal_water2);
         ll_print("读数卡死", &g);
         lat = control_safety_latched();
         CHECK(g_ll_estops == 1 && g.tripped == 1, "L04 stuck row: link lost 3 s -> estop tripped exactly once");
@@ -667,7 +687,7 @@ int main(void)
         CHECK(control_state() == CTRL_SAFE && control_tec_cmd(1) == 0 && control_tec_cmd(2) == 0,
               "L04 stuck row: still SAFE, both TEC off (reading live again at 1.5 s, no self-restart)");
         log_reset();
-        link_alive_run(&g, 10000u, heal_body);
+        link_alive_run(&g, 10000u, heal_water2);
         CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_ESTOP) != 0 && count_sw_on() == 0,
               "L04 stuck row: link back + reading live -> stays SAFE until acknowledged, no TEC on");
         tcs_alarm_ack(); tick100();
@@ -684,7 +704,7 @@ int main(void)
     {
         link_loss_guard_t g;
         enter_auto_heat();
-        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1, "L05 precondition: auto HEAT");
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec2_on == 1, "L05 precondition: auto HEAT");
         g_tcs.tc1_act = 60.0f; tick();                    /* 超温 → SAFE（只锁 OVERTEMP）*/
         CHECK(control_safety_latched() == SAFETY_BIT_OVERTEMP && control_state() == CTRL_SAFE,
               "L05 precondition: SAFE with OVERTEMP only (no estop yet)");

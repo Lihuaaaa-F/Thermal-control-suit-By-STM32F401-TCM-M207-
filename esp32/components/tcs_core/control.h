@@ -1,10 +1,11 @@
 /**
  * control.h — 联动控制状态机（任务书 §3.6）+ 安全态 + 报警位管理（§6.2）
  *
- * 每 500ms 评估一次，输入 = body_temp 滑动均值。
- * 手动模式(0)：TEC/风扇由 UI/网页直控，状态机旁路——但安全态优先级高于手动。
- * 自动模式(1)：IDLE/COOL/HEAT/SAFE 迁移表见 .c 顶部注释。
- * TC2 通道维持用户手动设定（联动只控 TC1 贴身水箱）。
+ * 每 500ms 评估一次。WP-ZONE（2026-12-10，老师新要求）起自动模式的输入换成四个分区的体温（模拟值，
+ * zone_sim.h）：分区体温对分区目标 → 冷热阀 → 冷源那一路（TEC1 / 泵1）制冷、热源那一路（TEC2 / 泵2）
+ * 制热。原来的单点体温阈值（body_hot / body_cold / hyst）不再驱动任何输出，参数原样留在表里。
+ * 手动模式(0)：TEC/风扇由模式页 / 网页直控，阀由手动页点，状态机旁路——但安全态优先级高于手动。
+ * 自动模式(1)：IDLE/COOL/HEAT/COOL_AND_HEAT/SAFE 迁移表见 .c 顶部注释。
  * 安全常量：制热目标 45.0°C / 制冷目标 15.0°C / 过热硬阈值 48°C（不进参数表）。
  *
  * 零 HAL 依赖（PC 单测直接编译）；输出经 control_ops_t 注入：
@@ -16,6 +17,7 @@
 #include <stdint.h>
 #include "tcs_proto.h"   /* ALM_* 报警位定义（双端同一份，PC 可编译）*/
 #include "pump_policy.h" /* WP-PUMP：水泵三态策略（PUMP_MODE_* / PUMP_RUNON_MS）*/
+#include "zone_sim.h"    /* WP-ZONE：分区体温（模拟值）与分区阀的纯逻辑（static inline）*/
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,9 +32,12 @@ extern "C" {
 
 typedef enum {
     CTRL_IDLE = 0,
-    CTRL_COOL,
-    CTRL_HEAT,
+    CTRL_COOL,            /* 自动：只有冷源那一路（TEC1）在制冷 */
+    CTRL_HEAT,            /* 自动：只有热源那一路（TEC2）在制热 */
     CTRL_SAFE,
+    /* WP-ZONE：自动模式下两路各自独立——有区要冷、同时有区要热时两路都开。网页"状态"按这个值显示。
+     * 协议里不带它（屏从 tec_dir / tec 开关画），所以加在枚举末尾、老值不动。*/
+    CTRL_COOL_AND_HEAT = 4,
 } ctrl_state_t;
 
 /* ====== 安全锁存位（R1 修复 P0-01/P0-04/P0-08）======
@@ -104,8 +109,23 @@ int     control_manual_pump(uint8_t ch, uint8_t mode, uint32_t ttl_ms);
    /* 返回 0 = 已设置；-1 = 坏通道 / 坏模式；-2 = 安全态拒绝（两泵强制运行，手动不生效）*/
 uint8_t  control_pump_mode(uint8_t ch);    /* 当前模式 PUMP_MODE_*；坏通道返回 0xFF */
 uint8_t  control_pump_warn(void);          /* = g_tcs.pump_warn：bit0 = 泵1 bit1 = 泵2 */
-/* mode 切换通知（param on_mode_change 钩子转发）；退出自动时保持当前输出 */
+/* mode 切换通知（param on_mode_change 钩子转发）。
+ * WP-ZONE 起的口径：切到自动 = 两路手动输出回暂停、阀交给分区规则；退出自动 = 自动开着的那两路 TEC 关、
+ * 风扇关（风扇是自动输出的一部分），阀保持原状、由手动页点。只登记请求，由 control_poll 在控制任务里做。*/
 void  control_on_mode_change(uint8_t m);
+
+/* ====== WP-ZONE（2026-12-10，老师新要求）：分区体温（模拟值）与分区阀 =====
+ * 纯逻辑在 zone_sim.h；这里是跨任务的入口（链路任务收屏的 0x15、httpd 收网页、控制台写，快照任务读），
+ * 内部一把自旋锁。模拟体温与阀只放内存：上电四区 36.5°C、阀全关。 */
+int     control_zone_step(int zone, int up);      /* 分区 0..3 加 / 减 0.1°C（up = 0 减 / 1 加）：
+                                                   * 0 = 改了；1 = 已在范围端点 30.0 / 42.0（屏端 / 网页按 CLAMP 回）；
+                                                   * -1 = 参数非法 */
+int     control_zone_reset(void);                 /* 四个分区回默认 36.5°C（恒 0）*/
+int     control_zone_valve_toggle(int pump, int zone);  /* 0 = 切了；-1 = 参数非法；
+                                                   * -2 = 自动模式下拒绝（阀归分区规则）或急停 / 超温锁存下拒绝
+                                                   *     （阀被规则强制全关）*/
+uint8_t control_zone_any(int pump);               /* 该路泵（1 / 2）至少一个阀开着 */
+void    control_zone_view(zone_view_t *out);      /* 一致的读出副本（快照 / 网页 / 控制台）*/
 
 /* ====== 报警位（§6.2）====== */
 void  tcs_alarm_raise(uint16_t bit);            /* 置位（幂等）；触发顶栏红横幅+网页横幅 */
@@ -151,11 +171,13 @@ uint32_t control_stuck_max_ms(uint8_t which, uint32_t now_ms);
 #endif
 
 /* 统一命令执行端（网页 WS 与屏幕 0x15 共用一份语义，避免两处 switch 漂移）。
- * 覆盖 cmd 1..9（TEC1/2 开/关、风扇切换、自动/手动、急停、确认）与 cmd 12..17
- * （WP-PUMP：两路水泵各 自动 / 开 / 关）；返回 0=执行成功，-1=未知命令，-2=被拒绝（SAFE 下的
- * 手动执行器命令，或急停/超温锁存期间切自动）。
+ * 覆盖 cmd 1..9（TEC1/2 开/关、风扇切换、自动/手动、急停、确认）、cmd 12..17
+ * （WP-PUMP：两路水泵各 自动 / 开 / 关）与 cmd 20..36（WP-ZONE：分区体温加减 20..27、阀切换 28..35、
+ * 模拟体温回默认 36）；返回 0=执行成功，1=分区体温已在范围端点、值没再变（调用方按 CLAMP 回），
+ * -1=未知命令 / 参数非法，-2=被拒绝（SAFE 下的手动执行器命令、急停/超温锁存期间切自动或切阀、
+ * 自动模式下的风扇切换与阀切换——这两样在自动模式下都归规则 / 自动输出）。
  * 10（保存到模块）依赖 tcs_m207，由调用方处理；11（屏侧观测到超温的停机请求）只给屏链路用，
- * 网页不得下发（websocket.c 只放行 1..10 与 12..17）。
+ * 网页不得下发（websocket.c 只放行 1..10 与 12..36）。
  * _src 版本由调用方说明命令来自哪里（PARAM_SRC_*），改模式与急停时原样带进参数表；
  * 无参版本按"控制台"（台架自测、单测）。*/
 int control_apply_cmd_src(uint8_t cmd, uint8_t src);
@@ -166,13 +188,17 @@ int control_apply_cmd(uint8_t cmd);
 int  control_param_check(uint16_t id, float v);
 
 /* m1（模式页，2026-11-26）：快照用的"输出方向"，取值 TEC_DIR_*（control_manual.h）：
- * 0 暂停 / 1 制冷 / 2 制热 / 3 通道开着但不是模式页设的（网页 / 台架的旧命令）。ch = 1 / 2。*/
+ * 0 暂停 / 1 制冷 / 2 制热 / 3 通道开着但不是模式页设的（网页 / 台架的旧命令）。
+ * 自动模式下：冷源那一路由规则开着 → 制冷；热源那一路由规则开着 → 制热（WP-ZONE）。ch = 1 / 2。*/
 uint8_t control_tec_dir(uint8_t ch);
 
 #ifdef TCS_UNIT_TEST
 /* 测试专用：不经过 poll 直接置锁存，用于验证"锁存门控"独立于状态机（R1 复核 R-14）。
  * 只在单测构建可见，生产固件不编入。*/
 void control_test_trip(uint8_t bit);
+/* WP-ZONE 单测钩子：直接摆某个分区的模拟体温 / 整个阀字节（经命令只能一步步加减、逐个切换）。*/
+void control_test_zone_set(int zone, uint16_t t);
+void control_test_valve_set(uint8_t valve);
 #endif
 
 #ifdef __cplusplus

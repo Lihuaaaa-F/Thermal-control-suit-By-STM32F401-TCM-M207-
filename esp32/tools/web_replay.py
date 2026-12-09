@@ -55,7 +55,10 @@ REPLAY_JS = r"""/* replay-ws.js — 由 esp32/tools/web_replay.py 生成：用�
   var PV_REJ = of('pv').filter(function (s) { return /"ok":0/.test(s); });
   var ERR_BAD_CMD = ERR.filter(function (s) { return /bad_cmd/.test(s); });
   var REJECT_ID = 3;          /* 发给 id 3 的 set 回"被约束拒绝"那条真机帧（回环自检里被拒的正是 id 3）*/
-  var CMD_WHITELIST = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  /* 网页放行的命令，与固件 websocket.c 的 handle_cmd 同一张白名单：1..10、12..17（WP-PUMP 泵三态）、
+   * 20..36（WP-ZONE 分区体温加减 / 分区阀切换 / 恢复默认）；11 / 18 / 19 不在其中。*/
+  var CMD_WHITELIST = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17,
+                       20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36];
 
   /* 只替换 fields 里列出的数值字段，其余字节保持真机原样。v 按固件的写法保留三位小数 */
   function subst(text, fields) {

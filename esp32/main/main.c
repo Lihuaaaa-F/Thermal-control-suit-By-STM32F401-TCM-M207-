@@ -224,12 +224,18 @@ static void esp_on_cmd(uint8_t cmd, uint8_t seq)
     if (cmd == TCS_CMD_M207_SAVE) {          /* 10：依赖 tcs_m207，不进 control */
         st = (m207_save_all() >= 0) ? TCS_ACK_OK : TCS_ACK_BUSY;
     } else {
-        /* 1..9 + 11..17 与网页 WS 走同一份语义（control_apply_cmd_src），避免两处 switch 漂移。
+        /* 1..9 + 11..17 + 20..36 与网页 WS 走同一份语义（control_apply_cmd_src），避免两处 switch 漂移。
+         * WP-ZONE：20..27 分区体温加减、28..35 阀切换、36 回默认。
          * 来源记"屏幕"：事件日志据此写"屏幕：…"，而不是一律记成网页。*/
         int cr = control_apply_cmd_src(cmd, PARAM_SRC_TOUCH);
         if (cr == -2) {
             st = TCS_ACK_BUSY;
             ESP_LOGW(TAG, "H743 CMD %u rejected (SAFE, or mode locked) -> BUSY", (unsigned)cmd);
+        } else if (cr == 1) {
+            /* WP-ZONE：分区体温已在范围端点（30.0 / 42.0），值没再变——如实按 CLAMP 回，
+             * 屏端按"已到端点"处理（与参数写入被限幅同一个状态码）*/
+            st = TCS_ACK_CLAMP;
+            ESP_LOGI(TAG, "H743 CMD %u at the range end -> CLAMP", (unsigned)cmd);
         } else if (cr != 0) {
             st = TCS_ACK_BAD_ID;
             ESP_LOGW(TAG, "H743 CMD %u unknown -> BAD_ID", (unsigned)cmd);
@@ -354,7 +360,7 @@ void app_main(void)
     svc_note(&svc, SVC_BIT_TMP117, tmp117_service_start());
     /* R1d：风扇（GPIO42 低=开，LEDC 25kHz）。自测含两态电平回读。（M13-F-09，e2 转来：脚是 42 不是 48）*/
     fan_lb_boottest();
-    /* WP-PUMP（2026-12-07 用户裁决）：双水泵 P1=GPIO6（贴身水箱）/ P2=GPIO7（环境水箱），低=开，
+/* WP-PUMP（2026-12-07 用户裁决）：双水泵 P1=GPIO6（TC1 冷水箱）/ P2=GPIO7（TC2 热水箱），低=开，
      * 与风扇同一驱动方式。自测只验 OFF 电平，不发开通脉冲（干转保护）。证据=[PUMPLB] */
     int pump_ok = pump_lb_boottest();
     /* R1e：control FSM 服务（ops→tcs_fan/tcs_pump/tcs_m207；核 1 100ms 节拍，每拍控制评估 + 布防步进

@@ -131,21 +131,26 @@ D_TC1_SET, D_TC2_SET, D_TEC, D_FAN, D_MODE, D_ALARM, D_BODY, D_BADGE =     1 << 
 D_TEC_DIR, D_ELEC = 1 << 8, 1 << 9
 # WP-PUMP（2026-12-07）：mask bit10，1B 泵状态（与 0x20 偏移 39 的 pump 字节同构）
 D_PUMP = 1 << 10
+# WP-ZONE（2026-12-09）：mask bit11 = 16B 四个分区体温（float），bit12 = 阀字节 + 分区标志
+D_ZONE, D_VALVE = 1 << 11, 1 << 12
 TEC_DIR_PAUSE, TEC_DIR_COOL, TEC_DIR_HEAT, TEC_DIR_EXT = 0, 1, 2, 3
 ELEC_V_UNKNOWN, ELEC_I_UNKNOWN = -32768, 0xFFFF     # 0x8000 / 0xFFFF
 
 
-def enc_snapshot(ver=3, seq=0, ms=0, tc1_act=0.0, tc2_act=0.0, body=0.0,
+def enc_snapshot(ver=4, seq=0, ms=0, tc1_act=0.0, tc2_act=0.0, body=0.0,
                  tc1_set=0.0, tc2_set=0.0, tec1=0, tec2=0, fan=0, mode=0,
                  alarm=0, online=0, fresh_ms=0xFFFF, badge=0, pump=0, rfu=None,
                  tec_dir=0, tec1_v=ELEC_V_UNKNOWN, tec1_i=ELEC_I_UNKNOWN,
                  tec2_v=ELEC_V_UNKNOWN, tec2_i=ELEC_I_UNKNOWN,
-                 tec_cmd=0, tec_act=0, tec_known=0) -> bytes:
-    """0x20 载荷（52B，TCS_PROTO_VER 3）。偏移 39（原 rfu）起复用为 WP-PUMP 泵状态字节。
+                 tec_cmd=0, tec_act=0, tec_known=0,
+                 zone=(0.0, 0.0, 0.0, 0.0), valve=0, zflags=0) -> bytes:
+    """0x20 载荷（70B，TCS_PROTO_VER 4；52B = ver 3）。偏移 39（原 rfu）起复用为 WP-PUMP 泵状态字节。
     偏移 40 起的 9B（m1"模式"页）：tec_dir（低半字节第一路、高半字节第二路）、
     tec1_v（i16，0.01 V，制热为负）、tec1_i（u16，0.01 A）、tec2_v、tec2_i。
     偏移 49 起的 3B（S 线 i3，P1-09 / X03-F-08 收口）：tec_cmd 命令意图、tec_act 模块回显、
-    tec_known 开关状态是否可信（各 bit0=tec1 bit1=tec2；known=0 的那一路界面显示"未知"，不是"已关"）。"""
+    tec_known 开关状态是否可信（各 bit0=tec1 bit1=tec2；known=0 的那一路界面显示"未知"，不是"已关"）。
+    偏移 52 起的 18B（WP-ZONE，2026-12-09）：四个分区体温（float，腋下 / 前胸 / 后背 / 手臂的模拟值）、
+    阀字节（低 4 位泵1 的分区 0..3、高 4 位泵2 的）、分区标志（bit0 = 体温是模拟值）。"""
     if rfu is not None:
         pump = rfu
     b = struct.pack("<BIIfffff BBBBHBHBB", ver, seq, ms,
@@ -162,6 +167,8 @@ def enc_snapshot(ver=3, seq=0, ms=0, tc1_act=0.0, tc2_act=0.0, body=0.0,
     assert len(b) == 49, len(b)
     b += struct.pack("<BBB", tec_cmd & 0xFF, tec_act & 0xFF, tec_known & 0xFF)
     assert len(b) == 52, len(b)
+    b += struct.pack("<4fBB", zone[0], zone[1], zone[2], zone[3], valve & 0xFF, zflags & 0xFF)
+    assert len(b) == 70, len(b)
     return b
 
 
@@ -180,6 +187,10 @@ def dec_snapshot(b: bytes) -> dict:
         # S 线 i3（TCS_PROTO_VER 3）：命令意图 / 模块回显 / 开关状态是否可信
         tec_cmd, tec_act, tec_known = struct.unpack_from("<BBB", b, 49)
         d.update(tec_cmd=tec_cmd, tec_act=tec_act, tec_known=tec_known)
+    if len(b) >= 70:
+        # WP-ZONE（TCS_PROTO_VER 4）：分区体温 + 阀 + 标志
+        z = struct.unpack_from("<4f", b, 52)
+        d.update(zone=list(z), valve=b[68], zflags=b[69])
     return d
 
 
@@ -196,6 +207,8 @@ def enc_delta(mask: int, d: dict) -> bytes:
     if mask & D_TEC_DIR: b += struct.pack("<B", d["tec_dir"])
     if mask & D_ELEC:    b += struct.pack("<hHhH", d["tec1_v"], d["tec1_i"], d["tec2_v"], d["tec2_i"])
     if mask & D_PUMP:    b += struct.pack("<B", d["pump"])
+    if mask & D_ZONE:    b += struct.pack("<4f", *d["zone"])
+    if mask & D_VALVE:   b += struct.pack("<BB", d["valve"], d.get("zflags", 0))
     return b
 
 
@@ -215,6 +228,10 @@ def dec_delta(b: bytes):
     if mask & D_ELEC:
         d["tec1_v"], d["tec1_i"], d["tec2_v"], d["tec2_i"] = struct.unpack_from("<hHhH", b, o); o += 8
     if mask & D_PUMP:    d["pump"] = b[o]; o += 1
+    if mask & D_ZONE:
+        d["zone"] = list(struct.unpack_from("<4f", b, o)); o += 16
+    if mask & D_VALVE:
+        d["valve"], d["zflags"] = b[o], b[o + 1]; o += 2
     return mask, d
 
 
@@ -314,16 +331,16 @@ def cmd_selftest():
                       tec_cmd=0x02, tec_act=0x01, tec_known=0x02)
     if sn[:40] != enc_snapshot(seq=0x11223344, ms=0x00AABBCC, tc1_act=22.5, tc2_act=23.5,
                                body=36.8, tc1_set=25.0, tc2_set=30.0, tec2=1, fan=1,
-                               alarm=3, online=3, fresh_ms=1234, badge=1)[:40] or len(sn) != 52:
+                               alarm=3, online=3, fresh_ms=1234, badge=1)[:40] or len(sn) != 70:
         fails += 1
-        print("FAIL snapshot (m1): first 40 bytes must be unchanged, total 52")
+        print("FAIL snapshot (m1): first 40 bytes must be unchanged, total 70")
     if sn[40:49] != bytes.fromhex("21" + "c9fc" + "3601" + "0080" + "ffff"):
         fails += 1
         print(f"FAIL snapshot tail (m1): {sn[40:49].hex()}")
     # S 线 i3（TCS_PROTO_VER 3）：末尾 3B。与两端 C 用例同一组字节。
-    if sn[49:] != bytes.fromhex("02" + "01" + "02"):
+    if sn[49:52] != bytes.fromhex("02" + "01" + "02"):
         fails += 1
-        print(f"FAIL snapshot tail (i3: tec_cmd / tec_act / tec_known): {sn[49:].hex()}")
+        print(f"FAIL snapshot tail (i3: tec_cmd / tec_act / tec_known): {sn[49:52].hex()}")
     ds = dec_snapshot(sn)
     if not (ds["tec_dir"] == 0x21 and ds["tec1_v"] == -823 and ds["tec1_i"] == 310
             and ds["tec2_v"] == ELEC_V_UNKNOWN and ds["tec2_i"] == ELEC_I_UNKNOWN):
@@ -335,7 +352,7 @@ def cmd_selftest():
     if not (ds.get("tec_cmd") == 0x02 and ds.get("tec_act") == 0x01 and ds.get("tec_known") == 0x02):
         fails += 1
         print("FAIL snapshot tail (i3) roundtrip")
-    if enc_snapshot()[49:] != b"\x00\x00\x00" or enc_snapshot(tec_cmd=0x102, tec_known=0x103)[49:] != b"\x02\x00\x03":
+    if enc_snapshot()[49:52] != b"\x00\x00\x00" or enc_snapshot(tec_cmd=0x102, tec_known=0x103)[49:52] != b"\x02\x00\x03":
         fails += 1
         print("FAIL snapshot tail (i3): defaults 0, each byte masked to 8 bits")
     e = dict(tec_dir=0x21, tec1_v=-823, tec1_i=310, tec2_v=ELEC_V_UNKNOWN, tec2_i=ELEC_I_UNKNOWN)
@@ -354,7 +371,7 @@ def cmd_selftest():
         print(f"FAIL delta (m1) field order: {low.hex()}")
     # WP-PUMP（2026-12-07）：0x20 偏移 39 泵字节与 0x21 的 D_PUMP（bit10，排在 bit9 之后）
     sp = enc_snapshot(pump=0x99)
-    if len(sp) != 52 or sp[39] != 0x99 or dec_snapshot(sp)["pump"] != 0x99:
+    if len(sp) != 70 or sp[39] != 0x99 or dec_snapshot(sp)["pump"] != 0x99:
         fails += 1
         print(f"FAIL snapshot (pump@39): len={len(sp)} b39={sp[39]:#x}")
     dp = enc_delta(D_FAN | D_PUMP, dict(fan=1, pump=0x67))
@@ -366,6 +383,31 @@ def cmd_selftest():
     if len(dp2) != 12 or dp2[-1] != 0x59 or dec_delta(dp2)[1]["pump"] != 0x59:
         fails += 1
         print(f"FAIL delta (pump after elec): {dp2.hex()}")
+    # WP-ZONE（TCS_PROTO_VER 4）：末尾 18B 与 0x21 的 bit11 / bit12。与两端 C 用例同一组字节。
+    # 线上是 float32：38.1 / 35.4 不能被单精度精确表示，解出来按 ±0.01 比（字节本身在上面逐字节比过了）。
+    def near(a, b):
+        return len(a) == 4 and all(abs(x - y) < 0.01 for x, y in zip(a, b))
+    zt = [36.5, 38.1, 35.4, 42.0]
+    sz = enc_snapshot(zone=zt, valve=0x81, zflags=1)
+    if len(sz) != 70 or sz[:52] != enc_snapshot()[:52] or sz[52:] != bytes.fromhex(
+            "00001242" + "66661842" + "9a990d42" + "00002842" + "8101"):
+        fails += 1
+        print(f"FAIL snapshot tail (WP-ZONE: zone / valve / zflags): {sz[52:].hex()}")
+    dz = dec_snapshot(sz)
+    if not (near(dz.get("zone"), zt) and dz.get("valve") == 0x81 and dz.get("zflags") == 1):
+        fails += 1
+        print("FAIL snapshot tail (WP-ZONE) roundtrip")
+    if enc_snapshot(valve=0x181, zflags=0x102)[68:70] != b"\x81\x02":
+        fails += 1
+        print("FAIL snapshot tail (WP-ZONE): valve / flags masked to 8 bits")
+    zd = dict(pump=0x59, zone=zt, valve=0x18, zflags=1)
+    dzl = enc_delta(D_PUMP | D_ZONE | D_VALVE, zd)
+    dm, dd = dec_delta(dzl)
+    if dzl != bytes.fromhex("001c" + "59" + "00001242" + "66661842" + "9a990d42" + "00002842" + "1801") \
+            or dm != 0x1C00 or dd.get("pump") != 0x59 or not near(dd.get("zone"), zt) \
+            or dd.get("valve") != 0x18 or dd.get("zflags") != 1:
+        fails += 1
+        print(f"FAIL delta (WP-ZONE: zone after pump, valve last): {dzl.hex()}")
     print("proto_ref selftest:", "OK" if fails == 0 else f"{fails} FAILS")
     return fails
 

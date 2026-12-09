@@ -113,8 +113,9 @@ MUTATIONS = [
     (CT, "C06 写前校验对两路手动参数一律放行",
      "        return control_manual_check(g_tcs.mode == 0, s_state == CTRL_SAFE, s_safety_latch != 0);",
      "        return 0;", ""),
-    (CT, "C07 输出方向不看状态机", "        if (s_state == CTRL_COOL) return TEC_DIR_COOL;",
-     "        if (s_state == CTRL_HEAT) return TEC_DIR_COOL;", ""),
+    (CT, "C07 输出方向不看规则开着的那一路（屏把自动输出报成不是本页设的）",
+     "        if (ch == 1u && s_auto_on[0]) return TEC_DIR_COOL;\n        if (ch == 2u && s_auto_on[1]) return TEC_DIR_HEAT;",
+     "        if (0) return TEC_DIR_COOL;\n        if (0) return TEC_DIR_HEAT;", ""),
     (CT, "C08 通道关着也报方向", "    if (!on) return TEC_DIR_PAUSE;", "    if (0) return TEC_DIR_PAUSE;", ""),
     (CT, "C09 模式页设的 TEC2 也走自愈复原",
      "    if (control_manual_dir(2) != TEC_DIR_PAUSE) s_tec2_before_safe = 0;",
@@ -148,8 +149,8 @@ MUTATIONS = [
     # ---- control.c：自动模式 TEC 运行中风扇不许被关（r7f，独立复核 R7-03）。用例 M07b ----
     (CT, "E01 自动模式照样受理关风扇（回到修前）",
      "        if (g_tcs.fan_on && g_tcs.mode != 0 && (s_state == CTRL_COOL || s_state == CTRL_HEAT)) return -2;\n", "", ""),
-    (CT, "E02 不再每拍重申\"自动模式 COOL / HEAT 下风扇开\"",
-     "    if (!g_tcs.fan_on && g_tcs.mode != 0 && (s_state == CTRL_COOL || s_state == CTRL_HEAT)) out_fan(1);\n", "", ""),
+    (CT, "E02 不再每拍重申\"自动模式有输出时风扇开\"",
+     "    if (!g_tcs.fan_on && g_tcs.mode != 0 && (s_auto_on[0] || s_auto_on[1])) out_fan(1);\n", "", ""),
 ]
 
 

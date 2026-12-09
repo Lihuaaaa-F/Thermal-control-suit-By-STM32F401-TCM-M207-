@@ -432,6 +432,10 @@ static tcs_link_fresh_t s_fresh;
  * 主页每张水箱卡的"泵开 / 泵关"胶囊与模式页"水泵"标签页读这一份；界面只读。*/
 static tcs_link_pump_t s_pump;
 
+/* WP-ZONE（2026-12-09）：分区体温（模拟值）与分区阀（同样是模拟的开关）的镜像（0x20 末尾 18 字节 /
+ * 0x21 的 TCS_D_ZONE / TCS_D_VALVE）。自动页的分区卡与手动页的阀键读这一份；界面只读。*/
+static tcs_link_zone_t s_zone;
+
 void tcs_link_tec_copy(tcs_link_tec_t *out)
 {
     if (out) *out = s_tec;
@@ -440,6 +444,11 @@ void tcs_link_tec_copy(tcs_link_tec_t *out)
 void tcs_link_pump_copy(tcs_link_pump_t *out)
 {
     if (out) *out = s_pump;
+}
+
+void tcs_link_zone_copy(tcs_link_zone_t *out)
+{
+    if (out) *out = s_zone;
 }
 
 void tcs_link_fresh_copy(tcs_link_fresh_t *out)
@@ -496,6 +505,8 @@ static void snap_apply(const tcs_snap_pl_t *s)
     tcs_link_tec_set_elec(&s_tec, s->tec1_v, s->tec1_i, s->tec2_v, s->tec2_i);
     tcs_link_tec_set_state(&s_tec, s->tec_cmd, s->tec_act, s->tec_known);   /* S 线 i3：末尾追加的 3 字节 */
     tcs_link_pump_set(&s_pump, s->pump);                                   /* WP-PUMP：两路水泵的开关 / 模式 / 告警 */
+    tcs_link_zone_set_temp(&s_zone, s->zone);                              /* WP-ZONE：分区体温（模拟值）*/
+    tcs_link_zone_set_valve(&s_zone, s->valve, s->zflags);                 /* WP-ZONE：分区阀 + 分区标志 */
     tcs_link_fresh_apply(&s_fresh, s->fresh_ms, s->badge);                  /* X01-F-04：数据龄 + 布防角标 */
     s_last_snap = *s;
 }
@@ -656,7 +667,9 @@ void on_frame(const uint8_t *payload, size_t len)
                             s_last_snap.tec1 != s.tec1 || s_last_snap.tec2 != s.tec2 ||
                             s_last_snap.alarm != s.alarm || s_last_snap.online != s.online ||
                             s_last_snap.tec_dir != s.tec_dir ||   /* m1（模式页）：输出方向变了也是看得见的状态变化 */
-                            s_last_snap.pump != s.pump))         /* WP-PUMP：泵的开关 / 模式 / 告警变了同样是 */
+                            s_last_snap.pump != s.pump ||          /* WP-PUMP：泵的开关 / 模式 / 告警变了同样是 */
+                            s_last_snap.valve != s.valve ||        /* WP-ZONE：阀开了 / 关了 */
+                            memcmp(s_last_snap.zone, s.zone, sizeof s.zone) != 0))   /* WP-ZONE：分区体温变了 */
             tcs_lvgl_note_state_change();
 #endif
         s_snap_have = 1;
@@ -686,6 +699,11 @@ void on_frame(const uint8_t *payload, size_t len)
         if (mask & TCS_D_TEC_DIR) tcs_link_tec_set_dirs(&s_tec, d.tec_dir);                              /* m1（模式页）*/
         if (mask & TCS_D_ELEC)    tcs_link_tec_set_elec(&s_tec, d.tec1_v, d.tec1_i, d.tec2_v, d.tec2_i); /* m1（模式页）*/
         if (mask & TCS_D_PUMP)  { s_last_snap.pump = d.pump; tcs_link_pump_set(&s_pump, d.pump); }     /* WP-PUMP：同步 s_last_snap 防 snap_reassert 回盖 */
+        /* WP-ZONE：同样同步 s_last_snap（snap_reassert 会整份重放最后快照，不同步就被旧值盖回去）*/
+        if (mask & TCS_D_ZONE)  { memcpy(s_last_snap.zone, d.zone, sizeof s_last_snap.zone);
+                                  tcs_link_zone_set_temp(&s_zone, d.zone); }
+        if (mask & TCS_D_VALVE) { s_last_snap.valve = d.valve; s_last_snap.zflags = d.zflags;
+                                  tcs_link_zone_set_valve(&s_zone, d.valve, d.zflags); }
         break;
     }
     case MT_TCS_CMD: {

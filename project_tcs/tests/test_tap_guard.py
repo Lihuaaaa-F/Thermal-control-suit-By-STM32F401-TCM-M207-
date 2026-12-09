@@ -7,7 +7,8 @@
 用户要求"这类工具必须从结构上做不到"。于是禁区逻辑收进 site_common.tap_guarded，
 本文件用假探针证明它真的拦得住：
 
-  1. 模式页（页码 4）上，六个执行器矩形（两行制冷/制热、风扇、切自动）里的点全部被拒，
+  1. 模式页（页码 4）上，八个执行器矩形（两行制冷/制热、两行水泵键、自动页分区加减键、风扇 + 切换模式）
+     里的点全部被拒，
      且**一个字节都没写进探针**（被拒 ≠ 写了一半）；
   2. 急停键、返回键、首页导航键放行（它们是操作而不是执行器动作）；
   3. 其它页上同样的坐标放行（首页 (376,520) 是模式键，不是制冷）；
@@ -101,12 +102,19 @@ def main():
 
     # 0) 矩形表本身
     check(len(sc.ACTUATOR_RECTS) == 8,
-          "ACTUATOR_RECTS 应有 8 个矩形（两行制冷/制热 + 风扇 + 切自动 + WP-PUMP 水泵标签页两行）")
-    check(sc.MODE_PAGE == 4, "MODE_PAGE 应是 4（s_page：0 首页 … 4 模式；水泵标签页与温控同页码）")
+          "ACTUATOR_RECTS 应有 8 个矩形（两行制冷/制热 + 两行水泵键 + 自动页分区加减键 + 风扇与切换模式）")
+    check(sc.MODE_PAGE == 4, "MODE_PAGE 应是 4（s_page：0 首页 … 4 模式；手动页 / 自动页同页码）")
     src = (SITE / "site_common.py").read_text(encoding="utf-8")
-    check("shots7/02_mode_manual.png" in src, "矩形表旁应写明坐标来源（真机截图文件名）")
+    check("tui_p4_mode.c" in src and "真机帧" in src, "矩形表旁应写明坐标来源（版面宏 + 真机帧核对）")
+    # WP-ZONE 版面（tui_p4_mode.c）：TEC 键 560/712/864 起宽 128、行顶 128 / 288 高 64；泵键 240 起步进 104 宽 88；
+    # 分区加减键在四张卡（x 32+248z）的 +12 与 +116、y 308 高 64；风扇 32 宽 232；切换 280 宽 464
+    check(sc.ACTUATOR_RECTS[:4] == ((560, 128, 688, 192), (864, 128, 992, 192), (560, 288, 688, 352), (864, 288, 992, 352)),
+          "TEC 行的禁区应与 TKEY_X / TROW_Y 对上")
+    check(sc.ACTUATOR_RECTS[4:6] == ((232, 208, 544, 272), (232, 368, 544, 432)), "泵键行应与 PKEY_X / PROP_Y 对上")
+    check(sc.ACTUATOR_RECTS[6] == (32, 308, 992, 372), "自动页分区加减键应与 ZCARD_Y + ZKEY_Y 对上")
+    check(sc.ACTUATOR_RECTS[7] == (32, 472, 744, 568), "风扇 / 切换模式应与 FAN_X / SWITCH_X 对上")
 
-    # 1) 六个矩形内的点全被拒，且一个字节都没写
+    # 1) 八个矩形内的点全被拒，且一个字节都没写
     for (x0, y0, x1, y1) in sc.ACTUATOR_RECTS:
         pts = [(x0, y0), (x1 - 1, y0), (x0, y1 - 1), (x1 - 1, y1 - 1),
                ((x0 + x1) // 2, (y0 + y1) // 2)]
@@ -126,23 +134,29 @@ def main():
         check(allowed(mb, px, py, 0), "首页导航键 (%d,%d) 应放行" % (px, py))
 
     # 3) 矩形边界语义：左闭右开。右下角外侧点放行、左上角点拒绝
-    #    （下边界外侧取 TEC2 行"制冷"的下方 (504,444)：TEC1 行的正下方 (504,348) 自 WP-PUMP 起落在
-    #     水泵页第二行键区的禁区里，不再是"外侧"。）
+    #    （下边界外侧取 TEC1 行"制冷"的正下方 (560,192)：TEC2 行的正下方落在自动页分区加减键的禁区里，
+    #     不再是"外侧"。）
     x0, y0, x1, y1 = sc.ACTUATOR_RECTS[0]
     check(refused(FakeMB(4), x0, y0, 4), "矩形左上角 (%d,%d) 属禁区（左闭）" % (x0, y0))
     check(allowed(FakeMB(4), x1, y0, 4), "矩形右边界外侧 (%d,%d) 放行（右开）" % (x1, y0))
-    bx0, by0, bx1, by1 = sc.ACTUATOR_RECTS[2]
+    bx0, by0, bx1, by1 = sc.ACTUATOR_RECTS[0]
     check(allowed(FakeMB(4), bx0, by1, 4), "矩形下边界外侧 (%d,%d) 放行（下开）" % (bx0, by1))
-    # WP-PUMP：水泵页两行键区的四个角与中心同样被拒（页码分不出标签页，一律拒）
-    for (px0, py0, px1, py1) in sc.ACTUATOR_RECTS[6:8]:
+    # WP-ZONE：两行水泵键 + 自动页分区加减键区的四个角与中心同样被拒（页码分不出手动 / 自动页，一律拒）
+    for (px0, py0, px1, py1) in sc.ACTUATOR_RECTS[4:7]:
         for (px, py) in ((px0, py0), (px1 - 1, py0), (px0, py1 - 1), (px1 - 1, py1 - 1),
                          ((px0 + px1) // 2, (py0 + py1) // 2), (px1 - 40, py0 + 10)):
             mb = FakeMB(4)
-            check(refused(mb, px, py, 4), "水泵键区 (%d,%d)-(%d,%d) 内的 (%d,%d) 应被拒" % (px0, py0, px1, py1, px, py))
-            check(mb.writes == [], "被拒的水泵键点击不得写探针（(%d,%d) 写了 %d 次）" % (px, py, len(mb.writes)))
-    # 标签键（温控 | 水泵，x 376..624，y 8..48）只换页面内容，放行
-    for (px, py) in ((376, 8), (495, 47), (504, 8), (623, 47)):
-        check(allowed(FakeMB(4), px, py, 4), "标签键 (%d,%d) 在模式页应放行（不是执行器）" % (px, py))
+            check(refused(mb, px, py, 4), "泵键行 / 分区加减键区 (%d,%d)-(%d,%d) 内的 (%d,%d) 应被拒" % (px0, py0, px1, py1, px, py))
+            check(mb.writes == [], "被拒的泵键 / 加减键点击不得写探针（(%d,%d) 写了 %d 次）" % (px, py, len(mb.writes)))
+    # 不是执行器的键放行：TEC1"暂停"（关断方向）、阀键（模拟开关）、水箱信息块与体温读数（只进曲线页）。
+    # TEC2"暂停"（y 288..352）与自动页分区加减键带（y 308..372）重叠，页码分不出两种版面——它也被拒。
+    for (px, py) in ((776, 160), (692, 240), (900, 400), (100, 160), (700, 300), (432, 28)):
+        check(allowed(FakeMB(4), px, py, 4), "非执行器键 (%d,%d) 在模式页应放行" % (px, py))
+    # 自动页分区卡的每一对加减键的键心都被拒（四张卡 × 两键）
+    for z in range(4):
+        for kx in (12, 116):
+            cx, cy = 32 + 248 * z + kx + 44, 308 + 32
+            check(refused(FakeMB(4), cx, cy, 4), "分区 %d 的加减键键心 (%d,%d) 应被拒" % (z, cx, cy))
 
     # 4) 其它页：同样的执行器坐标放行（首页同位是导航键）
     for page in (0, 1, 2, 3):

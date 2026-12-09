@@ -70,6 +70,9 @@ static web_status_t demo_status(uint32_t ts)
     s.state = 0; s.alarm = 0; s.latch = 0; s.armed = 1;
     s.m207 = 1; s.body_ok = 1; s.sens_open = 0; s.screen = 1;
     s.up_s = 14815; s.reset = 11; s.heap = 8519084u;
+    /* WP-ZONE：分区体温（模拟值）与阀（bit0 = 泵1 分区 1 开；bit7 = 泵2 分区 4 开）、分区标志（模拟值）*/
+    s.zone[0] = 36.5f; s.zone[1] = 37.0f; s.zone[2] = 35.5f; s.zone[3] = 38.1f;
+    s.valve = 0x81u; s.zflags = 0x01u;
     return s;
 }
 
@@ -85,7 +88,7 @@ int main(void)
 {
     char buf[16384];
 
-    /* ====== A. st 消息：30 个业务字段，名称/类型/取值逐项对契约 ====== */
+    /* ====== A. st 消息：38 个业务字段，名称/类型/取值逐项对契约 ====== */
     {
         web_status_t s = demo_status(14815234u);
         cJSON *root = cJSON_CreateObject();
@@ -94,7 +97,7 @@ int main(void)
         cJSON *o = parse(j);
         CHECK(o != NULL, "A st JSON 可解析");
         if (o) {
-            CHECK(cJSON_GetArraySize(o) == 35, "A st 共 35 个业务字段");
+            CHECK(cJSON_GetArraySize(o) == 38, "A st 共 38 个业务字段");
             CHECK(num_is(o, "ts", 14815234), "A ts");
             CHECK(num_is(o, "tc1", 18.47), "A tc1 两位小数");
             CHECK(num_is(o, "tc2", 21.51), "A tc2");
@@ -123,6 +126,20 @@ int main(void)
             CHECK(num_is(o, "reset", 11), "A reset");
             CHECK(num_is(o, "heap", 8519084), "A heap");
             CHECK(strstr(j, "18.469") == NULL, "A 不出现浮点尾数");
+            /* WP-ZONE：zone 是 4 个数的数组（分区 0..3 = 腋下 / 前胸 / 后背 / 手臂），valve / zflags 原值直发 */
+            {
+                cJSON *za = cJSON_GetObjectItemCaseSensitive(o, "zone");
+                static const double wz[4] = { 36.5, 37.0, 35.5, 38.1 };
+                int okz = 1;
+                CHECK(cJSON_IsArray(za) && cJSON_GetArraySize(za) == 4, "A zone 是 4 个数的数组");
+                for (int i = 0; i < 4; i++) {
+                    cJSON *it = cJSON_IsArray(za) ? cJSON_GetArrayItem(za, i) : NULL;
+                    if (!cJSON_IsNumber(it) || fabs(it->valuedouble - wz[i]) > 1e-9) okz = 0;
+                }
+                CHECK(okz, "A zone 四个分区体温的取值与顺序");
+            }
+            CHECK(num_is(o, "valve", 0x81), "A valve 原值直发");
+            CHECK(num_is(o, "zflags", 1), "A zflags 原值直发");
         }
         cJSON_Delete(o);
         cJSON_free(j);
@@ -133,6 +150,7 @@ int main(void)
         t.tec1 = 7; t.fan = 255; t.mode = 3; t.screen = 9;
         t.pump1 = 7; t.pump2 = 255; t.pump1_mode = 3; t.pump2_mode = 2; t.pump_warn = 3;
         t.body = NAN; t.tc2_act = INFINITY; t.tc1_act = -0.014f; t.m207 = 0;
+        t.zone[2] = NAN; t.valve = 255u; t.zflags = 255u;     /* WP-ZONE：分区体温的非有限数同样写 0 */
         root = cJSON_CreateObject();
         CHECK(web_status_fill_json(&t, root) == 0, "A fill_json 非法值不崩");
         j = cJSON_PrintUnformatted(root);
@@ -146,6 +164,12 @@ int main(void)
                   "A 泵 mode/warn 原值直发");
             CHECK(num_is(o, "body", 0) && num_is(o, "tc2", 0), "A NaN/Inf 写 0");
             CHECK(num_is(o, "tc1", -0.01), "A 负数四舍五入到 -0.01");
+            {
+                cJSON *za = cJSON_GetObjectItemCaseSensitive(o, "zone");
+                cJSON *it = cJSON_IsArray(za) ? cJSON_GetArrayItem(za, 2) : NULL;
+                CHECK(cJSON_IsNumber(it) && it->valuedouble == 0.0, "A 分区体温 NaN 写 0");
+            }
+            CHECK(num_is(o, "valve", 255) && num_is(o, "zflags", 255), "A 阀 / 标志 8 位全 1 也原值直发");
         }
         cJSON_Delete(o);
         cJSON_free(j);
@@ -178,6 +202,20 @@ int main(void)
             ((unsigned char *)&b)[f[i].off] ^= 1;
             CHECK(web_status_changed(&a, &b) == 1, f[i].name);   /* 失败时打印字段名 */
         }
+        /* WP-ZONE：分区体温同样按发出去的两位小数比（步进是 0.1，float 末位抖动不算）；
+         * 阀 / 标志任何一位变了都算（页面的高亮与"变化即推"靠它）*/
+        for (int i = 0; i < 4; i++) {
+            b = a; b.zone[i] = a.zone[i] + 0.1f;
+            CHECK(web_status_changed(&a, &b) == 1, "zone 各分区变了 0.1 都算变化");
+        }
+        b = a; b.zone[0] = a.zone[0] + 0.0001f; b.zone[3] = a.zone[3] - 0.0001f;
+        CHECK(web_status_changed(&a, &b) == 0, "B 分区体温 float 末位抖动不算");
+        for (int i = 0; i < 8; i++) {
+            b = a; b.valve = (uint8_t)(a.valve ^ (1u << i));
+            CHECK(web_status_changed(&a, &b) == 1, "valve 任一位变了算变化");
+        }
+        b = a; b.zflags = (uint8_t)(a.zflags ^ 0x02u);
+        CHECK(web_status_changed(&a, &b) == 1, "zflags 变了算变化");
         /* 水温/体温：按发出去的两位小数比，变了 0.01 才算 */
         b = a; b.tc1_act = a.tc1_act + 0.01f; CHECK(web_status_changed(&a, &b) == 1, "tc1_act 变了 0.01");
         b = a; b.tc2_act = a.tc2_act - 0.01f; CHECK(web_status_changed(&a, &b) == 1, "tc2_act 变了 0.01");
@@ -281,8 +319,13 @@ int main(void)
         }
         web_log_t e2;
         CHECK(web_log_get(2, &e2) == 0 && e2.lvl == 'w' &&
-              strcmp(e2.msg, "贴身水泵强制关，但贴身 TEC 还在运行") == 0,
-              "C2 强关告警文案与级别");
+              strcmp(e2.msg, "冷水泵强制关，但 TEC1 在运行或阀开着") == 0,
+              "C2 强关告警文案与级别（WP-ZONE：带\"或阀开着\"；泵随水箱叫冷水泵）");
+        /* 泵随水箱叫冷水泵 / 热水泵（demo 的 tec_dir = 0：开机默认左冷右热）；解除文案同样带名字 */
+        CHECK(web_log_get(0, &e2) == 0 && strcmp(e2.msg, "冷水泵 开") == 0 &&
+              web_log_get(1, &e2) == 0 && strcmp(e2.msg, "热水泵 开") == 0, "C2 泵沿的名字随水箱");
+        CHECK(web_log_get(3, &e2) == 0 && strcmp(e2.msg, "冷水泵强关告警解除") == 0 &&
+              web_log_get(4, &e2) == 0 && strcmp(e2.msg, "热水泵 关") == 0, "C2 告警解除 / 泵2 停的文案");
 
         /* 模式切换本身（自动/强开/强关）不是状态沿：只在命令执行处留痕，diff_log 不重复记 */
         web_log_reset();
@@ -563,6 +606,100 @@ int main(void)
         cJSON *o = parse(buf);
         CHECK(o && cJSON_GetArraySize(cJSON_GetObjectItem(o, "list")) == 3, "I 恢复分配器后正常");
         cJSON_Delete(o);
+    }
+
+    /* ====== J. WP-ZONE（2026-12-10，老师新要求）：水箱 / 水泵 / 阀的名字跟各自 TEC 的方向走；
+     *        TEC 沿与阀沿用这个叫法；阀沿一拍一条；st 的最坏长度 ====== */
+    {
+        web_log_t e;
+        web_status_t g0, g1;
+#define PFX(dir, ch) web_tank_prefix((dir), (ch))
+        /* J1 名字的规则（与屏端 ui_tank_remember 同一条）：开机默认左冷右热；只有真的方向才更新记忆；
+         *     暂停 / 未知沿用上一次；web_log_reset（开机）回默认。tec_dir 低半字节是 TEC1、高半字节是 TEC2。*/
+        web_log_reset();
+        CHECK(strcmp(PFX(0x00, 1), "冷水") == 0 && strcmp(PFX(0x00, 2), "热水") == 0, "J1 开机默认：TEC1 冷、TEC2 热");
+        CHECK(strcmp(PFX(0x21, 1), "冷水") == 0 && strcmp(PFX(0x21, 2), "热水") == 0, "J1 左冷右热照常");
+        CHECK(strcmp(PFX(0x02, 1), "热水") == 0, "J1 TEC1 设成制热 → 热水");
+        CHECK(strcmp(PFX(0x00, 1), "热水") == 0, "J1 暂停沿用上一次的名字");
+        CHECK(strcmp(PFX(0x07, 1), "热水") == 0, "J1 未知方向（0x7）沿用上一次的名字");
+        CHECK(strcmp(PFX(0x01, 1), "冷水") == 0, "J1 TEC1 回到制冷 → 冷水");
+        CHECK(strcmp(PFX(0x17, 1), "冷水") == 0, "J1 制冷之后来了未知方向：仍是冷水（未知值不覆盖记忆）");
+        CHECK(strcmp(PFX(0x10, 2), "冷水") == 0, "J1 TEC2（高半字节）制冷 → 这一路叫冷水");
+        CHECK(strcmp(PFX(0x10, 1), "冷水") == 0, "J1 高半字节是 TEC2 的方向：TEC1 不跟着变");
+        web_log_reset();
+        CHECK(strcmp(PFX(0x00, 1), "冷水") == 0 && strcmp(PFX(0x00, 2), "热水") == 0, "J1 web_log_reset 后回到默认");
+        CHECK(strcmp(PFX(0x00, 0), "水") == 0 && strcmp(PFX(0x00, 3), "水") == 0, "J1 通道号不合法 → \"水\"");
+
+        /* J2 TEC 沿与阀沿用这个叫法（0x02 = TEC1 制热；0x10 = TEC2 制冷）*/
+        web_log_reset();
+        g0 = demo_status(5000); g0.valve = 0; g0.tec_dir = 0x02; g1 = g0;
+        CHECK(web_status_diff_log(&g0, &g1) == 0 && web_log_total() == 0, "J2 首份只建基线");
+        g1.ts_ms = 5100; g1.tec1 = 1;                 /* TEC1 开：快照里的方向是制热（tec_dir 低半字节 = 2）→ 热水箱 */
+        CHECK(web_status_diff_log(&g0, &g1) == 1 && web_log_get(0, &e) == 0 &&
+              strcmp(e.msg, "热水箱 TEC 开") == 0, "J2 TEC 沿的名字跟方向：制热 → 热水箱");
+        g0 = g1;
+        g1.ts_ms = 5200; g1.tec1 = 0; g1.tec_dir = 0x00;   /* 关：方向已经回到暂停，名字沿用上一次 */
+        CHECK(web_status_diff_log(&g0, &g1) == 1 && web_log_get(1, &e) == 0 &&
+              strcmp(e.msg, "热水箱 TEC 关") == 0, "J2 关的那一下沿用上一次的名字");
+        g0 = g1;
+        g1.ts_ms = 5300; g1.valve = 0x01;             /* 泵1（TEC1 这一泵）的分区 1 阀开 → 叫热水阀 */
+        CHECK(web_status_diff_log(&g0, &g1) == 1 && web_log_get(2, &e) == 0 &&
+              strcmp(e.msg, "热水阀1 开") == 0 && e.lvl == 'i' && strcmp(e.ev, "valve") == 0,
+              "J2 阀的叫法随它那一路的水箱，事件码 valve、级别 info");
+        g0 = g1;
+        g1.ts_ms = 5400; g1.tec_dir = 0x10; g1.valve = 0x11;   /* TEC2 设成制冷 → 泵2 的阀叫冷水阀；泵2 分区 1 开 */
+        CHECK(web_status_diff_log(&g0, &g1) == 1 && web_log_get(3, &e) == 0 &&
+              strcmp(e.msg, "冷水阀1 开") == 0, "J2 泵2 的阀随 TEC2 的方向（bit4 = 泵2 分区 1）");
+        /* 一拍里 4 个阀一起变：记成一条，先列泵1 再列泵2、各按分区号；超过 3 个只列 3 个再写"等 N 个" */
+        g0 = g1;
+        g1.ts_ms = 5500; g1.valve = 0x22;
+        CHECK(web_status_diff_log(&g0, &g1) == 1 && web_log_get(4, &e) == 0 &&
+              strcmp(e.msg, "热水阀1 关；热水阀2 开；冷水阀1 关 等4个") == 0,
+              "J2 一拍里多个阀一起变记成一条（超过 3 个只列 3 个）");
+        CHECK(utf8_valid(e.msg) == 0 && strlen(e.msg) < WEB_LOG_MSG_MAX, "J2 阀沿文案不劈汉字、不超一行");
+        g0 = g1;
+        g1.ts_ms = 5600; g1.valve = 0xFF;             /* 6 个再一起变（两路各 4 个全开）*/
+        CHECK(web_status_diff_log(&g0, &g1) == 1 && web_log_get(5, &e) == 0 &&
+              strcmp(e.msg, "热水阀1 开；热水阀3 开；热水阀4 开 等6个") == 0,
+              "J2 8 个阀位从 bit0 数到 bit7：先泵1 的分区 1..4，再泵2 的分区 1..4");
+        /* 阀没变就不记：只改 TEC / 泵 / 分区体温的那一拍没有 valve 事件 */
+        g0 = g1;
+        g1.ts_ms = 5700; g1.tec2 = 1; g1.pump1 = 1; g1.zone[0] = 37.5f;
+        CHECK(web_status_diff_log(&g0, &g1) == 2 && web_log_get(7, &e) == 0 &&
+              strcmp(e.ev, "pump1_on") == 0, "J2 阀没变不记 valve（分区体温变了也不记）");
+        CHECK(web_log_total() == 8, "J2 日志总条数（6 条 valve + TEC + 泵）");
+        /* 分区体温是模拟值、只在人点 +/- 时变：不记日志（与 TEC / 风扇的意图同一口径）*/
+        g0 = g1;
+        g1.ts_ms = 5800; g1.zone[1] = 38.0f; g1.zone[3] = 30.0f;
+        CHECK(web_status_diff_log(&g0, &g1) == 0 && web_log_total() == 8, "J2 只改分区体温不产生事件");
+
+        /* J3 一条 st 的最坏长度：固件里三处缓冲都是 768 字节，装不下就整帧不发（status_json 回 0）——
+         *     WP-ZONE 加了 zone 数组之后重新量一次。各字段都取最宽的写法（含 t / seq / ver / fw 头）。*/
+        {
+            web_status_t w;
+            cJSON *root = cJSON_CreateObject();
+            char *j;
+            size_t len;
+            memset(&w, 0, sizeof w);
+            w.ts_ms = 4294967295u; w.age_ms = 65535u;
+            w.tc1_act = -99.99f; w.tc2_act = -99.99f; w.body = -99.99f; w.tc1_set = -99.99f; w.tc2_set = -99.99f;
+            w.zone[0] = w.zone[1] = w.zone[2] = w.zone[3] = -99.99f;
+            w.tec1 = w.tec2 = w.fan = w.pump1 = w.pump2 = 1; w.pump1_mode = w.pump2_mode = 2; w.pump_warn = 3;
+            w.mode = 1; w.state = 4; w.alarm = 65535u; w.latch = 255u; w.armed = 2;
+            w.m207 = w.body_ok = w.sens_open = w.screen = 1; w.tec_dir = 255u; w.tec1_ok = w.tec2_ok = 1;
+            w.tec1_v = w.tec2_v = -32768; w.tec1_i = w.tec2_i = 65535u; w.screen_fw = 255u;
+            w.up_s = 4294967295u; w.reset = 255u; w.heap = 4294967295u; w.valve = 255u; w.zflags = 255u;
+            CHECK(root && cJSON_AddStringToObject(root, "t", "st") && cJSON_AddNumberToObject(root, "seq", 4294967295.0) &&
+                  cJSON_AddNumberToObject(root, "ver", 4) && cJSON_AddStringToObject(root, "fw", "255.255.255+255.255.255") &&
+                  web_status_fill_json(&w, root) == 0, "J3 最坏 st 构造");
+            j = root ? cJSON_PrintUnformatted(root) : NULL;
+            len = j ? strlen(j) : 9999u;
+            CHECK(len <= 640u, "J3 最坏 st 不超过 640 字节（固件缓冲 768，余量 ≥ 128）");
+            printf("      J3 最坏 st 实测 %u 字节\n", (unsigned)len);
+            cJSON_free(j);
+            cJSON_Delete(root);
+        }
+#undef PFX
     }
 
     printf("test_web_status: PASS=%d FAIL=%d\n", g_pass, g_fail);

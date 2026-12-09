@@ -1,20 +1,29 @@
 /**
  * control.c — 联动控制状态机实现（任务书 §3.6）
  *
- * 自动模式迁移表：
+ * 自动模式迁移表（WP-ZONE，2026-12-10，老师新要求起）：
+ *   每 500ms：四个分区的模拟体温 对 各自目标（参数 0x0B..0x0E）→ 冷热阀（zone_sim.h 的纯逻辑）
+ *   有区要冷 → 冷源那一路（TEC1）设 15.0 + TCSW=1 + 泵1；有区要热 → 热源那一路（TEC2）设 45.0 + TCSW=1 + 泵2
+ *   两路各自独立，可以同时开：IDLE / COOL / HEAT / COOL_AND_HEAT；都不要 → 两路关
+ *   风扇全自动：有自动输出就开，都没有就关（自动模式下没有风扇键，网页的切换被拒）
+ *   泵自动 = 该路 TEC 在转 或 该路至少一个阀开着（手动页点开阀，泵也会转）
+ *   任意 : 传感器丢失 / M207 失联 → SAFE（TCSW=0 + 风扇开 + 两泵强制开 + ALM）；阀保持原状
+ *   任意 : 过温（tc1_act 或 tc2_act > 48°C）→ SAFE，不受布防门控（P0-01；TC2 见 r7f R7-08）；阀全关
+ *   任意 : 水温读数卡死（源自报健康，但读数逐位不变 ≥10min 且 TEC 已开同样久）→ SAFE，不受布防门控
+ *          （M09-F-09 / X04-F-06，见下方"卡死值活性判据"；体温那一路的卡死判据随本次改版停用）
+ *   急停 → SAFE + 阀全关 + 模式回手动
+ *   SAFE : 通信类故障（体温/M207/探头/卡死）源健康 2s → 自动退出；急停/超温 → 人工确认后退出
+ *   退出 : 手动模式复原故障前的风扇；仅"体温传感器一个源、且是 2s 自愈退出"时复原 TEC2；
+ *          自动模式不复原，输出当拍由分区规则重新定（见 leave_safe）
+ *   切到自动 : 两路手动输出回暂停、其余开着的也关，输出交给规则；退出自动 : 自动开着的那两路关、风扇关
+ *
+ * 2026-12-10 之前的迁移表（留作对照；用例 tests/test_control_esp32.c 的 WP-ZONE 段起换成了新规则）：
  *   IDLE : body > body_hot+hyst → TC1 设 15.0 + TCSW=1 + 风扇开 → COOL
  *   IDLE : body < body_cold−hyst → TC1 设 45.0 + TCSW=1 + 风扇开 → HEAT
  *   COOL : body < body_hot−hyst → TCSW=0 + 风扇关 → IDLE
  *   HEAT : body > body_cold+hyst → TCSW=0 + 风扇关 → IDLE
- *   任意 : 传感器丢失 / M207 失联 → SAFE（TCSW=0 + 风扇开 + ALM）
- *   任意 : 过温（tc1_act 或 tc2_act > 48°C）→ SAFE，不受布防门控（P0-01；TC2 见 r7f R7-08）
- *   任意 : 读数卡死（源自报健康，但读数逐位不变 ≥30s 且 TEC 已开 ≥30s）→ SAFE，不受布防门控
- *          （M09-F-09 / X04-F-06，见下方"卡死值活性判据"）
- *   SAFE : 通信类故障（体温/M207/探头/卡死）源健康 2s → 自动退出；急停/超温 → 人工确认后退出
- *   退出 : 手动模式复原故障前的风扇；仅"体温传感器一个源、且是 2s 自愈退出"时复原手动 TEC2；
- *          自动模式不复原，输出当拍由状态机按体温重新定（见 leave_safe）
- * 滞回算例（默认参数 37.5/36.5/0.2）：>37.7 进制冷、<37.3 退制冷；
- *   <36.3 进制热、>36.7 退制热（单测向量 ±0.001）。
+ *   滞回算例（默认参数 37.5/36.5/0.2）：>37.7 进制冷、<37.3 退制冷；<36.3 进制热、>36.7 退制热。
+ *   单点体温阈值参数（body_hot / body_cold / hyst）原样留在表里，不再驱动任何输出。
  */
 #include "control.h"
 #include "param_registry.h"
@@ -48,6 +57,17 @@ static portMUX_TYPE s_alm_mux = portMUX_INITIALIZER_UNLOCKED;
 #define ALM_UNLOCK()    ((void)0)
 #endif
 
+/* WP-ZONE：分区体温 / 阀的并发。写者有三个任务（控制任务跑自动规则、链路任务收屏的 0x15、httpd 收网页、
+ * 控制台），读者还有快照任务（每 200ms 取一份副本发屏）。单独一把自旋锁，不与上面两把嵌套。*/
+#ifdef ESP_PLATFORM
+static portMUX_TYPE s_zone_mux = portMUX_INITIALIZER_UNLOCKED;
+#define ZONE_LOCK()   taskENTER_CRITICAL(&s_zone_mux)
+#define ZONE_UNLOCK() taskEXIT_CRITICAL(&s_zone_mux)
+#else
+#define ZONE_LOCK()   ((void)0)
+#define ZONE_UNLOCK() ((void)0)
+#endif
+
 /* ====== WP-PUMP：双水泵（2026-12-07 用户裁决；当晚从旧线分支手工移植到 S 线）======
  * 策略是纯逻辑（pump_policy.c，主机可测）：每通道 自动 / 强制开 / 强制关，
  * 优先级 安全态 > 强开 > 强关 > 自动；自动 = 跟随对应 TEC，TEC 关后延停 PUMP_RUNON_MS。
@@ -75,6 +95,15 @@ static volatile uint8_t s_estop_latch;   /* 仅作急停显示/语义；硬门�
 /* m1（模式页，2026-11-26）：别的任务（链路 / 网页 / 控制台）提出"两路手动输出回暂停"——急停、
  * 切到自动。只登记请求，由 control_poll 在控制任务里执行：手动输出的状态只在一个任务里改。*/
 static volatile uint8_t s_manual_reset_req;
+
+/* ====== WP-ZONE（2026-12-10，老师新要求）：分区体温（模拟值）与分区阀 =====
+ * 纯逻辑在 zone_sim.h。这里放状态、锁（ZONE_LOCK）和跨任务的入口（control_zone_*）。
+ * 模拟体温与阀只放内存：上电四区 36.5°C、阀全关。*/
+static zone_sim_t s_zone;
+/* 自动模式下两路 TEC 是不是"分区规则开着"的：下标 0 = 冷源那一路（TEC1），1 = 热源那一路（TEC2）。
+ * 只有控制任务（auto_release / auto_channel）改。*/
+static uint8_t s_auto_on[2];
+static uint8_t s_auto_engaged;       /* 1 = 已经做过"进自动模式的第一拍"（两路全关、交给规则）*/
 
 /* SAFE 期间记忆故障前输出（语义见下方"安全态进入/退出"注释）*/
 #define CTRL_SAFE_REASSERT_MS   500u   /* 锁存期间重申 TCSW=0 / 风扇全开的间隔（不随节拍变密）*/
@@ -130,6 +159,10 @@ static uint32_t s_comm_ok_since;
  * 真机旁证：docs/evidence/S_线/F2_水温读数逐位不变的连续时长.txt。
  *   （更正：e3a 批次曾引 B10 为"健康读数不会 30 秒逐位不变"——B10 是每分钟一个样本，只能说明
  *     相邻两分钟多半不同，推不出 30 秒这一级；F2 用 2–4 Hz 连续采样，结论相反。）*/
+/* WP-ZONE（2026-12-10）：体温这一路的判据停用——自动模式不再读体温（按分区模拟体温开关阀），真实体温读数
+ * 不驱动任何输出，"读数冻住 = 控制回路失明"对它不再成立；模拟体温是常数，更不能判（判了 TEC 一开 30 秒
+ * 就进安全态）。feed 照旧（mstat 的"最长连续时长"还读它）。上面关于"体温 30 秒窗口"的说明是 2026-12-10
+ * 之前的口径，留作对照；两路水温的判据一字未动。*/
 typedef struct {
     uint32_t bits;         /* 最近一个**不同**的读数（按位比较；不用 ==，NaN 也算变化）*/
     uint32_t last_change;  /* 读数最近一次变化的时间；0 = 没有样本（源不健康期间复位）*/
@@ -138,7 +171,6 @@ typedef struct {
 static stuck_src_t s_stuck_body, s_stuck_tc1;
 static stuck_src_t s_stuck_tc2;        /* r7f（R7-08）：TC2 那一路的水温读数——独立水体时它没有任何别的保护在看 */
 static volatile uint8_t s_stuck_chn;   /* 本轮 STUCK 锁存由谁引起：bit0=体温 bit1=TC1 水温 bit2=TC2 水温（随锁存位一起清）*/
-static uint8_t    s_stuck_watch;       /* R9-02：这次 STUCK 锁存时**正被驱动**的水温通道（bit1=TC1 bit2=TC2）*/
 static uint32_t   s_tec_on_since[2];   /* TCx 有效命令最近一次 0→1 的时间（out_tec_sw 里记）*/
 static uint8_t    s_tec_cmd_on[2];       /* TEC 命令意图（只有 out_tec_sw 写；取值 control_tec_cmd，X03-F-08）*/
 static uint32_t   s_water_pre_ms[2];   /* R9-03：水温预冻挂起的起始时刻（0 = 没挂起）；按通道 TC1/TC2 */
@@ -258,7 +290,8 @@ static uint8_t stuck_src_injected(uint8_t ch)
 }
 
 /* r7f（独立复核 R7-08，2026-11-26）：两路水温都参与超温硬切断与"是否已经降温"的判据。
- * 仓库里 TC1 / TC2 写作"贴身水箱 / 环境水箱"（WS_PROTOCOL.md），各有一路 TCACTTEMP 探头。原先所有
+ * 仓库里 TC1 / TC2 现在叫"冷水箱 / 热水箱"（名字跟各自 TEC 的方向走；WP-ZONE 2026-12-10 之前写作
+ * "贴身水箱 / 环境水箱"），各有一路 TCACTTEMP 探头。原先所有
  * 超温 / 退出 / 确认 / 自愈的判据只看 tc1_act——TC2 若是一路独立水体（用户确认接线之前按独立处理），
  * 手动让 TC2 制热时主控侧没有任何超温保护，只剩模块自带保护（保护位的语义还没有逐位上机核实）。
  * 与 TC1 完全同一口径（48°C，不受布防门控）。用例：tests/test_control_esp32.c 的 K22–K23。*/
@@ -447,8 +480,11 @@ static void pump_tick(uint32_t now)
 {
     uint8_t safety = (uint8_t)((s_state == CTRL_SAFE) || (s_safety_latch != 0)
                                || (s_estop_latch != 0));
-    pump_tick_ch(1, now, g_tcs.tec1_on, safety);
-    pump_tick_ch(2, now, g_tcs.tec2_on, safety);
+    /* WP-ZONE：泵自动 = 该路 TEC 在转 或 该路至少一个阀开着（老师定的规则）——所以模拟页点加减让阀打开时
+     * 泵会真的转；手动页点开阀也一样。阀是模拟开关，这里只是把它算进"要水"：强制关而该路在要水
+     * （TEC 在转或有阀开）只告警，不停 TEC（用户裁决不变）。*/
+    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_COLD)), safety);
+    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_HOT)), safety);
 
     uint8_t warn = (uint8_t)((s_pump[0].warn ? 1u : 0u) |
                              (s_pump[1].warn ? 2u : 0u));
@@ -578,7 +614,6 @@ void control_init(const control_ops_t *ops)
 #endif
     memset(&s_stuck_tc2, 0, sizeof(s_stuck_tc2));   /* r7f R7-08：TC2 那一路 */
     s_stuck_chn = 0;
-    s_stuck_watch = 0;      /* R9-02 */
     memset(s_tec_on_since, 0, sizeof(s_tec_on_since));
     memset(s_tec_cmd_on, 0, sizeof(s_tec_cmd_on));
     memset(s_water_pre_ms, 0, sizeof(s_water_pre_ms));   /* R9-03：预冻确认窗从头开始 */
@@ -588,6 +623,9 @@ void control_init(const control_ops_t *ops)
     s_safety_persist_since_ms = 0;
     control_manual_init(&(control_manual_ops_t){ mo_tec_sw, mo_tec_temp, mo_fan_set });   /* m1 */
     s_manual_reset_req = 0;                                                              /* m1 */
+    zone_sim_init(&s_zone);                 /* WP-ZONE：四区 36.5°C、阀全关（只在内存里）*/
+    s_auto_on[0] = s_auto_on[1] = 0;
+    s_auto_engaged = 0;
     /* WP-PUMP：模式只在 RAM 里，上电一律自动；输出去掉上电默认 OFF（main 的 boottest 先把引脚置关）*/
     pump_ch_init(&s_pump[0]);
     pump_ch_init(&s_pump[1]);
@@ -668,6 +706,13 @@ static void safe_outputs(void)
     out_tec_sw_ex(2, 0, 1);
     out_fan(1);                       /* 安全态风扇全开 */
     pumps_force_on();                 /* WP-PUMP：安全态两泵强制运行（带走余热 / 余冷） */
+    /* WP-ZONE：急停 / 超温的安全态阀全关（老师定的规则）。通信类故障（体温 / M207 / 探头 / 卡死）的
+     * 安全态阀保持原状——那几种会 2 秒自愈，评估本来就停着，退出当拍规则重新摆。幂等（重申时会再进来）。*/
+    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) {
+        ZONE_LOCK();
+        zone_sim_valves_close(&s_zone);
+        ZONE_UNLOCK();
+    }
     goto_state(CTRL_SAFE);
 }
 
@@ -885,6 +930,19 @@ int control_apply_cmd_src(uint8_t cmd, uint8_t src)
         return -2;
     }
     int rv;
+    /* WP-ZONE：分区体温加减 20..27 / 阀切换 28..35 / 回默认 36（命令码的合成见 protocol/tcs_proto.h）。
+     * 分区体温任何时候都接受（含安全态）：改的是主控内存里的模拟量——急停 / 超温锁存期间评估本来就
+     * 停着、阀被强制全关，改了也不会有输出。到范围端点回 1（调用方按 CLAMP 回）；阀在自动模式（阀归规则）
+     * 与急停 / 超温锁存下回 -2（BUSY）。*/
+    if (tcs_cmd_is_zone(cmd)) {
+        if (cmd >= TCS_CMD_ZONE1_DOWN && cmd <= TCS_CMD_ZONE4_UP)
+            return control_zone_step((cmd - TCS_CMD_ZONE1_DOWN) & 3, cmd >= TCS_CMD_ZONE1_UP);
+        if (cmd >= TCS_CMD_V1_TOGGLE && cmd <= TCS_CMD_V8_TOGGLE)
+            return control_zone_valve_toggle(cmd >= TCS_CMD_V5_TOGGLE ? 2 : 1,
+                                             (cmd - TCS_CMD_V1_TOGGLE) & 3);
+        if (cmd == TCS_CMD_ZONE_RESET) return control_zone_reset();
+        return -1;
+    }
     switch (cmd) {
     case TCS_CMD_TEC1_ON:       control_manual_tec(1, 1); return 0;
     case TCS_CMD_TEC1_OFF:      control_manual_tec(1, 0); return 0;
@@ -906,9 +964,10 @@ int control_apply_cmd_src(uint8_t cmd, uint8_t src)
         {
             uint8_t manual_tec = (uint8_t)((control_manual_dir(1) != TEC_DIR_PAUSE)
                                            || (control_manual_dir(2) != TEC_DIR_PAUSE));
-            if (g_tcs.fan_on
-                && ((g_tcs.mode != 0 && (s_state == CTRL_COOL || s_state == CTRL_HEAT)) || manual_tec))
-                return -2;
+            /* WP-ZONE（2026-12-10）：自动模式风扇全自动（有自动输出就开、没有就关，每 500ms 重申）——
+             * 网页 / 旧命令在自动模式下切风扇，下一拍就被规则改回去，所以整个自动模式都明确拒绝。*/
+            if (g_tcs.mode != 0) return -2;
+            if (g_tcs.fan_on && manual_tec) return -2;
         }
         control_manual_fan(g_tcs.fan_on ? 0 : 1); return 0;
     /* 改模式：来源原样带进参数表（事件日志据此写"网页/屏幕/控制台"）；被安全校验拒绝
@@ -951,57 +1010,144 @@ static uint8_t commissioned(void)
     return post_armed();
 }
 
-/* 自动模式的状态机迁移，按 CTRL_EVAL_MS 节拍（任务本身的节拍见 control_service.c，比这密）。
- * control_poll 每拍调用；leave_safe 退出当拍也调一次，输出不必等到下一个评估周期。*/
+/* 自动模式的状态机，按 CTRL_EVAL_MS 节拍（任务本身的节拍见 control_service.c，比这密）。
+ * control_poll 每拍调用；leave_safe 退出当拍也调一次，输出不必等到下一个评估周期。
+ * 判据（WP-ZONE，2026-12-10）：分区模拟体温对分区目标 → 冷热阀 → 冷源 / 热源两路各自的开与关，
+ * 细则见文件头和 zone_sim.h。*/
+static uint8_t tec_is_on(uint8_t i)
+{
+    return (uint8_t)(i ? (g_tcs.tec2_on ? 1u : 0u) : (g_tcs.tec1_on ? 1u : 0u));
+}
+
+static ctrl_state_t auto_state_of(void)
+{
+    if (s_auto_on[0] && s_auto_on[1]) return CTRL_COOL_AND_HEAT;
+    if (s_auto_on[0]) return CTRL_COOL;
+    if (s_auto_on[1]) return CTRL_HEAT;
+    return CTRL_IDLE;
+}
+
+/* 两路 TEC 里"开着"的都关、自动输出的记账清零、风扇关。三种场合：
+ *   - 进自动模式的第一拍：不管之前是谁开的（手动的方向、网页 / 台架的旧命令、上一轮自动留下的），
+ *     一律先关，输出交给分区规则——下一次评估按阀重新开；
+ *   - 退出自动模式：自动开着的那两路关、风扇关（风扇是自动输出的一部分；自动模式下风扇键 / 网页的
+ *     切换都动不了它，所以此刻开着一定是自动开的）。阀不动：手动模式下阀由手动页点；
+ *   - 自动模式下体温样本无效（M06-F-06）：不许有任何自动输出。
+ * 安全态里调它也无害（锁存期间"开"本来就发不出去，这里只发关）。阀从不在这里动。*/
+static void auto_release(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        s_auto_on[i] = 0;
+        if (tec_is_on((uint8_t)i)) out_tec_sw((uint8_t)(i + 1u), 0);
+    }
+    if (g_tcs.fan_on) out_fan(0);
+    s_last_eval = s_poll_now_ms - CTRL_EVAL_MS;      /* 当拍就评估，不用再等半个周期 */
+}
+
+/* 一路的开与关。要开而没开 → 先设目标、后开：目标没被模块受理就不开（离线 / 忙时下一次评估重试）。
+ * 原先只保证入队顺序，(void) 丢掉返回值——目标没写进去，TCSW=1 照样发出，模块带着上一次的方向通电。
+ * 不要了 → 关。已下发"开"、通道却被别处关了（安全态、模块复联重同步、网页旧命令）→ 如实记回"没开"，
+ * 下一拍按"要开而没开"重新开（阀还开着，规则要它开）。*/
+static void auto_channel(uint8_t i, uint8_t need, float target_c)
+{
+    uint8_t ch = (uint8_t)(i + 1u);
+    if (s_auto_on[i] && !tec_is_on(i)) s_auto_on[i] = 0;
+    if (need && !s_auto_on[i]) {
+        if (out_tec_temp(ch, target_c) == 0) {
+            out_tec_sw(ch, 1);
+            s_auto_on[i] = 1;
+        }
+    } else if (!need && s_auto_on[i]) {
+        out_tec_sw(ch, 0);
+        s_auto_on[i] = 0;
+    }
+}
+
 static void auto_evaluate(uint32_t now_ms)
 {
+    int16_t tgt[ZONE_N];
+    uint8_t want, fan;
+    int i;
+
+    if (!s_auto_engaged) {                  /* 进自动模式（含从安全态回到自动）的第一拍 */
+        s_auto_engaged = 1;
+        auto_release();
+    }
     if (now_ms - s_last_eval < CTRL_EVAL_MS) return;
     /* R1 修复 M09-F-04：固定节拍累加（原来直接赋 now_ms，499ms 早醒会跳掉一整拍 → 实际 1000ms）*/
     s_last_eval += CTRL_EVAL_MS;
     if (now_ms - s_last_eval >= CTRL_EVAL_MS) s_last_eval = now_ms;   /* 长时间停摆后重新对齐 */
 
-    float body  = g_tcs.body_temp;
-    float hot   = param_get(PARAM_ID_BODY_HOT);
-    float cold  = param_get(PARAM_ID_BODY_COLD);
-    float hyst  = param_get(PARAM_ID_HYST);
+    /* ① 分区规则 → 阀。目标每拍从参数表现取（调参页 / 网页改了，下一次评估就生效）*/
+    for (i = 0; i < ZONE_N; i++) tgt[i] = zone_target_tenths(param_get(PARAM_ID_ZONE_TGT(i)));
+    ZONE_LOCK();
+    want = zone_sim_auto(&s_zone, tgt);
+    ZONE_UNLOCK();
 
-    switch (s_state) {
-    case CTRL_IDLE:
-        if (body > hot + hyst) {
-            /* 先设目标、后开：目标没被模块受理就不开（离线 / 忙时下一拍重试）。
-             * 原先只保证入队顺序，(void) 丢掉返回值——目标没写进去，TCSW=1 照样发出，
-             * 模块带着上一次的方向通电。*/
-            if (out_tec_temp(1, TEC_COOL_TARGET_C) == 0) {
-                out_tec_sw(1, 1);
-                out_fan(1);
-                goto_state(CTRL_COOL);
-            }
-        } else if (body < cold - hyst) {
-            if (out_tec_temp(1, TEC_HEAT_TARGET_C) == 0) {
-                out_tec_sw(1, 1);
-                out_fan(1);
-                goto_state(CTRL_HEAT);
-            }
-        }
-        break;
-    case CTRL_COOL:
-        if (body < hot - hyst) {
-            out_tec_sw(1, 0);
-            out_fan(0);
-            goto_state(CTRL_IDLE);
-        }
-        break;
-    case CTRL_HEAT:
-        if (body > cold + hyst) {
-            out_tec_sw(1, 0);
-            out_fan(0);
-            goto_state(CTRL_IDLE);
-        }
-        break;
-    default:
-        s_state = CTRL_IDLE;
-        break;
-    }
+    /* ② 冷源 / 热源两路各自的开与关（固定左冷右热：TEC1 制冷 15.0、TEC2 制热 45.0）*/
+    auto_channel(0, (uint8_t)(want & 1u), TEC_COOL_TARGET_C);
+    auto_channel(1, (uint8_t)((want >> 1) & 1u), TEC_HEAT_TARGET_C);
+
+    /* ③ 风扇全自动：只在要变的时候下发，不每拍重发（每拍的重申在 control_poll）*/
+    fan = (uint8_t)((s_auto_on[0] || s_auto_on[1]) ? 1u : 0u);
+    if (fan != (uint8_t)(g_tcs.fan_on ? 1u : 0u)) out_fan(fan);
+
+    goto_state(auto_state_of());
+}
+
+/* ====== WP-ZONE：跨任务的入口（声明见 control.h）====== */
+int control_zone_step(int zone, int up)
+{
+    int rv;
+    ZONE_LOCK();
+    rv = zone_sim_step(&s_zone, zone, up);
+    ZONE_UNLOCK();
+    return rv;
+}
+
+int control_zone_reset(void)
+{
+    ZONE_LOCK();
+    zone_sim_reset(&s_zone);
+    ZONE_UNLOCK();
+    return 0;
+}
+
+int control_zone_valve_toggle(int pump, int zone)
+{
+    int rv;
+    /* 自动模式：阀归分区规则（每 500ms 按模拟体温重摆一遍）——手动切换没有意义：越界的区下一拍就被规则
+     * 改回去，中间带的区却会一直留着这个手点的阀（规则是"保持"），泵和 TEC 会为它转。→ 拒绝，与自动模式下
+     * 拒绝切风扇同一个口径（屏 / 网页按 BUSY 回，屏上提示"只能在手动模式下调节"）。
+     * 急停 / 超温锁存：阀被规则强制全关，手动切换没有意义 → 拒绝（屏端 / 网页按 BUSY 回，屏上不抢先高亮）。
+     * 通信类故障的安全态会 2 秒自愈、阀保持原状，那里照常接受——与 protocol/tcs_proto.h 的命令表说明一致。*/
+    if (g_tcs.mode != 0u) return -2;
+    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) return -2;
+    ZONE_LOCK();
+    rv = zone_sim_valve_toggle(&s_zone, pump, zone);
+    ZONE_UNLOCK();
+    return rv;
+}
+
+uint8_t control_zone_any(int pump)
+{
+    uint8_t v;
+    ZONE_LOCK();
+    v = zone_sim_any(&s_zone, pump);
+    ZONE_UNLOCK();
+    return v;
+}
+
+void control_zone_view(zone_view_t *out)
+{
+    int i;
+    if (!out) return;
+    ZONE_LOCK();
+    for (i = 0; i < ZONE_N; i++) out->temp_c[i] = zone_temp_c(s_zone.t[i]);
+    out->valve = s_zone.valve;
+    out->zflags = zone_sim_flags();
+    ZONE_UNLOCK();
 }
 
 /* ====== 每拍评估（任务每 100ms 调一次，见 control_service.c）====== */
@@ -1046,7 +1192,7 @@ void control_poll(uint32_t now_ms)
      * "读数重新开始变化"是 STUCK 自愈与 ack 的依据。*/
     {
         uint8_t m207_src_ok = (uint8_t)(g_tcs.m207_online && !g_tcs.m207_sensor_open);
-        uint8_t tc1_stuck, body_stuck, stuck_chn;
+        uint8_t tc1_stuck, stuck_chn;        /* WP-ZONE：body_stuck 停用（体温读数不驱动任何输出）*/
         uint8_t tc2_stuck;                     /* r7f R7-08：TC2 那一路的水温 */
         stuck_feed(&s_stuck_body, g_tcs.body_temp, now_ms, g_tcs.body_sensor_ok, 0u);
         stuck_feed(&s_stuck_tc1, g_tcs.tc1_act, now_ms, m207_src_ok, 1u);
@@ -1055,8 +1201,8 @@ void control_poll(uint32_t now_ms)
         tc1_stuck  = (uint8_t)(tc1_stuck && stuck_water_is(&s_stuck_tc1, now_ms));   /* 水温窗口 10 分钟（2026-11-26）*/
         tc2_stuck  = (uint8_t)(s_tec_cmd_on[1] && stuck_is(&s_stuck_tc2, now_ms, s_tec_on_since[1]));   /* r7f R7-08：TC2 命令开着 */
         tc2_stuck  = (uint8_t)(tc2_stuck && stuck_water_is(&s_stuck_tc2, now_ms));                     /* 同一水温窗口 */
-        body_stuck = (uint8_t)(g_tcs.mode != 0 && (s_state == CTRL_HEAT || s_state == CTRL_COOL)
-                               && stuck_is(&s_stuck_body, now_ms, s_tec_on_since[0]));
+        /* WP-ZONE（2026-12-10）：这里原先是 body_stuck =（自动模式 HEAT / COOL）且体温读数冻满 30 秒。
+         * 自动模式改按分区模拟体温开关阀后，真实体温读数不驱动任何输出，这一路不再判卡死。*/
         /* r7f（独立复核 R7-04）：起步盲窗——TEC 开沿那一刻读数如果已经冻满自己的窗口，直接判卡死。
          * R8-03（独立复核 r8f，2026-11-26）：只保留给**水温**两路。体温这一路的预冻判据撤掉了：
          * 体温窗口只有 30 秒，健康读数在稳态本来就可能冻满 30 秒（F2 实测 30–53 秒），自动模式进
@@ -1071,56 +1217,25 @@ void control_poll(uint32_t now_ms)
         tc2_stuck  = (uint8_t)(tc2_stuck
                                || (stuck_water_prefrozen(1u, &s_stuck_tc2, now_ms)
                                    && stuck_water_is(&s_stuck_tc2, now_ms)));
-        /* R9-02（独立复核 R9，2026-11-26）：体温这一路先判出来时，水温如果**也已经冻满它自己的
-         * 长窗口**（10 分钟，不是 R8-02 撤掉的 30 秒短窗口），同一拍一并记进涉事通道。
-         * 别用短窗口：健康水温稳态本来就会冻 30–53 秒（F2 实测），那会让体温一次卡死之后
-         * 设备被正常不动的水温按在 SAFE 里（R8-02）。*/
-        {
-            uint8_t tc1_pre = (uint8_t)(s_tec_cmd_on[0] && s_stuck_tc1.last_change
-                                        && stuck_water_is(&s_stuck_tc1, now_ms));
-            uint8_t tc2_pre = (uint8_t)(s_tec_cmd_on[1] && s_stuck_tc2.last_change
-                                        && stuck_water_is(&s_stuck_tc2, now_ms));
-            if (body_stuck) { tc1_stuck |= tc1_pre; tc2_stuck |= tc2_pre; }   /* 报警位随下面同一条路径置 */
-        }
+        /* （原先这里有两段，都只讲"体温先判出来时水温怎么记"：R9-02 的"同拍也冻满长窗口的水温一并记入"，
+         * 以及它的退役说明。体温那一路的卡死判据停用后（WP-ZONE 2026-12-10）不存在"体温先判"这回事，
+         * 两段随之退役；下面锁存期间"复查水温长窗口"的那一段（R9-02）同理删除——STUCK 只可能由水温
+         * 自己判出来，涉事通道在 trip 那一拍就已经记全，复查成了永远的原样重写。）*/
         /* S 线 i3（M09-F-09 的注入档口径）：注入源在生效的那一路读数恒等于人给的值，不判卡死（排在预冻之后）。
          * 交付档装配方不接 stuck_exempt，行为不变。TC1 / TC2 同属"水温"注入源（现场档的 water 命令）。*/
-        if (body_stuck && stuck_src_injected(1u)) body_stuck = 0;
         if (tc1_stuck  && stuck_src_injected(2u)) tc1_stuck  = 0;
         if (tc2_stuck  && stuck_src_injected(2u)) tc2_stuck  = 0;
-        if (tc1_stuck || body_stuck || tc2_stuck) {
-            if (body_stuck) tcs_alarm_raise(ALM_BODY_SENSOR);
-            if (tc1_stuck || tc2_stuck)  tcs_alarm_raise(ALM_SENSOR_OPEN);   /* 两路水温共用借来的这一位 */
+        if (tc1_stuck || tc2_stuck) {
+            tcs_alarm_raise(ALM_SENSOR_OPEN);           /* 两路水温共用借来的这一位 */
             SAFETY_LOCK();
             /* R8-02（独立复核 r8f，2026-11-26）：r7f R7-04 曾在这里用 30 秒短窗口（tc1_pre）把“体温先判出来时
              * 同拍也没动”的水温一并记进涉事通道。健康读数的稳态本来就会 30–53 秒逐位不变（真机 F2 实测），
              * 于是体温探头一次卡死之后，设备要等**正常不动**的水温动一下才肯退出 SAFE（ack 也不行），
              * 屏上报警还写错通道。现在只由水温自己的判据决定是否记入（长窗口 10 分钟，见 tc1_stuck /
              * tc2_stuck）：真冻住的那一路照样记；注入档的豁免也走 tc1_stuck（stuck_src_injected(2)）。*/
-            s_stuck_chn |= (uint8_t)((body_stuck ? 1u : 0u) | (tc1_stuck ? 2u : 0u) | (tc2_stuck ? 4u : 0u));
-            /* R9-02：记下这一次锁存时哪一路水温**正被驱动**。锁存期间 TEC 命令全被压成 0，
-             * 长窗口复查只能看这两路——没被驱动过的通道（例如从没用过的 TC2）读数冻着与
-             * 48°C 硬切断无关，不该被拖进涉事通道。*/
-            s_stuck_watch = (uint8_t)((s_tec_cmd_on[0] ? 2u : 0u) | (s_tec_cmd_on[1] ? 4u : 0u));
+            s_stuck_chn |= (uint8_t)((tc1_stuck ? 2u : 0u) | (tc2_stuck ? 4u : 0u));
             SAFETY_UNLOCK();
             safety_trip(SAFETY_BIT_STUCK);
-        }
-        /* R9-02（独立复核 R9，2026-11-26）：STUCK 锁存期间 TEC 命令已经被压成 0，tc1_stuck / tc2_stuck
-         * 都不再成立；但"读数逐位不变满 10 分钟"这件事与 TEC 无关（健康水温实测最长 53 秒，F2）。
-         * 锁存期间照样看这两路的长窗口：成立就记进涉事通道 + 报借来的水温位。否则体温那一路一恢复，
-         * 锁存（连同涉事通道）直接清掉，输出就对着一个真冻住的水温读数开下去——48°C 硬切断失明。
-         * 只记长窗口、不记 30 秒短窗口：后者在健康稳态上就会把设备按在 SAFE 里（R8-02）。*/
-        if ((s_safety_latch & SAFETY_BIT_STUCK) && m207_src_ok && !stuck_src_injected(2u)) {
-            uint8_t wet = 0;
-            if ((s_stuck_watch & 2u) && s_stuck_tc1.last_change && stuck_water_is(&s_stuck_tc1, now_ms)) wet |= 2u;
-            if ((s_stuck_watch & 4u) && s_stuck_tc2.last_change && stuck_water_is(&s_stuck_tc2, now_ms)) wet |= 4u;
-            if (wet) {
-                SAFETY_LOCK();
-                s_stuck_chn |= wet;
-                SAFETY_UNLOCK();
-                tcs_alarm_raise(ALM_SENSOR_OPEN);
-            }
-        } else if (!(s_safety_latch & SAFETY_BIT_STUCK)) {
-            s_stuck_watch = 0;      /* 锁存清掉（ack / 自愈）→ 本次的驱动通道记录一并作废 */
         }
         SAFETY_LOCK();
         stuck_chn = stuck_chn_latched(s_safety_latch);
@@ -1244,25 +1359,35 @@ void control_poll(uint32_t now_ms)
      * 剩余保护只剩 48°C 硬切断和模块自身保护。放这里：安全态在上面已返回（TEC 命令必为 0）。
      * 只管状态机自己的 COOL / HEAT：自动 IDLE 下网页旧命令开的 TEC2 不在此列（F 模式页 D3 的已知项；
      * W2-20 的"TEC2 复原后风扇归状态机管"也保持不变）。*/
-    if (!g_tcs.fan_on && g_tcs.mode != 0 && (s_state == CTRL_COOL || s_state == CTRL_HEAT)) out_fan(1);
+    if (!g_tcs.fan_on && g_tcs.mode != 0 && (s_auto_on[0] || s_auto_on[1])) out_fan(1);
 
     /* 手动模式：状态机旁路（输出保持人工值）*/
     if (g_tcs.mode == 0) {
         goto_state(CTRL_IDLE);
+        /* WP-ZONE：刚从自动退回手动——自动开着的那两路 TEC 关、风扇关；阀保持原状，交给手动页。
+         * 手动那边"方向键"管不了一种通道：规则开着的那一路在手动逻辑里是"不是模式页设的"，
+         * 点"暂停"不会关它——所以退回手动时就把自动输出收干净，不让它变成没人管的输出。*/
+        if (s_auto_engaged) {
+            s_auto_engaged = 0;
+            auto_release();
+        }
         /* m1（模式页）：两路 TEC 按手动参数驱动（只在变化时下发）+ 风扇联动，见 control_manual.c */
         control_manual_poll();
         return;
     }
 
+    /* WP-ZONE：进自动模式的第一拍——两路全关，输出交给分区规则（见 auto_release）*/
+    if (!s_auto_engaged) {
+        s_auto_engaged = 1;
+        auto_release();
+    }
+
     /* M06-F-06：没有有效体温样本时不得启动/继续自动冷热输出（未布防也一样）。
      * 上电默认 body_temp=0.0 曾是"合法样本"：auto 首个 500ms 评估就按 0°C 开 HEAT，
-     * 传感器没接也照样加热。已输出的通道先归零、风扇停，再停在 IDLE 等样本。*/
+     * 传感器没接也照样加热。已输出的通道先归零、风扇停，再停在 IDLE 等样本。
+     * WP-ZONE 起自动判据不读体温，这一条按原样留着当联锁：体温探头不在，自动模式不出力。*/
     if (!g_tcs.body_sensor_ok) {
-        if (s_state == CTRL_HEAT || s_state == CTRL_COOL) {
-            out_tec_sw(1, 0);
-            out_tec_sw(2, 0);
-            out_fan(0);
-        }
+        auto_release();                     /* 两路里开着的都关、风扇关 */
         goto_state(CTRL_IDLE);
         return;
     }
@@ -1320,9 +1445,11 @@ uint8_t control_tec_dir(uint8_t ch)
      * tec_known 位把这一路画成"未知"。M16；变异 C13。*/
     if (!(tec_known_now() & (uint8_t)(1u << (ch - 1u)))) return TEC_DIR_PAUSE;
     if (!on) return TEC_DIR_PAUSE;
-    if (g_tcs.mode != 0u && ch == 1u) {
-        if (s_state == CTRL_COOL) return TEC_DIR_COOL;
-        if (s_state == CTRL_HEAT) return TEC_DIR_HEAT;
+    /* WP-ZONE：自动模式两路都归分区规则——冷源那一路（TEC1）由规则开着 → 制冷；热源那一路（TEC2）
+     * 由规则开着 → 制热（固定左冷右热）。不是规则开的（网页 / 台架的旧命令）照旧报下面的 EXT。*/
+    if (g_tcs.mode != 0u) {
+        if (ch == 1u && s_auto_on[0]) return TEC_DIR_COOL;
+        if (ch == 2u && s_auto_on[1]) return TEC_DIR_HEAT;
     }
     d = control_manual_dir(ch);
     return (uint8_t)(d ? d : TEC_DIR_EXT);
@@ -1330,4 +1457,18 @@ uint8_t control_tec_dir(uint8_t ch)
 
 #ifdef TCS_UNIT_TEST
 void control_test_trip(uint8_t bit) { safety_trip(bit); }
+/* WP-ZONE 单测钩子：直接摆某个分区的模拟体温 / 整个阀字节——经命令只能一步步加减、逐个切换，用例要的是
+ * "摆出一个分区要冷 / 要热"和"阀全关"。带锁写；分区下标非法时什么都不做。只在单测构建可见。*/
+void control_test_zone_set(int zone, uint16_t t)
+{
+    ZONE_LOCK();
+    if (zone_idx_ok(zone)) s_zone.t[zone] = t;
+    ZONE_UNLOCK();
+}
+void control_test_valve_set(uint8_t valve)
+{
+    ZONE_LOCK();
+    s_zone.valve = valve;
+    ZONE_UNLOCK();
+}
 #endif

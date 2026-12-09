@@ -27,6 +27,15 @@ static int        s_rebuilt;
 static uint32_t   s_last_tick;
 static ui_in_t    s_in;
 static ui_link_view_t s_lv;
+/* WP-ZONE（2026-12-09）：水箱名字的记忆（bit0 = TEC1 叫热水箱，bit1 = TEC2）。
+ * 上电还没出现过方向：左卡冷水箱、右卡热水箱；之后由 ui_tank_remember 按两路的冷 / 热方向改写。 */
+static uint8_t s_tank_hot = UI_TANK_BOOT_HOT;
+#if TCS_PROFILE >= 1
+volatile uint32_t g_ui_inj_on;              /* 台架 / 仿真档：冻结输入（说明见 tui.h）*/
+/* 主机按字段偏移写这一份。故意不用 const：冻结分支真的读它，链接器才不会把它当无引用数据回收掉
+ * （2026-12-09 第一次构建：const 指针被 --gc-sections 回收，verify_prod_clean --expect-hooks 报缺符号）。*/
+ui_in_t *g_ui_inj_ptr = &s_in;
+#endif
 
 static void input_refresh(void);
 
@@ -37,6 +46,10 @@ void tui_input_refresh(void) { input_refresh(); }
 #define BN_X      208
 #define BN_W      440      /* 右边给顶栏状态条留出 660..1000 */
 #define BN_H      60      /* U4：24px 字库行高 28 → 两行 56 + 上下 4 */
+/* 顶栏状态条：两枚胶囊右对齐到 x=1000，总宽（胶囊 + 间距）不得超过下面这个数——槽位是 660..1000
+ * （WP-ZONE，2026-12-09：与 tools/text_budget.py 的 STRIP_SLOT / STRIP_GAP 是同一组数，门禁会核对）*/
+#define UI_STRIP_SLOT_W   340
+#define UI_STRIP_GAP_PX   12
 static ui_banner_t s_bn;
 static uint8_t     s_bn_have;
 static lv_obj_t *  s_bn_layer;
@@ -120,6 +133,13 @@ static void strip_update(int force)
     ui_led_t la, lb;
     ui_status_ctrl(&s_lv, a, sizeof a, &la);
     ui_status_module(&s_lv, b, sizeof b, &lb);
+    /* WP-ZONE（2026-12-09，文字宽度预算门禁 tools/text_budget.py 量出来的）：「主控断开 N 分」断了
+     * 10 分钟以上两枚胶囊就宽过状态条的槽位（660..1000），左端顶到横幅框上。放不下时主控这一枚只留
+     * 「主控断开」——断了多久横幅第二行写着（"数据停在 N 分钟前"）。宽度用实测文字宽算，与下面
+     * 摆位置用的是同一个函数。*/
+    if (ui_pill_width(&tcs_font_lv24, a, UI_PILL_DOT_R) + UI_STRIP_GAP_PX
+        + ui_pill_width(&tcs_font_lv24, b, UI_PILL_DOT_R) > UI_STRIP_SLOT_W)
+        snprintf(a, sizeof a, "主控断开");
     if (!force && s_strip_valid && strcmp(a, s_pctrl_text) == 0 && strcmp(b, s_pmod_text) == 0)
         return;
     lv_color_t bg, fg, dot;
@@ -133,7 +153,7 @@ static void strip_update(int force)
     led_colors(la, &bg, &fg, &dot);
     ui_pill_set(&s_pctrl, a, bg, fg, UI_PILL_DOT_R, dot);
     int wa = ui_pill_width(&tcs_font_lv24, a, UI_PILL_DOT_R);
-    ui_pill_move(&s_pctrl, 1000 - wb - 12 - wa, 16);
+    ui_pill_move(&s_pctrl, 1000 - wb - UI_STRIP_GAP_PX - wa, 16);
     snprintf(s_pctrl_text, sizeof s_pctrl_text, "%s", a);
     snprintf(s_pmod_text, sizeof s_pmod_text, "%s", b);
     s_strip_valid = 1;
@@ -363,7 +383,7 @@ static void dlg_mode_ok(lv_event_t *e)
 
 void tui_dlg_mode(void)
 {
-    build_dialog(TUI_DLG_MODE, "切换到自动模式？", "按体温闭环控制制冷和制热。", "切换", 0, dlg_mode_ok);
+    build_dialog(TUI_DLG_MODE, "切换到自动模式？", "按各分区体温自动开关冷热阀。", "切换", 0, dlg_mode_ok);
 }
 
 /* ================= 页管理 ================= */
@@ -371,12 +391,12 @@ void tui_dlg_mode(void)
 void tui_goto(tui_page_t p)
 {
     s_page = p;
-    /* WP-PUMP：离开模式页（去别的页）就把标签页复位——下次进来回到"温控"。
-     * 停在模式页上的整页重建（手动 / 自动互换、点标签键）不经过这一句，标签页保持。*/
-    if (p != TUI_MODE) tui_p4_set_tab(0);
     tui_dlg_close();
     toast_hide();                      /* 提示是说刚才能那一页的事，换了页就不再挂着 */
     ui_ack_cancel(&s_ack);
+#if TCS_PROFILE >= 1
+    ui_rect_reset();                   /* 台架 / 仿真档：控件坐标登记随页清零 */
+#endif
     lv_obj_clean(s_scr);
     /* 旧横幅随整屏清掉；状态条与页面内容由下面的构建重建 */
     s_bn_layer = NULL;
@@ -422,23 +442,23 @@ static void ui_cmd_dispatch(uint32_t cmd)
         case 8:  banner_tap(NULL); break;              /* 与点击横幅同一条路径 */
         case 9:  tui_step_param(+1); break;
         case 10: tui_step_param(-1); break;
-        case 11: tui_step_toggle(); tui_request_rebuild(); break;
-        case 12: tui_sel_next(); tui_request_rebuild(); break;
+        case 11: tui_tune_next_page(); break;          /* WP-ZONE：原"步进切换"，步进键已去掉 */
+        case 12: tui_sel_next(); break;
         case 13: tui_request(TUI_HOME); break;
-        case 14: tui_slider_center(); tui_request_rebuild(); break;
+        /* 14（原"滑条中点"）、18 / 19（原模式页两个标签页）：WP-ZONE 去掉了滑条与标签页，命令号留空不复用 */
         case 15: tui_dlg_close(); break;
         case 16: tui_dlg_close(); tui_dlg_estop(); break;
         case 17: tui_request(TUI_MODE); break;      /* m1（模式页）：走查 / estop_matrix 用 */
-        /* WP-PUMP：模式页的两个标签页之间切换（只换页面内容，不碰任何执行器）。
-         * 走查 / 截图工具靠它到"水泵"标签页——不需要注入点击，也就点不到水泵键上。*/
-        case 18: tui_p4_set_tab(0); tui_request(TUI_MODE); break;
-        case 19: tui_p4_set_tab(1); tui_request(TUI_MODE); break;
         /* —— 诊断页（只走查用）—— */
         case 100: tui_diag_set_mode(0); tui_request(TUI_DIAG); break;
         case 101: tui_diag_set_mode(1); tui_request(TUI_DIAG); break;
         case 102: tui_diag_set_mode(2); tui_request(TUI_DIAG); break;
         case 103: tui_diag_set_mode(3); tui_request(TUI_DIAG); break;
-        default: break;
+        /* —— 调参页第 i 行设到范围端点（WP-ZONE，帧矩阵取证；i = 0..7：0..3 第 1 页，4..7 第 2 页）—— */
+        default:
+            if (cmd >= 200 && cmd < 208)      tui_tune_set_extreme((int)(cmd - 200), 1);
+            else if (cmd >= 210 && cmd < 218) tui_tune_set_extreme((int)(cmd - 210), 0);
+            break;
     }
 }
 #endif /* TCS_PROFILE >= 1：走查命令 */
@@ -451,6 +471,16 @@ static void input_refresh(void)
 {
     uint32_t age, seq;
     uint8_t have;
+#if TCS_PROFILE >= 1
+    if (g_ui_inj_on) {
+        /* 台架 / 仿真档冻结输入：不重读链路与快照，画面完全由主机写进来的那份 ui_in_t 决定。
+         * 只走时间（提示条时长、等回读的超时都要它）。*/
+        ui_in_t *inj = g_ui_inj_ptr;
+        inj->now_ms = lv_tick_get();
+        s_lv = ui_link_view(inj);
+        return;
+    }
+#endif
     tcs_link_snap_info(&age, &seq, &have);
     memset(&s_in, 0, sizeof s_in);
     s_in.now_ms = lv_tick_get();
@@ -492,7 +522,25 @@ static void input_refresh(void)
         s_in.pump_mode = (uint8_t)((p.mode1 & 0x03u) | (uint8_t)((p.mode2 & 0x03u) << 2));
         s_in.pump_warn = (uint8_t)(p.warn & 0x03u);
     }
+    /* WP-ZONE（2026-12-09）：分区体温（模拟值）与阀（0x20 末尾 / 0x21），目标温度取屏端注册表镜像 */
+    {
+        tcs_link_zone_t z;
+        int i;
+        tcs_link_zone_copy(&z);
+        for (i = 0; i < 4; i++) {
+            s_in.zone[i] = z.t[i];
+            s_in.zone_tgt[i] = param_get(PARAM_ID_ZONE_TGT(i));
+        }
+        s_in.valve = z.valve;
+    }
     s_lv = ui_link_view(&s_in);
+    /* 水箱名字的记忆：只有某一路确实是冷 / 确实是热才改名（ui_tank_remember），其余沿用上一次 */
+    {
+        ui_mode_state_t ms;
+        ui_mode_state(&s_in, &s_lv, &ms);
+        s_tank_hot = ui_tank_remember(s_tank_hot, ms.dir[0], ms.dir[1]);
+        s_in.tank_hot = s_tank_hot;
+    }
 }
 
 static int page_update(void)

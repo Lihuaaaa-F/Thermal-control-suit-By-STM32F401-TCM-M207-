@@ -42,6 +42,7 @@ static void place_unit(lv_obj_t *val, lv_obj_t *unit, const lv_font_t *f, int ba
 
 typedef struct {
     int cx;
+    lv_obj_t *title;             /* WP-ZONE：冷水箱 / 热水箱（跟各自 TEC 的方向走，会改名）*/
     lv_obj_t *val, *unit, *set_val, *set_unit;
 } tc_t;
 
@@ -116,7 +117,7 @@ static void paint_tec(int i, ui_src_t module, uint8_t on, uint8_t known)
                     on ? TKS_GREEN : TKS_TX2, UI_PILL_DOT_R, on ? TKS_GREEN : TKS_GRAY);
 }
 
-/* WP-PUMP（2026-12-07）："泵开 / 泵关"只说主控回读的实际输出，不显示设置（设置在模式页的水泵标签页）。
+/* WP-PUMP（2026-12-07）："泵开 / 泵关"只说主控回读的实际输出，不显示设置（设置在手动页的泵与阀行）。
  * 主控断开画"泵？"置灰；TEC 在转而泵被强制关（主控的强关告警）画红。胶囊不可点。*/
 static void paint_pump(int i, uint8_t online, uint8_t on, uint8_t warn)
 {
@@ -146,7 +147,8 @@ static void paint_mode(uint8_t online, uint8_t mode)
                             mode ? TKS_GREEN : TKS_GRAY);
     else        ui_pill_set(&H.mode, "离线", TKS_CARD, TKS_TX2, UI_PILL_DOT_R, TKS_GRAY);
     /* 主控断了：模式键变灰不可点（进不了模式页，也就无从切换）。
-     * 键上的文字是当前模式（"手动" / "自动"，m1 起不再写"切自动 / 切手动"）；断了保持上一次的。*/
+     * 键上的文字是当前模式（"手动" / "自动"，m1 起不再写"切自动 / 切手动"）；断了保持上一次的，
+     * 主控从没连上过时是建页时的"模式"。*/
     {
         char text[16];
         uint8_t enabled = 0;
@@ -181,9 +183,17 @@ static void paint_estop(uint8_t estop)
     ui_button_set_style(&H.b_estop, estop ? UI_BTN_LATCHED : UI_BTN_DANGER);
 }
 
+/* WP-ZONE：两张水箱卡的名字——冷水箱 / 热水箱，跟各自 TEC 的方向走（ui_tank_name；主控不在时沿用上一次）*/
+static void paint_names(const ui_home_t *s)
+{
+    ui_lab_set(H.tc[0].title, ui_tank_name(s->tank_hot, 0));
+    ui_lab_set(H.tc[1].title, ui_tank_name(s->tank_hot, 1));
+}
+
 static void paint_all_state(const ui_home_t *s)
 {
     uint8_t online = (uint8_t)(s->link == UI_LINK_UP);
+    paint_names(s);
     paint_tec(0, s->module, s->tec1, (uint8_t)(s->tec_known & 1u));
     paint_tec(1, s->module, s->tec2, (uint8_t)((s->tec_known >> 1) & 1u));
     paint_pump(0, online, s->pump1, (uint8_t)(s->pump_warn & 1u));
@@ -234,14 +244,16 @@ static void paint_values(const ui_in_t *in, const ui_link_view_t *lv)
 
 /* ================= 构建 ================= */
 
-static void tc_build(int i, int cx, const char *title)
+static void tc_build(int i, int cx)
 {
     tc_t *t = &H.tc[i];
     t->cx = cx;
     /* 整卡可点 → 曲线页；卡片样式自带按下态 */
     ui_button(s_scr, cx, ROW1_Y, CARD_W, ROW1_H, "", UI_BTN_CARD, &tcs_font_lv24, clk_chart, NULL);
     ui_box(s_scr, cx + 1, ROW1_Y + ROW1_H - 3, CARD_W - 2, 2, TKS_CLINE, 0);   /* 卡片底饰线 */
-    ui_text32(s_scr, cx + CARD_PAD, 112, title, TKS_TX);
+    /* WP-ZONE（2026-12-09）：卡标题不再写死"贴身 / 环境水箱"，改叫冷水箱 / 热水箱，名字跟 TEC 方向走。
+     * "冷水箱"与"热水箱"在 32px 字库里一样宽（96px），改名时版面不跳。文字在 paint_names 里上。*/
+    t->title = ui_text32(s_scr, cx + CARD_PAD, 112, "", TKS_TX);
     /* "运行 / 停止 / 未知" 都是两个字：胶囊等宽，右缘不跳 */
     int pw = ui_pill_width(&tcs_font_lv24, "停止", UI_PILL_DOT_R);
     H.tec[i] = ui_pill(s_scr, cx + CARD_W - CARD_PAD - pw, 108, 40, &tcs_font_lv24);
@@ -268,9 +280,9 @@ void tui_p0_build(lv_obj_t *scr)
     /* 顶栏左：模式胶囊（右边的"主控 / 模块"状态条由 tui.c 统一建）*/
     H.mode = ui_pill(s_scr, 24, 16, 40, &tcs_font_lv24);
 
-    /* 第一行：贴身水箱 / 环境水箱 */
-    tc_build(0, CARD1_X, "贴身水箱");
-    tc_build(1, CARD2_X, "环境水箱");
+    /* 第一行：冷水箱 / 热水箱（名字跟 TEC 方向走，见 paint_names）*/
+    tc_build(0, CARD1_X);
+    tc_build(1, CARD2_X);
 
     /* 第二行左：体温 */
     H.body_card = ui_card(s_scr, CARD1_X, ROW2_Y, CARD_W, ROW2_H, TKS_CARD, TKS_BORDER);
@@ -292,7 +304,8 @@ void tui_p0_build(lv_obj_t *scr)
 
     /* 底栏 */
     ui_button(s_scr, 40, 472, 208, 96, "调参", UI_BTN_PRIMARY, &tcs_font_lv32, clk_tune, NULL);
-    H.b_mode = ui_button(s_scr, 272, 472, 208, 96, "", UI_BTN_PRIMARY, &tcs_font_lv32, clk_mode, NULL);
+    /* 建页占位写"模式"：主控从没连上过时没有可信的模式可写，键上不留空（连上后 paint_mode 换成 手动 / 自动）*/
+    H.b_mode = ui_button(s_scr, 272, 472, 208, 96, "模式", UI_BTN_PRIMARY, &tcs_font_lv32, clk_mode, NULL);
     ui_button(s_scr, 504, 472, 208, 96, "连接", UI_BTN_PRIMARY, &tcs_font_lv32, clk_conn, NULL);
     H.b_estop = ui_button(s_scr, TUI_ESTOP_X, TUI_ESTOP_Y, TUI_ESTOP_W, TUI_ESTOP_H, "急停", UI_BTN_DANGER,
                           &tcs_font_lv32, clk_estop, NULL);
@@ -335,6 +348,7 @@ int tui_p0_update(void)
             if (m & UI_H_MODE)  paint_mode(1, now.mode);
             if (m & UI_H_FAN)   paint_fan(1, now.fan);
             if (m & UI_H_ESTOP) paint_estop(now.estop);
+            if (m & UI_H_NAME)  paint_names(&now);      /* WP-ZONE：某一路水箱改名了 */
         }
         H.st = now;
         g_ui_stat[1]++;

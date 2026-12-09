@@ -3,10 +3,20 @@
  * 源=ESP32 侧 tcs_core（control.c+param_registry.c+post_pure.c+tcs_link/proto.c）。
  * 滞回边界 ±0.001：(37.7,COOL)(37.3,退出)(36.3,HEAT)(36.7,退出)
  * 传感器丢失任意态→SAFE；SAFE 人工确认才回 IDLE；手动模式不联动但安全态仍生效。
+ * WP-ZONE（2026-12-10，老师新要求）：自动模式的判据换成"分区模拟体温 → 冷热阀 → 冷源 / 热源两路"
+ * （zone_sim.h）：某区实际 > 目标 + 1.5 → 该区冷阀开、热阀关，冷源那一路（TEC1）制冷；实际 < 目标 − 1.0 →
+ * 热阀开、冷阀关，热源那一路（TEC2）制热；中间保持；每 500ms 判一次。
+ * 上面那组单点体温阈值不再驱动任何输出（参数留在表里）：原先靠"体温高于 / 低于阈值"摆出 COOL / HEAT 的用例
+ * 改用 zone_demand() 摆出同样的输出，安全态、复原、时序那些断言原样保留；HEAT 的载体从"TEC1 制热"换成
+ * "TEC2 制热"（自动模式固定左冷右热）。
+ * 体温读数的卡死判据随判据更换一起停用（模拟体温是内存里的数，TEC 一开就恒定不变）：相关用例改成反向的
+ * "冻住也不判"；水温两路的判据没动，用例只换了载体。接线用例见文末 ZA 段。
  */
 #include <stdio.h>
 #include <string.h>
+#include <math.h>          /* fabsf：分区体温读出的比对（WP-ZONE）*/
 #include "control.h"
+#include "control_manual.h"   /* TEC_DIR_*（WP-ZONE 的 ZA-8）*/
 #include "param_registry.h"
 #include "post.h"
 
@@ -118,9 +128,28 @@ static void enter_auto_healthy(void)
     g_tcs.body_sensor_ok = 1;
     g_tcs.m207_online = 1;
     g_tcs.tc1_act = 25.0f;
+    /* WP-ZONE：control_init 不复位 g_tcs 里的输出位。真实上电时 g_tcs 清零；这里也清零——否则进自动模式的
+     * 第一拍会把上一段留下的"非自动输出"（风扇 / TEC）关掉并计入 fan_calls / tec_calls，
+     * "没有任何输出"一类的断言会被上一段的残留打红。需要残留的用例（W2-13 等）自己 control_init。*/
+    g_tcs.tec1_on = 0; g_tcs.tec2_on = 0; g_tcs.fan_on = 0;
     s_now = 10000u;   /* 越过 5s 上电宽限 */
     (void)param_set(PARAM_ID_MODE, 1.0f, 4);
     reset_stubs();
+}
+
+static int znear(float a, float b) { return fabsf(a - b) < 0.001f; }
+
+/* WP-ZONE：摆出"有区要冷 / 有区要热"。要冷 = 分区 0 实际 38.1（> 目标 36.5 + 1.5）→ 规则开该区冷阀 →
+ * 冷源那一路 TEC1 制冷 15.0；要热 = 分区 1 实际 35.4（< 36.5 − 1.0）→ 热阀开 → 热源那一路 TEC2 制热 45.0。
+ * 都不要 = 四区回 36.5 且阀清零（规则在中间带是"保持"，不清阀的话上一段的阀会一直开着）。
+ * 调完要再跑一拍规则才生效（评估每 500ms 一次；leave_safe / 进自动第一拍当拍评估）。*/
+static void zone_demand(uint8_t cool, uint8_t heat)
+{
+    control_test_valve_set(0);
+    control_test_zone_set(0, cool ? 381u : 365u);
+    control_test_zone_set(1, heat ? 354u : 365u);
+    control_test_zone_set(2, 365u);
+    control_test_zone_set(3, 365u);
 }
 
 /* ====== r7f（独立复核 R7-02，2026-11-26）：带 NVS 的重启往返 =====
@@ -179,9 +208,9 @@ static void nv_sources_ok(void)
 {
     set_armed(1);
     g_tcs.body_sensor_ok = 1; g_tcs.m207_online = 1; g_tcs.m207_sensor_open = 0;
-    g_tcs.tc1_act = 25.0f; g_tcs.body_temp = 36.0f;      /* 体温低于 cold-hyst：一旦是自动模式就会制热 */
+    g_tcs.tc1_act = 25.0f; g_tcs.body_temp = 37.0f;      /* 体温读数只作背景（WP-ZONE：自动模式的输出看分区模拟体温）*/
 }
-/* 全新上电（NVS 空）→ 自动制热，"模式 = 自动"已落盘 */
+/* 全新上电（NVS 空）→ 自动模式 + 分区 1 要热（一评估就制热），"模式 = 自动"已落盘 */
 static void nv_fresh_auto_heat(void)
 {
     memset(g_nv_img, 0, sizeof g_nv_img);
@@ -189,6 +218,7 @@ static void nv_fresh_auto_heat(void)
     g_nv_dead = 0; g_nv_cut = 0; g_nv_commits = 0;
     nv_sources_ok();
     boot_nvs(0);
+    control_test_zone_set(1, 354u);              /* 模拟体温只放内存、上电回 36.5：这里摆出"分区 1 要热" */
     nv_sources_ok();
     s_now = 10000u;
     (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
@@ -206,36 +236,40 @@ static void bcast_rec(param_desc_t *p, uint8_t src) { g_bc_id = p->id; g_bc_src 
 
 int main(void)
 {
-    /* ====== 滞回边界（默认 37.5/36.5/0.2）====== */
+    /* ====== WP-ZONE：分区规则 → 两路输出（四个目标都是默认 36.5）====== */
     enter_auto_healthy();
-    g_tcs.body_temp = 37.7f + 0.001f;   /* >37.7 进制冷 */
+    zone_demand(1, 0);                   /* 分区 0 实际 38.1 > 目标 + 1.5：冷阀开 → 冷源那一路制冷 */
     tick();
-    CHECK(control_state() == CTRL_COOL, "37.7+eps -> COOL");
-    CHECK(last_temp_ch == 1 && last_temp_v == 15.0f, "cool target 15.0 (常量)");
+    CHECK(control_state() == CTRL_COOL, "zone 0 too hot -> COOL");
+    CHECK(last_temp_ch == 1 && last_temp_v == 15.0f, "cool target 15.0 on TEC1 (常量)");
     CHECK(last_tec_ch == 1 && last_tec_on == 1, "tec1 on");
     CHECK(last_fan == 1, "fan on");
 
-    /* <37.3 退制冷 */
-    g_tcs.body_temp = 37.3f - 0.001f;
+    /* 阀全关（四区回目标）→ 退制冷 */
+    zone_demand(0, 0);
     tick();
-    CHECK(control_state() == CTRL_IDLE, "37.3-eps -> exit COOL");
+    CHECK(control_state() == CTRL_IDLE, "no valve open -> exit COOL");
     CHECK(last_tec_on == 0, "tec off on exit");
     CHECK(last_fan == 0, "fan off on exit");
-    /* 滞回带内不抖动：37.5（带内）保持 */
-    g_tcs.body_temp = 37.5f;
+    /* 中间带保持：分区 0 回到 38.0（= 目标 + 1.5，不算"大于"）→ 冷阀不动，仍在制冷 */
+    zone_demand(1, 0);
     tick();
-    CHECK(control_state() == CTRL_IDLE, "in-band no action");
+    control_test_zone_set(0, 380u);
+    tick();
+    CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "actual == target + 1.5: the open valve holds");
 
-    /* <36.3 进制热 */
-    g_tcs.body_temp = 36.3f - 0.001f;
+    /* 分区 1 实际 35.4 < 目标 − 1.0：热阀开 → 热源那一路（TEC2）制热 */
+    zone_demand(0, 1);
     tick();
-    CHECK(control_state() == CTRL_HEAT, "36.3-eps -> HEAT");
-    CHECK(last_temp_v == 45.0f, "heat target 45.0 (常量)");
+    CHECK(control_state() == CTRL_HEAT, "zone 1 too cold -> HEAT");
+    CHECK(last_temp_ch == 2 && last_temp_v == 45.0f, "heat target 45.0 on TEC2 (常量)");
+    CHECK(last_tec_on == 1, "tec2 on");
+    CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 1, "HEAT: cold source off, hot source on");
     CHECK(last_fan == 1, "fan on heat");
-    /* >36.7 退制热 */
-    g_tcs.body_temp = 36.7f + 0.001f;
+    /* 热阀也关 → 退制热 */
+    zone_demand(0, 0);
     tick();
-    CHECK(control_state() == CTRL_IDLE, "36.7+eps -> exit HEAT");
+    CHECK(control_state() == CTRL_IDLE, "no valve open -> exit HEAT");
 
     /* ====== 传感器丢失任意态 → SAFE（手动模式也生效）====== */
     enter_auto_healthy();
@@ -350,25 +384,26 @@ int main(void)
         CHECK(control_state() == CTRL_IDLE, "estop clears by ack");
     }
 
-    /* ====== M06-F-06：无有效体温样本 → auto 不得开 HEAT（默认未布防场景）====== */
+    /* ====== M06-F-06：无有效体温样本 → auto 不得出力（默认未布防场景）====== */
     enter_auto_healthy();
     set_armed(0);              /* 上电默认未布防：只记沿、不进 SAFE，最容易"带病加热" */
     tick();                    /* 捕获 boot 基准 */
     (void)param_set(PARAM_ID_MODE, 1.0f, 4);
+    zone_demand(0, 1);         /* 分区 1 要热：有样本时规则会开 TEC2（旧用例靠"体温 0.0 < 阈值"）*/
     g_tcs.body_sensor_ok = 0;  /* 传感器未接（上电默认）*/
     g_tcs.body_temp = 0.0f;    /* 旧实现把这个 0 当真实体温 → 判 HEAT */
     reset_stubs();
     tick();
     CHECK(control_state() == CTRL_IDLE, "no body sample -> IDLE (unarmed)");
     CHECK(last_tec_on == 0, "no body sample -> TEC stays off");
-    /* 有样本后才允许进入 HEAT */
+    /* 有样本后才允许自动输出：同拍按分区规则进 HEAT */
     g_tcs.body_sensor_ok = 1;
-    g_tcs.body_temp = 30.0f;   /* < cold-hyst → HEAT */
     tick();
-    CHECK(control_state() == CTRL_HEAT, "valid cold sample -> HEAT");
+    CHECK(control_state() == CTRL_HEAT && g_tcs.tec2_on == 1, "valid body sample -> HEAT");
 
     /* ====== M12-F-01：M207 在线但通道传感器断线 → 按温度源丢失进 SAFE ====== */
     enter_auto_healthy();
+    zone_demand(0, 1);          /* 分区 1 要热：自动模式正在输出（旧用例靠上一段留下的体温 30.0）*/
     tick();                    /* 捕获 boot 基准 */
     s_now += 5000u;            /* 越过宽限 */
     g_tcs.m207_online = 1;
@@ -384,8 +419,8 @@ int main(void)
     tcs_alarm_ack();
     CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 0, "sensor-open cleared by ack");
     tick();
-    /* 体温仍是上一段留下的 30.0 且在自动模式：退出 SAFE 的当拍状态机就接管 → 直接 HEAT
-     * （2026-11-24 起：自动模式退出 SAFE 不复原故障前输出，当拍按体温重新定）*/
+    /* 分区 1 仍要热且在自动模式：退出 SAFE 的当拍规则就接管 → 直接 HEAT
+     * （2026-11-24 起：自动模式退出 SAFE 不复原故障前输出，当拍按分区规则重新定）*/
     CHECK(control_state() == CTRL_HEAT, "sensor open cleared+ack -> SAFE left at once (auto resumes HEAT)");
 
     /* ====== M207 上电宽限：前 5s 不因 online=0 进 SAFE ====== */
@@ -406,7 +441,7 @@ int main(void)
     /* ====== 急停 ====== */
     enter_auto_healthy();
     (void)param_set(PARAM_ID_MODE, 1.0f, 4);
-    g_tcs.body_temp = 40.0f;
+    zone_demand(1, 0);                    /* 分区 0 要冷（WP-ZONE：旧用例是体温 40°C）*/
     tick();   /* COOL */
     reset_stubs();
     tcs_emergency_stop();
@@ -434,12 +469,12 @@ int main(void)
     enter_auto_healthy();
     set_armed(0);
     reset_stubs();
-    g_tcs.body_temp = 37.0f;                           /* 带内温度：FSM 无动作可断言 */
+g_tcs.body_temp = 37.0f;                           /* 体温读数现在不驱动输出，只是背景 */
     g_tcs.body_sensor_ok = 0;                          /* 拔体温传感器 */
     tick();
     CHECK(control_state() != CTRL_SAFE, "unarmed: sensor loss no SAFE");
     CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 0, "unarmed: no ALM_BODY_SENSOR");
-    CHECK(fan_calls == 0 && tec_calls == 0, "unarmed: outputs untouched (in-band body)");
+    CHECK(fan_calls == 0 && tec_calls == 0, "unarmed: outputs untouched (no zone wants anything)");
     s_now += 5000u;                                    /* 越过 M207 上电宽限 */
     g_tcs.m207_online = 0;                             /* 再拔 M207 */
     tick();
@@ -504,7 +539,7 @@ int main(void)
     control_manual_tec(1, 1);                  /* 模拟控制台/网页的在途写 */
     /* SAFE 短路 + 锁存双保险：manual 直接返回，连 out_tec_sw 都不进 */
     CHECK(tec_calls == 0 && last_tec_on == 0, "P0-04 manual blocked after estop (smoke: SAFE short-circuit)");
-    g_tcs.body_temp = 30.0f;                   /* 自动模式想制热 */
+    zone_demand(0, 1);                           /* 有区要热：锁存期间规则也不得开 TEC */
     tick();
     CHECK(last_tec_on == 0, "P0-04 poll cannot re-enable TEC while latched");
     CHECK(control_state() == CTRL_SAFE, "P0-04 still SAFE while latched (smoke)");
@@ -606,7 +641,7 @@ int main(void)
 
     /* W2-5 急停：自动被切成手动 → 风扇不复原；TEC 全关 */
     enter_auto_healthy();
-    g_tcs.body_temp = 40.0f; tick();          /* 自动 COOL：风扇开 */
+    zone_demand(1, 0); tick();                 /* 自动 COOL：风扇开 */
     CHECK(control_state() == CTRL_COOL && g_tcs.fan_on == 1, "W2-5 precondition: COOL fan on");
     tcs_emergency_stop();
     tcs_alarm_ack();
@@ -615,16 +650,17 @@ int main(void)
     CHECK(g_tcs.fan_on == 0, "W2-5 fan off after estop reset (auto was forced to manual)");
     CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "W2-5 TEC stay off after estop reset");
 
-    /* W2-6 自动模式制冷中体温传感器抖动：自愈后仍是自动模式，并且回到 COOL（风扇/TEC1 开）*/
+    /* W2-6 自动模式制冷中体温传感器抖动：自愈后仍是自动模式，并且回到 COOL（风扇/TEC1 开）
+     * WP-ZONE：冷阀在通信类安全态里保持原状，退出当拍规则照旧要冷 → TEC1 重新开 */
     enter_auto_healthy();
-    g_tcs.body_temp = 40.0f; tick();          /* COOL */
+    zone_demand(1, 0); tick();                 /* COOL */
     g_tcs.body_sensor_ok = 0; tick100();      /* SAFE */
     CHECK(control_state() == CTRL_SAFE, "W2-6 -> SAFE");
     g_tcs.body_sensor_ok = 1;
     for (int i = 0; i < 25; i++) tick100();
     CHECK(g_tcs.mode == 1, "W2-6 still auto mode");
     CHECK(control_state() == CTRL_COOL, "W2-6 SAFE exited and COOL resumed");
-    CHECK(g_tcs.fan_on == 1 && g_tcs.tec1_on == 1, "W2-6 fan and TEC1 on again (state machine's doing)");
+    CHECK(g_tcs.fan_on == 1 && g_tcs.tec1_on == 1, "W2-6 fan and TEC1 on again (the zone rule's doing)");
 
     /* W2-7 锁存期间重申输出的频率仍是 500ms（节拍变密不给模块加流量）*/
     enter_auto_healthy();
@@ -693,7 +729,7 @@ int main(void)
     /* W2-12 短于一个评估周期的故障：退出 SAFE 的当拍就评估，不等下一个评估周期
      * （时间线：T0 评估进 COOL → T0+100 进 SAFE → T0+200 解除，当拍即回 COOL）*/
     enter_auto_healthy();
-    g_tcs.body_temp = 40.0f; tick();          /* T0：评估 → COOL */
+    zone_demand(1, 0); tick();                /* T0：评估 → COOL */
     g_tcs.body_sensor_ok = 0; tick100();      /* T0+100：SAFE */
     g_tcs.body_sensor_ok = 1;
     tcs_alarm_ack();
@@ -716,20 +752,24 @@ int main(void)
 
     /* ====== 2026-11-24 独立复核后补的用例（P1-1 / P1-3 / P2-1 / P1-2）====== */
 
-    /* W2-14 自动模式制冷中体温传感器失联；恢复时体温已回到滞回带内 → 退出当拍 IDLE、风扇关、TEC1 关。
-     * 回归用例：第一版把"故障前风扇=开"复原了，而状态机从 IDLE 重新起步就不再管风扇 → 风扇常开。*/
+    /* W2-14 自动模式制冷中体温传感器失联；恢复时规则已经不要冷了（冷阀关、分区 0 回到中间带）→
+     *     退出当拍 IDLE、风扇关、TEC1 关。
+     * 回归用例：第一版把"故障前风扇=开"复原了，而状态机从 IDLE 重新起步就不再管风扇 → 风扇常开。
+     * WP-ZONE：通信类安全态里阀保持原状、规则在中间带又是"保持"（不会自己关阀），所以要"不要冷了"得把冷阀
+     *     关掉——这里用测试钩子关阀并把分区 0 拨回中间带。*/
     enter_auto_healthy();
-    g_tcs.body_temp = 40.0f; tick();          /* COOL：风扇开、TEC1 开 */
+    zone_demand(1, 0); tick();                 /* COOL：风扇开、TEC1 开 */
     CHECK(control_state() == CTRL_COOL && g_tcs.fan_on == 1, "W2-14 precondition: COOL fan on");
     g_tcs.body_sensor_ok = 0; tick100();      /* SAFE */
     CHECK(control_state() == CTRL_SAFE && g_tcs.fan_on == 1, "W2-14 -> SAFE, fan full");
     g_tcs.body_sensor_ok = 1;
-    g_tcs.body_temp = 37.5f;                  /* 恢复时体温在带内 */
+    control_test_valve_set(0);                 /* 冷阀关：规则不再要冷 */
+    control_test_zone_set(0, 365u);            /* 恢复时分区 0 在中间带 */
     {
         int n = 0;
         while (control_state() == CTRL_SAFE && n < 40) { tick100(); n++; }
         CHECK(control_state() == CTRL_IDLE, "W2-14 exits SAFE");
-        CHECK(g_tcs.fan_on == 0, "W2-14 fan off on the very tick SAFE is left (auto, body in band)");
+        CHECK(g_tcs.fan_on == 0, "W2-14 fan off on the very tick SAFE is left (auto, no zone wants cooling)");
         CHECK(g_tcs.tec1_on == 0, "W2-14 TEC1 off after exit");
         for (int i = 0; i < 20; i++) tick100();
         CHECK(control_state() == CTRL_IDLE && g_tcs.fan_on == 0 && g_tcs.tec1_on == 0,
@@ -738,7 +778,7 @@ int main(void)
 
     /* W2-15 自动模式制冷中失联；恢复时体温仍然高 → 退出当拍就回 COOL（风扇/TEC1 开），不等下一个评估周期 */
     enter_auto_healthy();
-    g_tcs.body_temp = 40.0f; tick();          /* COOL */
+    zone_demand(1, 0); tick();                 /* COOL */
     g_tcs.body_sensor_ok = 0; tick100();      /* SAFE */
     g_tcs.body_sensor_ok = 1;
     {
@@ -981,83 +1021,62 @@ int main(void)
     }
 
     /* ====== 2026-11-25 S 线 e3a（M09-F-09 / X04-F-06）：读数卡死 → SAFE ======
-     * 合理性滤波只查范围与变化率，恒定读数永远"合理"：体温冻结则自动模式永远停在 HEAT/COOL，
-     * 水温冻结则 48°C 硬切断失明。判据：源自报健康 + 读数逐位不变 ≥30s（水温是 10 分钟，2026-11-26 真机实测后改）+ TEC 已开 ≥30s → 锁存 STUCK、
-     * 进 SAFE，不受布防门控。时间全部用 100ms 拍推进（现场服务就是 100ms 一拍）。
-     * 判别性与变异验证见 tests/mutation_control.py 的 M31 起。*/
+     * 合理性滤波只查范围与变化率，恒定读数永远"合理"：水温冻结则 48°C 硬切断失明。判据：源自报健康 + 读数
+     * 逐位不变 ≥10 分钟（水温；2026-11-26 真机实测后改）+ TEC 已开 ≥30s → 锁存 STUCK、进 SAFE，不受布防门控。
+     * 时间全部用 100ms 拍推进（现场服务就是 100ms 一拍）。
+     * WP-ZONE（2026-12-10）：自动判据换成分区模拟体温后，真实体温读数不驱动任何输出——体温那一路的卡死判据
+     * （原 30 秒窗口）停用；原先"体温冻住 → SAFE"的 K1 / K2 / K10 / K11 / K12 / K15 改成下面的反向用例
+     * （冻住也不判），K9 / K9b 同理。水温两路（TC1 / TC2）的判据一行没动，用例（K6 / K17 / K23 / K9c…）只换了载体。
+     * 判别性与变异验证见 tests/mutation_control.py。*/
     {
-        /* K1 体温冻在 30.0，自动模式 HEAT：TEC 开满 30 s 才判，差一拍都不判 */
+        /* K1（WP-ZONE 反向）体温冻在 30.0、自动模式 HEAT（分区 1 要热 → TEC2 开）：旧窗口 30 秒过了一倍也不进 SAFE */
         enter_auto_healthy();
-        g_tcs.body_temp = 30.0f;                 /* 远低于 cold-hyst，且从此不变 */
-        tick();                                  /* 评估进 HEAT：TC1 在这一拍开 */
-        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1, "K1 precondition: HEAT, TC1 on");
-        for (int i = 0; i < 299; i++) tick100_tc1_live();   /* 29.9 s：还不到窗口 */
-        CHECK(control_state() == CTRL_HEAT, "K1 frozen body: no trip before 30 s");
-        tick100_tc1_live();                      /* 整 30.0 s */
-        CHECK(control_state() == CTRL_SAFE, "K1 frozen body + TC1 on for 30 s -> SAFE");
-        CHECK((control_safety_latched() & SAFETY_BIT_STUCK) != 0, "K1 STUCK latched");
-        CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "K1 both TEC off");
-        CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 1, "K1 ALM_BODY_SENSOR raised");
-        CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 0, "K1 body-only: no ALM_SENSOR_OPEN");
-        CHECK(g_tcs.fan_on == 1, "K1 fan full");
+        zone_demand(0, 1);
+        g_tcs.body_temp = 30.0f;                 /* 远低于旧阈值，且从此不变 */
+        tick();                                  /* 评估进 HEAT：TEC2 在这一拍开 */
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec2_on == 1, "K1 precondition: HEAT, TEC2 on");
+        for (int i = 0; i < 300; i++) tick100_tc1_live();   /* 30.0 s：旧窗口满 */
+        CHECK(control_state() == CTRL_HEAT, "K1 frozen body at the old 30 s mark: still HEAT");
+        for (int i = 0; i < 300; i++) tick100_tc1_live();   /* 60.0 s */
+        CHECK(control_state() == CTRL_HEAT && control_safety_latched() == 0,
+              "K1 [WP-ZONE] a frozen body reading no longer trips the stuck check (60 s of HEAT)");
+        CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 0 && tcs_alarm_active(ALM_SENSOR_OPEN) == 0,
+              "K1 [WP-ZONE] no stuck alarm from the body reading");
+        CHECK(g_tcs.tec2_on == 1 && g_tcs.tec1_on == 0 && g_tcs.fan_on == 1,
+              "K1 outputs follow the zone rule (hot source on), not the body reading");
 
-        /* K2 未布防同样进 SAFE（卡死判据不受布防门控；未布防时普通的体温失联是不进 SAFE 的）*/
+        /* K2 未布防同样不判（原先：卡死判据不受布防门控，未布防也进 SAFE）*/
         enter_auto_healthy();
         set_armed(0);
+        zone_demand(0, 1);
         g_tcs.body_temp = 30.0f;
         tick();
         CHECK(control_state() == CTRL_HEAT, "K2 precondition: unarmed auto HEAT");
         for (int i = 0; i < 300; i++) tick100_tc1_live();
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K2 unarmed: frozen body still -> SAFE");
-        CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 1, "K2 unarmed: ALM_BODY_SENSOR raised");
+        CHECK(control_state() == CTRL_HEAT && control_safety_latched() == 0,
+              "K2 [WP-ZONE] unarmed: frozen body, no SAFE at the old 30 s mark");
+        CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 0, "K2 unarmed: no ALM_BODY_SENSOR");
 
-        /* K11 读数一直不变 → 一直留在 SAFE；K12 这时 ack 不清（读数没恢复变化就不算恢复），
-         *     借用的报警位也不清——设备停在 SAFE 时屏上说得出原因 */
-        for (int i = 0; i < 600; i++) tick100_tc1_live();  /* 再过 60 s */
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K11 still frozen -> stays SAFE");
-        tcs_alarm_ack();
-        CHECK((control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K12 ack cannot clear STUCK while the reading is still frozen");
-        CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 1, "K12 alarm bit stays while STUCK is latched");
-        CHECK(control_state() == CTRL_SAFE, "K12 still SAFE after ack");
+        /* K10 体温读数一直在动，也不再是"继续输出"的依据：输出只跟阀走。
+         *     分区 1 拨回中间带、热阀关掉 → 两路关、风扇关、IDLE；体温怎么动都无关。*/
+        control_test_valve_set(0);
+        control_test_zone_set(1, 365u);
+        for (int i = 0; i < 10; i++) { g_tcs.body_temp = (i & 1) ? 29.99f : 30.01f; tick100_tc1_live(); }
+        CHECK(control_state() == CTRL_IDLE && g_tcs.tec2_on == 0 && g_tcs.fan_on == 0,
+              "K10 [WP-ZONE] a moving body reading does not keep the output on: the valves decide");
 
-        /* K10 读数重新开始变化 → 2 s 后自愈退出 SAFE、清报警，自动模式当拍重新评估 */
-        {
-            uint32_t t_ok = s_now;
-            int n = 0;
-            while (control_state() == CTRL_SAFE && n < 40) {
-                g_tcs.body_temp = (n & 1) ? 29.99f : 30.01f;   /* 活了：每拍都在变 */
-                tick100_tc1_live();
-                n++;
-            }
-            CHECK(control_state() == CTRL_HEAT, "K10 reading moves again -> SAFE left, HEAT resumes");
-            CHECK(control_safety_latched() == 0 && tcs_alarm_active(ALM_BODY_SENSOR) == 0,
-                  "K10 latch and alarm cleared");
-            /* 与 W2-1 同一口径：恢复后第 1 拍起计时，满 2000ms 的那一拍退出 → 距恢复 2100ms */
-            CHECK(s_now - t_ok == 2100u, "K10 exit exactly 2000 ms after the first live poll");
-
-            /* K15 只动了一下又冻住：自愈后 TEC 最多再开一个窗口，然后再次进 SAFE。
-             *     时冻时动的传感器，每次"动一下"换来的输出不超过一个窗口——把这条实际行为钉住。*/
-            for (int i = 0; i < 280; i++) tick100_tc1_live();   /* 距读数最后一次变化 28 s */
-            CHECK(control_state() == CTRL_HEAT, "K15 no re-trip before the window ends");
-            for (int i = 0; i < 25; i++) tick100_tc1_live();
-            CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-                  "K15 frozen again -> SAFE again");
-        }
-
-        /* K3 反证：体温每拍都在变（活着的传感器）→ HEAT 开满 60 s 也不进 SAFE */
+        /* K3 反证：两路水温每拍都在变（活着的传感器）→ 自动 HEAT 开满 60 s 也不进 SAFE
+         *     （WP-ZONE：载体换成"分区 1 要热 → TEC2 开"；体温读数留在中间带不动）*/
         enter_auto_healthy();
-        g_tcs.body_temp = 30.0f; tick();
+        zone_demand(0, 1); tick();
         CHECK(control_state() == CTRL_HEAT, "K3 precondition: HEAT");
         for (int i = 0; i < 600; i++) {
-            g_tcs.body_temp = (i & 1) ? 29.99f : 30.01f;
             g_tcs.tc1_act   = (i & 1) ? 24.99f : 25.01f;
+            g_tcs.tc2_act   = (i & 1) ? 44.99f : 45.01f;
             tick100();
         }
         CHECK(control_state() == CTRL_HEAT && (control_safety_latched() & SAFETY_BIT_STUCK) == 0,
-              "K3 live body: no trip after 60 s of HEAT");
+              "K3 live water readings: no trip after 60 s of HEAT");
 
         /* K4 反证：读数不变但 TEC 没开（带内 IDLE）→ 不判卡死（判据要求 TEC 在输出）*/
         enter_auto_healthy();
@@ -1067,12 +1086,12 @@ int main(void)
               "K4 frozen body with TEC off -> no trip");
 
         /* K5 手动模式下体温读数不驱动任何输出：冻住也不判
-         *     （否则"环境水箱 TEC2 开着 + 安静的体温探头"会被误停机）*/
+     *     （原先的理由："热水箱 TEC2 开着 + 安静的体温探头"会被误停机；现在自动模式下体温也不判了，见 K1）*/
         enter_auto_healthy();
         (void)param_set(PARAM_ID_MODE, 0.0f, 4);
         g_tcs.body_temp = 30.0f;
         tick();
-        control_manual_tec(2, 1);                       /* 手动开 TEC2（环境水箱）*/
+        control_manual_tec(2, 1);                       /* 手动开 TEC2（热水箱）*/
         for (int i = 0; i < 120; i++) tick();
         CHECK(control_state() == CTRL_IDLE && control_safety_latched() == 0,
               "K5 manual mode: frozen body does not trip");
@@ -1098,16 +1117,17 @@ int main(void)
               "K6 ALM_SENSOR_OPEN raised (water channel)");
         CHECK(g_tcs.tec1_on == 0, "K6 TC1 off");
 
-        /* K17 X04-F-06 关单条件：体温活着（一直在动）、水温冻在 30°C，TC1 加热满水温窗口（10 分钟）→ 进 SAFE */
+        /* K17 X04-F-06 关单条件：体温活着（一直在动）、水温冻在 30°C，冷源那一路（TC1）制冷满水温窗口（10 分钟）→ 进 SAFE
+         *     （WP-ZONE：自动模式的载体换成"分区 0 要冷 → TEC1 制冷"，体温读数只是背景）*/
         enter_auto_healthy();
-        g_tcs.body_temp = 37.0f; tick();                            /* 带内：先喂一拍 IDLE 样本 */
-        g_tcs.tc1_act = 30.0f; g_tcs.body_temp = 30.0f; tick();     /* 这一拍进 HEAT */
-        CHECK(control_state() == CTRL_HEAT, "K17 precondition: HEAT with water frozen at 30.0");
-        for (int i = 0; i < 5900; i++) { g_tcs.body_temp = (i & 1) ? 29.99f : 30.01f; tick100(); }
-        CHECK(control_state() == CTRL_HEAT, "K17 frozen water: no trip before 600 s");
-        for (int i = 0; i < 200; i++) { g_tcs.body_temp = (i & 1) ? 29.99f : 30.01f; tick100(); }
+        zone_demand(1, 0);
+        g_tcs.tc1_act = 30.0f; tick();                 /* 这一拍进 COOL：TEC1 开；水温从此不动 */
+        CHECK(control_state() == CTRL_COOL, "K17 precondition: COOL with water frozen at 30.0");
+        for (int i = 0; i < 5900; i++) { g_tcs.body_temp = (i & 1) ? 36.99f : 37.01f; tick100(); }
+        CHECK(control_state() == CTRL_COOL, "K17 frozen water: no trip before 600 s");
+        for (int i = 0; i < 200; i++) { g_tcs.body_temp = (i & 1) ? 36.99f : 37.01f; tick100(); }
         CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K17 frozen water while heating for 600 s -> SAFE even though the body reading is live");
+              "K17 frozen water while cooling for 600 s -> SAFE even though the body reading is live");
         CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 1 && tcs_alarm_active(ALM_BODY_SENSOR) == 0,
               "K17 water channel blamed, not body");
 
@@ -1154,41 +1174,38 @@ int main(void)
         CHECK(control_state() == CTRL_IDLE && control_safety_latched() == 0,
               "K8 frozen water with TC1 off -> no trip, even after 10 min");
 
-        /* K9 读数在 TEC 开之前**不久**冻住（10 秒）：从 TEC 开起再等满一个窗口才判（给被控对象留响应时间）。
-         *     r8f（R8-03）之后体温这一路的预冻判据已撤掉：不管开沿前冻了多久，都从 TEC 开起再等满一个
-         *     窗口（见 K9b）。水温保留预冻判据（长窗口 10 分钟，见 K9c）：读数在 TEC 开之前就冻满
-         *     10 分钟时当拍就判。*/
+        /* K9 / K9b（WP-ZONE 起是反向用例）体温读数在切自动之前已经冻住（10 秒 / 60 秒）→ 自动 HEAT 跑满旧的
+         *     30 秒窗口也不判卡死。原先这两条是"从 TEC 开沿起再等满 30 秒就判"（R8-03：预冻不提前判）；
+         *     自动判据换成分区模拟体温后真实体温读数不驱动任何输出，这一路的卡死判据停用。
+         *     水温保留预冻判据（长窗口 10 分钟，见 K9c）。*/
         enter_auto_healthy();
         (void)param_set(PARAM_ID_MODE, 0.0f, 4);
         g_tcs.body_temp = 30.0f; tick();
-        for (int i = 0; i < 20; i++) tick_tc1_live();    /* 手动模式下体温冻 10 s（不足一个窗口）*/
+        for (int i = 0; i < 20; i++) tick_tc1_live();    /* 手动模式下体温冻 10 s（不足一个旧窗口）*/
+        zone_demand(0, 1);                               /* 分区 1 要热 */
         (void)param_set(PARAM_ID_MODE, 1.0f, 4);       /* 切自动：下一拍进 HEAT */
         tick();
         CHECK(control_state() == CTRL_HEAT, "K9 precondition: HEAT starts with a recently-frozen reading");
         for (int i = 0; i < 299; i++) tick100_tc1_live();
         CHECK(control_state() == CTRL_HEAT,
-              "K9 a reading frozen shortly before TEC turn-on: the window counts from the turn-on");
-        tick100_tc1_live();
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K9 trips one window after TEC turn-on");
+              "K9 a reading frozen shortly before TEC turn-on: no trip before the old window");
+        tick100_tc1_live();                             /* TEC 开满 30.0 s */
+        for (int i = 0; i < 30; i++) tick100_tc1_live();   /* 再 3 s */
+        CHECK(control_state() == CTRL_HEAT && control_safety_latched() == 0,
+              "K9 [WP-ZONE] a body reading frozen shortly before TEC turn-on is not a stuck trip");
 
-        /* K9b（R8-03，独立复核 r8f）体温读数在 TEC 开之前已经冻了 60 秒：**不**当拍判卡死，仍从 TEC
-         *     开沿起算满 30 秒才判。那 30 秒是唯一给“被控对象响应时间”的机会；r7f 的体温预冻判据已撤掉
-         *     （自动模式进 HEAT 的当拍就可能误进 SAFE，报警还写“水温探头断线”）。水温仍保留预冻
-         *     （长窗口 10 分钟远大于健康读数的连续不变段，见 K9c）。*/
+        /* K9b 冻了 60 秒（超过旧窗口）同样不判 */
         enter_auto_healthy();
         (void)param_set(PARAM_ID_MODE, 0.0f, 4);
         g_tcs.body_temp = 30.0f; tick();
-        for (int i = 0; i < 120; i++) tick_tc1_live();   /* 手动模式下体温已冻 60 s（超过一个窗口）*/
+        for (int i = 0; i < 120; i++) tick_tc1_live();   /* 手动模式下体温已冻 60 s */
+        zone_demand(0, 1);
         (void)param_set(PARAM_ID_MODE, 1.0f, 4);
-        tick();                                           /* 这一拍进 HEAT、TEC1 开 */
+        tick();                                           /* 这一拍进 HEAT、TEC2 开 */
         CHECK(control_state() == CTRL_HEAT, "K9b precondition: HEAT starts with a long-frozen reading");
-        for (int i = 0; i < 299 && control_state() == CTRL_HEAT; i++) tick100_tc1_live();
-        CHECK(control_state() == CTRL_HEAT,
-              "K9b [R8-03] a long-frozen body reading still gets the 30 s grace from TEC turn-on");
-        tick100_tc1_live();
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K9b one window after TEC turn-on the body reading is judged stuck");
+        for (int i = 0; i < 330; i++) tick100_tc1_live();
+        CHECK(control_state() == CTRL_HEAT && control_safety_latched() == 0,
+              "K9b [WP-ZONE] a long-frozen body reading never trips (the body criterion is retired)");
 
         /* K9c（r7f R7-04 / R9-03）水温在 TC1 没开的时候就冻了 11 分钟：TC1 一开不再"当拍"判卡死，
          *     先挂起进 30 秒确认窗（R9-03：热稳态下 10 分钟逐位不变完全可能，"按制热就报探头断线"
@@ -1201,111 +1218,51 @@ int main(void)
         CHECK(control_state() == CTRL_IDLE && control_safety_latched() == 0,
               "K9c precondition: water frozen for 11 min with TC1 off, no trip");
         control_manual_tec(1, 1);                         /* TC1 开（开沿记在最近一拍的时间戳上）*/
-        for (int i = 0; i < 299; i++) tick100();          /* 29.9 秒：确认窗还没满 */
+        for (int i = 0; i < 299; i++) tick100();          /* 开沿时间戳（上一拍）之后 29.9 秒：窗口还没满 */
         CHECK(control_state() == CTRL_IDLE && control_safety_latched() == 0,
               "K9c [R9-03] prefrozen water is not judged on the turn-on tick (30 s confirmation)");
-        tick100(); tick100();                             /* 30.1 秒，一次都没动 */
+        tick100();                                        /* 整 30.0 秒（开沿时间戳之后第 300 拍），一次都没动 */
         CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K9c prefrozen water trips once the 30 s confirmation window expires without movement");
+              "K9c prefrozen water trips exactly when the 30 s window expires (300 polls after the turn-on stamp)");
 
-        /* K24（R8-02，独立复核 r8f）体温先判出来时，水温如果只是**稳态不动**（30 秒级；健康读数的常态，
-         *     F2 实测 30–53 秒）不得记进涉事通道。否则体温一恢复，2 秒自愈还要求“水温也活”，设备被按在
-         *     SAFE 里（ack 也不行），屏上报警还写错通道。r7f R7-04 原来这条用的就是 30 秒短窗口（tc1_pre）。*/
-        enter_auto_healthy();
-        g_tcs.body_temp = 30.0f; g_tcs.tc1_act = 25.0f;
-        tick();                                           /* HEAT，TEC1 开；两路读数从此都不动 */
-        CHECK(control_state() == CTRL_HEAT, "K24 precondition: HEAT with both readings frozen");
-        for (int i = 0; i < 301; i++) tick100();
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K24 frozen body reading -> STUCK");
-        CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 1, "K24 the body channel is blamed");
-        CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 0,
-              "K24 [R8-02] a merely steady water reading is not blamed (30 s is not stuck for water)");
-        {
-            int n = 0;
-            while (control_state() == CTRL_SAFE && n < 40) {   /* 体温恢复变化、水温仍稳态 → 2 秒自愈 */
-                g_tcs.body_temp = (n & 1) ? 29.99f : 30.01f;
-                tick100();
-                n++;
-            }
-            CHECK(control_state() == CTRL_HEAT,
-                  "K24 [R8-02] the body recovering releases SAFE although the water reading stayed steady");
-        }
+        /* K24 / K26（R8-02 / R9-02）原先验的是"体温先判出来时水温怎么记"：体温那一路的卡死判据停用后
+         *     （WP-ZONE）不存在"体温先判"这回事，水温只由自己的 10 分钟窗口决定——这两条随判据一起退役。
+         *     "只是稳态不动（30 秒级）的水温不记入"由 K6 的"600 秒之前不判"守住；"真冻满 10 分钟就锁存、
+         *     读数不动就不放行"由下面的 K24b 守住（载体换成水温自己判出来）。*/
 
-        /* K24b（R8-02 对照）水温**真的**冻满自己的长窗口（10 分钟）：这一路仍要记进涉事通道——
-         *     体温单独恢复不得重开 TEC（对仍然冻着的水温读数，48°C 硬切断是失明的）。
-         *     时序：TEC 关着先冻 580 秒（不足长窗口，所以开沿不预判），开 TEC 后再过 30 秒水温
-         *     正好越过 600 秒 → 与体温同一拍判出。*/
+        /* K24b 水温真的冻满自己的长窗口（10 分钟）：STUCK 锁存，涉事通道是水温；读数仍冻着时 ack 不清、
+         *     输出不恢复；水温重新动起来 → 2 秒自愈，自动模式当拍回 COOL。
+         *     载体（WP-ZONE）：分区 0 要冷 → TEC1 制冷；水温从 TEC 开的那一拍起不动。*/
         enter_auto_healthy();
-        (void)param_set(PARAM_ID_MODE, 0.0f, 4);          /* 手动 */
-        g_tcs.tc1_act = 25.0f; tick();                    /* 水温从这里开始不动 */
-        for (int i = 0; i < 5800; i++) { g_tcs.body_temp = (i & 1) ? 36.99f : 37.01f; tick100(); }
-        CHECK(control_safety_latched() == 0, "K24b precondition: 580 s of frozen water with TEC off, no trip");
-        (void)param_set(PARAM_ID_MODE, 1.0f, 4);          /* 自动 → HEAT，TEC1 开；体温从此冻在 30 */
-        g_tcs.body_temp = 30.0f;
-        tick();
-        CHECK(control_state() == CTRL_HEAT,
-              "K24b precondition: HEAT starts (water 580 s frozen, not yet past its 10-minute window)");
-        for (int i = 0; i < 310 && control_state() == CTRL_HEAT; i++) tick100();
+        zone_demand(1, 0);
+        g_tcs.tc1_act = 25.0f; tick();                    /* COOL，TEC1 开；水温从此不动 */
+        CHECK(control_state() == CTRL_COOL, "K24b precondition: COOL with the water frozen");
+        for (int i = 0; i < 5900; i++) tick100();         /* 589.9 s：还不到长窗口 */
+        CHECK(control_state() == CTRL_COOL && control_safety_latched() == 0,
+              "K24b frozen water: no trip before 600 s");
+        for (int i = 0; i < 200; i++) tick100();          /* 609.9 s */
         CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K24b both readings frozen -> STUCK");
-        CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 1 && tcs_alarm_active(ALM_BODY_SENSOR) == 1,
-              "K24b the water reading crossed its own 10-minute window: blamed too");
-        {
-            int on = 0;
-            for (int i = 0; i < 60; i++) {                 /* 6 秒：体温恢复变化、水温仍冻着 */
-                g_tcs.body_temp = (i & 1) ? 29.99f : 30.01f;
-                tick100();
-                if (control_tec_cmd(1) || control_tec_cmd(2)) on++;
-            }
-            CHECK(on == 0 && control_state() == CTRL_SAFE,
-                  "K24b the body recovering alone does not restart the TEC while the water is still frozen");
-        }
-        {
-            int n = 0;
-            while (control_state() == CTRL_SAFE && n < 40) {   /* 水温也动起来 → 2 秒自愈 */
-                g_tcs.body_temp = (n & 1) ? 29.99f : 30.01f;
-                g_tcs.tc1_act   = (n & 1) ? 24.99f : 25.01f;
-                tick100();
-                n++;
-            }
-            CHECK(control_state() == CTRL_HEAT,
-                  "K24b once the water reading moves too -> self-heals back to HEAT");
-        }
-
-        /* K26（R9-02，独立复核 R9）两路**同时**冻住、体温先判出来：水温自己的长窗口（10 分钟）
-         *     在锁存期间满了之后必须记进涉事通道并报借来的水温位。否则体温那一路一恢复，
-         *     锁存连同涉事通道一起清掉，输出就对着一个真冻住的水温读数开下去——48°C 硬切断对
-         *     冻住的读数是失明的（R9 在主机上量到 557.9 秒）。判别性：mutation_control.py 的 M80。*/
-        enter_auto_healthy();
-        g_tcs.body_temp = 30.0f; g_tcs.tc1_act = 25.0f;
-        tick();                                           /* HEAT，TEC1 开；两路读数从此都不动 */
-        for (int i = 0; i < 301; i++) tick100();          /* 30.1 s：体温先判出 */
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K26 precondition: body first -> STUCK");
-        CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 0, "K26 precondition: the water channel is not blamed yet");
-        for (int i = 0; i < 6100; i++) tick100();         /* 两路都还冻着：水温的长窗口也满了 */
+              "K24b water frozen for its full 10-minute window -> STUCK");
+        CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 1 && tcs_alarm_active(ALM_BODY_SENSOR) == 0,
+              "K24b the water reading is blamed, the body is not");
+        CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "K24b both TEC off");
+        tcs_alarm_ack();                                  /* 水温还冻着：ack 不能越过 */
+        tick100();
+        CHECK(control_state() == CTRL_SAFE && g_tcs.tec1_on == 0,
+              "K24b ack cannot release while the water is still frozen (no output resumes)");
         CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 1,
-              "K26 [R9-02] the water channel is recorded once its own 10-minute window is full");
-        {
-            int on = 0;
-            for (int i = 0; i < 30; i++) {                /* 体温恢复变化、水温仍冻着 */
-                g_tcs.body_temp = (i & 1) ? 29.99f : 30.01f;
-                tick100();
-                if (control_tec_cmd(1) || control_tec_cmd(2)) on++;
-            }
-            CHECK(control_state() == CTRL_SAFE && on == 0,
-                  "K26 [R9-02] body recovery alone does not resume output while the water is frozen");
-        }
-        {
+              "K24b ALM_SENSOR_OPEN survives the ack (the only visible reason for this SAFE)");
+        {   /* 水温重新开始变化 → 2 秒自愈退出 SAFE，自动模式当拍回 COOL */
+            uint32_t t_ok = s_now;
             int n = 0;
-            while (control_state() == CTRL_SAFE && n < 40) {   /* 水温也动起来 → 2 秒自愈 */
-                g_tcs.body_temp = (n & 1) ? 29.99f : 30.01f;
-                g_tcs.tc1_act   = (n & 1) ? 24.99f : 25.01f;
+            while (control_state() == CTRL_SAFE && n < 40) {
+                g_tcs.tc1_act = (n & 1) ? 24.99f : 25.01f;
                 tick100();
                 n++;
             }
-            CHECK(control_state() == CTRL_HEAT, "K26 once the water reading moves too -> self-heals back to HEAT");
+            CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1 && g_tcs.fan_on == 1,
+                  "K24b the water moving again -> self-heals out of SAFE and COOL resumes");
+            CHECK(s_now - t_ok == 2100u, "K24b exit exactly 2000 ms after the first live poll");
         }
 
         /* K27（R9-03）预冻挂起后、确认窗内读数动过一次 → 撤销，不判卡死。
@@ -1323,7 +1280,8 @@ int main(void)
 
         /* K28（R9-04，独立复核 R9）只含 STUCK 的锁存不落盘（STUCK 不在 SAFETY_PERSIST_MASK 里）：
          *     trip 与 ack 都不该产生 NVS 写——写进去的值和原来逐位一样。操作员连点"解除"时的
-         *     写放大（ack + 重锁 = 2 次写/对）就是靠这一条与 R9-01 的 link_down 回绝一起消掉的。*/
+         *     写放大（ack + 重锁 = 2 次写/对）就是靠这一条与 R9-01 的 link_down 回绝一起消掉的。
+         *     载体（WP-ZONE）：手动 + TC1 开 + 水温冻满 10 分钟——体温那一路已不判卡死。*/
         control_init(&(control_ops_t){
             .fan_set = stub_fan, .tec_sw = stub_tec, .tec_temp = stub_temp,
             .on_state = 0, .safety_persist = persist_cb, .safety_load = load0_cb,
@@ -1331,15 +1289,16 @@ int main(void)
         param_registry_init(&(param_hooks_t){0});
         set_armed(1);
         g_tcs.body_sensor_ok = 1; g_tcs.m207_online = 1; g_tcs.m207_sensor_open = 0;
-        g_tcs.body_temp = 30.0f; g_tcs.tc1_act = 25.0f;
+        g_tcs.body_temp = 37.0f; g_tcs.tc1_act = 25.0f;
         s_now = 10000u;
-        (void)param_set(PARAM_ID_MODE, 1.0f, 4);
-        tick();
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        tick();                                          /* 喂进第一个水温样本 */
+        control_manual_tec(1, 1);                        /* TC1 开：水温从此不动 */
         s_persist_calls = 0;
-        for (int i = 0; i < 301; i++) tick100();
+        for (int i = 0; i < 6100; i++) tick100();        /* 610 s：水温的长窗口满了 */
         CHECK((control_safety_latched() & SAFETY_BIT_STUCK) != 0, "K28 precondition: STUCK latched");
         CHECK(s_persist_calls == 0, "K28 [R9-04] tripping a STUCK-only latch writes nothing");
-        g_tcs.body_temp = 30.5f;                          /* 读数动一下 → stuck_recovered 成立 */
+        g_tcs.tc1_act = 25.5f;                           /* 读数动一下 → stuck_recovered 成立 */
         tick100();
         s_persist_calls = 0;
         tcs_alarm_ack();
@@ -1359,7 +1318,8 @@ int main(void)
         CHECK((control_safety_latched() & SAFETY_BIT_STUCK) == 0, "K14 unhealthy source is not a stuck reading");
         CHECK(control_state() != CTRL_SAFE, "K14 unarmed + module offline: no SAFE (existing semantics untouched)");
 
-        /* K13 STUCK 不落盘：复位后"哪个通道、冻在哪个值"都无从得知，落盘不增加保护 */
+        /* K13 STUCK 不落盘：复位后"哪个通道、冻在哪个值"都无从得知，落盘不增加保护
+         *     （载体同 K28：手动 + TC1 开 + 水温冻满 10 分钟）*/
         control_init(&(control_ops_t){
             .fan_set = stub_fan, .tec_sw = stub_tec, .tec_temp = stub_temp,
             .on_state = 0, .safety_persist = persist_cb, .safety_load = load0_cb,
@@ -1367,11 +1327,12 @@ int main(void)
         param_registry_init(&(param_hooks_t){0});
         set_armed(1);
         g_tcs.body_sensor_ok = 1; g_tcs.m207_online = 1; g_tcs.m207_sensor_open = 0;
-        g_tcs.body_temp = 30.0f; g_tcs.tc1_act = 25.0f;
+        g_tcs.body_temp = 37.0f; g_tcs.tc1_act = 25.0f;
         s_now = 10000u;
-        (void)param_set(PARAM_ID_MODE, 1.0f, 4);
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
         tick();
-        for (int i = 0; i < 300; i++) tick100();
+        control_manual_tec(1, 1);
+        for (int i = 0; i < 6100; i++) tick100();
         CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
               "K13 precondition: STUCK latched");
         CHECK((s_persisted & SAFETY_BIT_STUCK) == 0, "K13 STUCK is never written to persistent storage");
@@ -1387,7 +1348,7 @@ int main(void)
               "K16 a STUCK bit found in storage is dropped at boot");
 
         /* ====== K22 / K23（r7f，独立复核 R7-08，P1）：TC2 那一路的水温参与超温硬切断与卡死判据 ======
-         * 仓库里 TC1 / TC2 写作"贴身水箱 / 环境水箱"，各有一路 TCACTTEMP 探头。用户确认水路拓扑之前按
+         * 仓库里 TC1 / TC2 现在叫"冷水箱 / 热水箱"（名字跟各自 TEC 的方向走；WP-ZONE 之前写作贴身 / 环境），各有一路 TCACTTEMP 探头。用户确认水路拓扑之前按
          * "两路独立水体"处理：TC1 的探头测不到 TC2 的热量。修前 tc2_act 不进任何保护判据——手动让
          * TC2 制热时主控侧没有超温保护（I5）。判别性由 tests/mutation_control.py 的 M60–M65 给出。*/
 
@@ -1480,12 +1441,12 @@ int main(void)
         for (int i = 0; i < 6100; i++) { g_tcs.tc1_act = (i & 1) ? 24.99f : 25.01f; tick100(); }
         CHECK(control_safety_latched() == 0, "K25 precondition: TC2 frozen 610 s with TC2 off -> no trip");
         control_manual_tec(2, 1);                       /* 开 TC2：预冻挂起 → 30 秒确认窗后判卡死 */
-        for (int i = 0; i < 299; i++) tick100();          /* 29.9 秒：确认窗还没满 */
+        for (int i = 0; i < 299; i++) tick100();          /* 开沿时间戳（上一拍）之后 29.9 秒：窗口还没满 */
         CHECK(control_safety_latched() == 0 && control_state() == CTRL_IDLE,
               "K25 [R9-03] prefrozen TC2 water is not judged on the first poll after 'on'");
-        tick100(); tick100();                             /* 30.1 秒，一次都没动 */
+        tick100();                                        /* 整 30.0 秒（开沿时间戳之后第 300 拍），一次都没动 */
         CHECK((control_safety_latched() & SAFETY_BIT_STUCK) != 0 && control_state() == CTRL_SAFE,
-              "K25 prefrozen TC2 water trips once the 30 s confirmation window expires");
+              "K25 prefrozen TC2 water trips exactly when the 30 s window expires");
         CHECK(tcs_alarm_active(ALM_SENSOR_OPEN) == 1 && tcs_alarm_active(ALM_BODY_SENSOR) == 0,
               "K25 ALM_SENSOR_OPEN visible before ack (TC2 is the only blamed channel)");
         tcs_alarm_ack();
@@ -1559,12 +1520,12 @@ int main(void)
         poll100();
         CHECK(control_state() == CTRL_IDLE, "P9 precondition: SAFE left again");
 
-        /* P9-5 自动状态机的"开"只走普通通道（安全关断通道只留给"关"）*/
-        g_tcs.body_temp = 30.0f;
+/* P9-5 自动输出的"开"只走普通通道（安全关断通道只留给"关"）*/
+        zone_demand(0, 1);                             /* 分区 1 要热 → TEC2 开（WP-ZONE）*/
         (void)param_set(PARAM_ID_MODE, 1.0f, 4);
         reset_stubs();
         tick();
-        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1, "P9-5 precondition: HEAT");
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec2_on == 1, "P9-5 precondition: HEAT");
         CHECK(tec_calls >= 1 && force_calls == 0, "P9-5 the state machine's 'on' never uses the force channel");
 
         /* P9-3 没有提供安全关断通道（e2 接线之前）：退化为普通通道，行为与原先一致 */
@@ -1683,9 +1644,10 @@ int main(void)
     }
 
     /* ====== 2026-11-26 S 线 i3（M09-F-09 的注入档口径）：注入源在生效的那一路不判卡死 ======
-     * 体温：自动 HEAT + 冻着的体温 30 秒会进 SAFE（K1–K5）；注入在生效时豁免。
      * 水温：手动 + TEC1 开 + 冻着的水温 10 分钟会进 SAFE（K6）；注入在生效时豁免。
-     * 注入关掉之后，两条判据立刻回来（真实传感器照旧受保护；交付档不接 hook，等于恒关）。变异 M57–M59。*/
+     * 注入关掉之后，判据立刻回来（真实传感器照旧受保护；交付档不接 hook，等于恒关）。变异 M74 / M76。
+     * 体温那一半（"自动 HEAT + 冻着的体温 30 秒会进 SAFE，注入时豁免"）随体温卡死判据停用（WP-ZONE，
+     * 2026-12-10）：现在体温冻住本来就不判（K1），注入位 bit0 无事可做，那段用例一并退役。*/
     {
         control_init(&(control_ops_t){
             .fan_set = stub_fan, .tec_sw = stub_tec, .tec_temp = stub_temp, .on_state = 0,
@@ -1694,21 +1656,9 @@ int main(void)
         param_registry_init(&(param_hooks_t){0});
         set_armed(0);
         g_tcs.body_sensor_ok = 1; g_tcs.m207_online = 1; g_tcs.m207_sensor_open = 0;
-        g_tcs.body_temp = 30.0f; g_tcs.tc1_act = 25.0f;
-        s_now = 10000u; s_stub_now_ms = s_now;
-        (void)param_set(PARAM_ID_MODE, 1.0f, 4);       /* 自动 */
-        tick();
-        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1, "K22 precondition: auto HEAT");
-        s_exempt_mask = 1u;                             /* 体温注入在生效 */
-        for (int i = 0; i < 70; i++) tick_tc1_live();   /* 35 秒：体温冻着，水温活着 */
-        CHECK(control_state() == CTRL_HEAT && (control_safety_latched() & SAFETY_BIT_STUCK) == 0,
-              "K22 an injected body reading is exempt from the stuck check (35 s frozen, still HEAT)");
-        s_exempt_mask = 0u;                             /* 注入关掉 */
-        for (int i = 0; i < 70; i++) tick_tc1_live();   /* 又 35 秒，体温仍冻着 */
-        CHECK(control_state() == CTRL_SAFE && (control_safety_latched() & SAFETY_BIT_STUCK) != 0,
-              "K22 with the injection off a frozen body reading trips after 30 s again");
-
-        /* 水温那一半 */
+        g_tcs.body_temp = 37.0f; g_tcs.tc1_act = 25.0f;
+        s_now = 10000u;
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);        /* 手动 */
         control_init(&(control_ops_t){
             .fan_set = stub_fan, .tec_sw = stub_tec, .tec_temp = stub_temp, .on_state = 0,
             .stuck_exempt = stub_exempt,
@@ -1771,16 +1721,17 @@ int main(void)
         CHECK(control_state() == CTRL_SAFE && g_tcs.tec1_on == 0 && tec_on_calls == 0,
               "Z1 stays SAFE with TEC off until acknowledged");
 
-        /* Z2 在途状态机盖不过 SAFE：自动 COOL（体温仍高，状态机每个评估拍都"想"继续制冷）时急停，
-         *    之后连跑 6 s + 手动"开"——一次"开"都没有到过执行器 */
+        /* Z2 在途规则盖不过 SAFE：自动 COOL（分区 0 仍要冷，规则每个评估拍都"想"继续制冷）时急停，
+         *    之后连跑 6 s + 手动"开"——一次"开"都没有到过执行器；急停当拍阀全关 */
         enter_auto_healthy();
-        g_tcs.body_temp = 40.0f; tick();                /* COOL：TC1 开、风扇开 */
+        zone_demand(1, 0); tick();                /* COOL：TC1 开、风扇开 */
         CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "Z2 precondition: auto COOL with TC1 on");
         tcs_emergency_stop();
         CHECK(control_state() == CTRL_SAFE && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0,
               "Z2 estop: SAFE, both TEC off at once");
+        CHECK(control_zone_any(1) == 0 && control_zone_any(2) == 0, "Z2 estop: every valve closed");
         reset_stubs();
-        for (int i = 0; i < 12; i++) tick();            /* 6 s，体温一直是 40°C */
+        for (int i = 0; i < 12; i++) tick();            /* 6 s，分区 0 一直是 38.1（阀已被急停关光、模式已回手动）*/
         control_manual_tec(1, 1);                       /* 在途 / 网页的"开" */
         control_manual_tec(2, 1);
         CHECK(control_state() == CTRL_SAFE, "Z2 in-flight state machine cannot pull the device out of SAFE");
@@ -1935,7 +1886,7 @@ int main(void)
         s_now = 10000u;
         temp_fail = 0;
         (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
-        g_tcs.body_temp = 40.0f;
+        zone_demand(1, 0);                          /* 分区 0 要冷（WP-ZONE：旧用例是体温 40°C）*/
         reset_stubs();
         tick();
         CHECK(control_state() == CTRL_COOL && last_temp_v == 15.0f,
@@ -1972,11 +1923,11 @@ int main(void)
         g_tcs.tec1_on = g_tcs.tec2_on = 0; g_tcs.fan_on = 0;   /* 清上一段用例留下的输出状态 */
         s_now = 10000u;
         (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
-        g_tcs.body_temp = 30.0f;                       /* 自动想制热 */
+zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TEC2 制热（WP-ZONE）*/
         temp_fail = -2;                                /* 目标写被模块拒收 */
         reset_stubs();
         tick();
-        CHECK(control_state() == CTRL_IDLE && tec_on_calls == 0 && g_tcs.tec1_on == 0,
+        CHECK(control_state() == CTRL_IDLE && tec_on_calls == 0 && g_tcs.tec2_on == 0,
               "P1 auto: rejected target must not open TCSW (stays IDLE)");
         temp_fail = 0;
         tick();
@@ -2080,6 +2031,8 @@ int main(void)
         CHECK(nv_img_mode() == 0 && g_nv_commits > n0,
               "R7-02b the forced manual mode is persisted right at boot");
         nv_sources_ok();
+        control_test_zone_set(1, 354u);          /* 有区要热：模式若被带回自动，确认后规则会开 TEC2——
+                                                 * "确认后无输出"这条才判别得了（模拟体温上电回 36.5）*/
         reset_stubs();
         tcs_alarm_ack();
         nv_run(1500u);
@@ -2098,6 +2051,7 @@ int main(void)
             if (!(g_tcs.mode == 0 && control_safety_latched() == SAFETY_BIT_ESTOP
                   && control_state() == CTRL_SAFE)) bad_mode++;
             nv_sources_ok();
+            control_test_zone_set(1, 354u);      /* 同上 */
             reset_stubs();
             tcs_alarm_ack();
             nv_run(1500u);
@@ -2143,19 +2097,20 @@ int main(void)
      * 安全态强制开与拒绝、驱动写失败的如实记账与重试、上电恢复锁存。*/
     enter_auto_healthy();
     reset_stubs();
-    g_tcs.body_temp = 37.0f;                    /* 带内：IDLE，TEC 全关 */
     CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0 && control_pump_mode(1) == PUMP_MODE_AUTO
           && control_pump_mode(2) == PUMP_MODE_AUTO && control_pump_warn() == 0,
           "pump: boot default = both off, both AUTO, no warning");
-    g_tcs.body_temp = 37.7f + 0.001f;           /* >37.7 进制冷（边界向量与上面同口径）*/
+    zone_demand(1, 0);                          /* 分区 0 要冷 → 自动 COOL：TC1 开（旧用例是体温 > 37.7）*/
     tick();                                    /* COOL：TC1 开 */
     CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "pump setup: auto COOL turns TEC1 on");
     CHECK(g_tcs.pump1_on == 1 && last_pump_ch == 1 && last_pump_on == 1,
           "pump1 is switched on by the same step that switches TEC1 on");
     CHECK(g_tcs.pump2_on == 0 && pump_calls == 1, "pump2 stays off; exactly one pump write so far");
 
-    /* TEC 关 → 泵延停 30 s。延停从"TEC 关之后的第一个控制节拍"起算（泵策略在拍首，先于状态机）*/
-    g_tcs.body_temp = 37.0f;
+    /* TEC 关 → 泵延停 30 s。延停从"TEC 关之后的第一个控制节拍"起算（泵策略在拍首，先于状态机）
+     * WP-ZONE：阀全关、分区 0 回目标 → 冷阀关、TC1 关（规则在中间带是"保持"，不会自己关阀，所以这里把阀
+     * 清掉；阀还开着的话泵会一直转——见下面 ZA-6）*/
+    zone_demand(0, 0);
     tick();                                    /* 退制冷：TC1 关。本拍的 pump_tick 跑在状态机之前 */
     CHECK(g_tcs.tec1_on == 0 && g_tcs.pump1_on == 1, "pump1 keeps running right after TEC1 switches off");
     for (int i = 0; i < 59; i++) tick();       /* 起算后 29.0 s */
@@ -2166,7 +2121,7 @@ int main(void)
     CHECK(g_tcs.pump1_on == 0 && last_pump_on == 0, "pump1 stops once the 30 s lag is over");
 
     /* 强制关 + TEC 运行 → 泵关 + 告警（不停 TEC，用户裁决）；回自动 → 恢复、告警清 */
-    g_tcs.body_temp = 37.7f + 0.001f;
+    zone_demand(1, 0);
     tick();                                    /* IDLE → COOL：TC1 开，泵随之开 */
     CHECK(control_state() == CTRL_COOL && g_tcs.pump1_on == 1, "pump setup: COOL again, pump1 on");
     CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == 0 && control_pump_mode(1) == PUMP_MODE_OFF,
@@ -2180,7 +2135,7 @@ int main(void)
     CHECK(g_tcs.pump1_on == 1 && control_pump_warn() == 0, "auto resumes pump1 and clears the warning");
 
     /* 强制开：TEC 关着也开；回自动后按延停停 */
-    g_tcs.body_temp = 37.0f;
+    zone_demand(0, 0);
     tick();                                    /* COOL → IDLE：TC1 关 */
     CHECK(g_tcs.tec1_on == 0, "pump setup: TEC1 off");
     CHECK(control_apply_cmd(TCS_CMD_P1_ON) == 0 && g_tcs.pump1_mode == PUMP_MODE_ON,
@@ -2287,6 +2242,247 @@ int main(void)
     poll100();
     CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && last_fan == 1,
           "boot with a stored estop latch: first tick forces fan and both pumps on");
+
+    /* ====== WP-ZONE（2026-12-10，老师新要求）：分区规则接进控制回路的接线 ======
+     * 规则本体（zone_sim.h）由 test_zone_sim.c 逐条覆盖；这里验的是接线：两路各自独立、目标每拍现取、
+     * 进 / 退自动模式的收尾、风扇全自动、500ms 评估节拍、急停阀全关与切阀拒绝、泵的"自动"算上阀、
+     * 命令入口（cmd 20..36 与 CLAMP 返回）、快照用的输出方向。判别性见 tests/mutation_control.py 的 Z 段。*/
+    {
+        zone_view_t zv;
+
+        /* ZA-1 两路各自独立：有区要冷、同时有区要热 → 两路都开（COOL_AND_HEAT），各自的目标写各自那一路 */
+        enter_auto_healthy();
+        reset_stubs();
+        zone_demand(1, 1); tick();
+        CHECK(control_state() == CTRL_COOL_AND_HEAT, "ZA-1 a zone too hot and another too cold -> both sources on");
+        CHECK(g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1 && g_tcs.fan_on == 1, "ZA-1 TEC1 + TEC2 + fan on");
+        CHECK(temp_calls == 2 && last_temp_ch == 2 && last_temp_v == 45.0f,
+              "ZA-1 each source gets its own target (15.0 on TEC1, 45.0 on TEC2)");
+        CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1, "ZA-1 both pumps follow their own TEC");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x21 && znear(zv.temp_c[0], 38.1f) && znear(zv.temp_c[1], 35.4f)
+              && znear(zv.temp_c[2], 36.5f) && znear(zv.temp_c[3], 36.5f) && zv.zflags == TCS_ZFLAG_SIM,
+              "ZA-1 the view carries the valves, the simulated temps and the flag");
+        zone_demand(1, 0); tick();
+        CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1 && g_tcs.tec2_on == 0, "ZA-1 only cooling left");
+        zone_demand(0, 1); tick();
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 1, "ZA-1 only heating left");
+        zone_demand(0, 0); tick();
+        CHECK(control_state() == CTRL_IDLE && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0 && g_tcs.fan_on == 0,
+              "ZA-1 nothing wanted -> everything off");
+
+        /* ZA-2 目标是每个分区自己的参数，改了下一次评估就生效：分区 0 实际 38.6——目标 38.0 时在中间带
+         *     （阀全关、不出力），目标改回 36.5 → 38.6 > 36.5 + 1.5 → 冷阀开、TEC1 制冷 */
+        enter_auto_healthy();
+        CHECK(param_set(PARAM_ID_ZONE_TGT(0), 38.0f, 4) == 0, "ZA-2 zone 0 target = 38.0");
+        zone_demand(0, 0);
+        control_test_zone_set(0, 386u);
+        tick();
+        CHECK(control_state() == CTRL_IDLE && g_tcs.tec1_on == 0, "ZA-2 38.6 against 38.0: inside the band, nothing on");
+        CHECK(param_set(PARAM_ID_ZONE_TGT(0), 36.5f, 4) == 0, "ZA-2 zone 0 target back to 36.5");
+        tick();
+        CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "ZA-2 the new target is used on the very next evaluation");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x01, "ZA-2 the cold valve of zone 0 is the one that opened");
+
+        /* ZA-3 风扇全自动：自动模式下有自动输出就开、没有就关；切风扇的命令一律拒绝（-2 → 屏 / 网页回 BUSY）*/
+        enter_auto_healthy();
+        zone_demand(1, 0); tick();
+        reset_stubs();
+        CHECK(control_apply_cmd(TCS_CMD_FAN_TOGGLE) == -2 && fan_calls == 0 && g_tcs.fan_on == 1,
+              "ZA-3 auto COOL: the fan toggle is refused and the fan stays on");
+        zone_demand(0, 0); tick();
+        CHECK(g_tcs.fan_on == 0, "ZA-3 no auto output -> fan off");
+        reset_stubs();
+        CHECK(control_apply_cmd(TCS_CMD_FAN_TOGGLE) == -2 && fan_calls == 0 && g_tcs.fan_on == 0,
+              "ZA-3 auto IDLE: the fan toggle is refused and the fan stays off");
+        /* 被别处关掉的风扇，下一拍（100ms）就补开——不用等下一个评估周期 */
+        zone_demand(1, 0); tick();
+        reset_stubs();
+        g_tcs.fan_on = 0;                           /* 模拟别处把风扇关了 */
+        poll100();
+        CHECK(g_tcs.fan_on == 1 && fan_calls == 1 && last_fan == 1,
+              "ZA-3 a fan switched off elsewhere is turned back on within one poll");
+        /* 退出自动：自动开着的那两路 TEC 关、风扇关；阀保持原状（手动页接着点）*/
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        poll100();
+        CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0 && g_tcs.fan_on == 0,
+              "ZA-3 leaving auto turns the automatic outputs off");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x01, "ZA-3 leaving auto leaves the valves alone");
+        reset_stubs();
+        CHECK(control_apply_cmd(TCS_CMD_FAN_TOGGLE) == 0 && g_tcs.fan_on == 1,
+              "ZA-3 manual mode: the fan toggle works again");
+
+        /* ZA-3b 自动模式下从 SAFE 退出的那一拍：风扇跟规则，不是"故障前的状态"。
+         *     故障前规则在制冷（风扇开着）→ 超温进 SAFE（风扇全开）→ 故障期间规则不要了（阀关、分区回到目标带内）
+         *     → 解除退出：风扇必须关。留一个"先复原故障前的风扇、评估拍又不下发风扇"的实现（M11 + ZC08 一起，
+         *     见变异 D03）在这里会露出来：退出后风扇一直转。反方向（故障前风扇关、退出当拍规则要出力 → 风扇开）
+         *     由 W2-12 / W2-15 守。注意不能拿"手动页开着风扇再进自动"当前提：没有联动时 control_manual_fan_pref
+         *     返回的是风扇实际状态，进自动那一拍风扇就关了，"手动选择是开"留不到进 SAFE 的时候。*/
+        enter_auto_healthy();
+        zone_demand(1, 0); tick();                 /* COOL：规则开 TEC1，评估拍开风扇 */
+        poll100();                                 /* 再走一拍，确认风扇是开的（靠"每拍重申"才开风扇的实现也会在这一拍开）*/
+        CHECK(control_state() == CTRL_COOL && g_tcs.fan_on == 1, "ZA-3b precondition: auto COOL, fan on");
+        g_tcs.tc1_act = 49.0f; tick100();          /* 超温 → SAFE（风扇全开）*/
+        CHECK(control_state() == CTRL_SAFE && g_tcs.fan_on == 1, "ZA-3b -> SAFE, fan full");
+        zone_demand(0, 0);                         /* 故障期间规则不要了 */
+        g_tcs.tc1_act = 25.0f;
+        tcs_alarm_ack();
+        reset_stubs();
+        tick100();                                 /* 解除退出：当拍评估 */
+        CHECK(control_state() == CTRL_IDLE && g_tcs.fan_on == 0 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0,
+              "ZA-3b leaving SAFE in auto: the fan follows the rule (off), not the pre-fault state");
+
+
+        /* ZA-4 进自动模式的第一拍：手动开着的输出一律先关（含风扇），再交给规则——同一条 TEC1 从"手动制热"
+         *     变成"规则制冷"时目标跟着换（先写目标、后开）*/
+        enter_auto_healthy();
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        poll100();                                  /* 手动：捕获节拍 */
+        control_manual_fan(1);
+        (void)param_set(PARAM_ID_TEC1_MANUAL, (float)TEC_DIR_HEAT, 4);   /* 模式页：TEC1 制热 */
+        poll100();
+        CHECK(g_tcs.fan_on == 1 && g_tcs.tec1_on == 1, "ZA-4 precondition: manual heat on TEC1, fan on");
+        zone_demand(1, 0);
+        reset_stubs();
+        (void)param_set(PARAM_ID_MODE, 1.0f, 4);
+        poll100();
+        CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "ZA-4 the rule now owns TEC1 (cooling)");
+        CHECK(last_temp_ch == 1 && last_temp_v == 15.0f && last_tec_on == 1,
+              "ZA-4 the cool target is written before TEC1 is switched on again");
+
+        /* ZA-5 手动页点阀 → 这一路泵真的转（TEC 不转）；急停：阀全关、锁存期间切阀与加减的口径 */
+        enter_auto_healthy();
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        poll100();
+        CHECK(control_apply_cmd(TCS_CMD_V1_TOGGLE) == 0 && control_apply_cmd(TCS_CMD_V8_TOGGLE) == 0,
+              "ZA-5 manual mode: valves toggle");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x81, "ZA-5 pump1 zone0 (bit0) + pump2 zone3 (bit7) open");
+        poll100();
+        CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0,
+              "ZA-5 an open valve runs its pump although no TEC is on");
+        tcs_emergency_stop();
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0, "ZA-5 estop closes every valve at once");
+        CHECK(control_apply_cmd(TCS_CMD_V1_TOGGLE) == -2 && control_apply_cmd(TCS_CMD_V8_TOGGLE) == -2,
+              "ZA-5 valve toggles are refused while the estop is latched (-2 -> BUSY)");
+        CHECK(control_apply_cmd(TCS_CMD_ZONE1_UP) == 0 && control_apply_cmd(TCS_CMD_ZONE_RESET) == 0,
+              "ZA-5 zone +- and reset are accepted even while the estop is latched");
+        tcs_alarm_ack();
+        poll100();
+        CHECK(control_state() == CTRL_IDLE && control_apply_cmd(TCS_CMD_V2_TOGGLE) == 0,
+              "ZA-5 released: valve toggles accepted again");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x02, "ZA-5 only the newly toggled valve is open");
+        /* 通信类安全态（已布防 + 体温失联）：阀保持原状、切阀照常接受（会 2 秒自愈，评估停着、退出当拍规则重新摆）*/
+        g_tcs.body_sensor_ok = 0; poll100();
+        CHECK(control_state() == CTRL_SAFE, "ZA-5 comm-type SAFE");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x02, "ZA-5 a comm-type SAFE leaves the valves as they were");
+        CHECK(control_apply_cmd(TCS_CMD_V3_TOGGLE) == 0, "ZA-5 a valve toggle is accepted in a comm-type SAFE");
+
+        /* ZA-6 泵的"自动"算上阀：阀开着时强制关泵 → 告警（与"TEC 在转"同一个口径）；阀关 → 走 30 秒延停 */
+        enter_auto_healthy();
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        poll100();
+        reset_stubs();
+        CHECK(control_apply_cmd(TCS_CMD_V5_TOGGLE) == 0, "ZA-6 pump2 zone0 valve opened");
+        poll100();
+        CHECK(g_tcs.pump2_on == 1 && g_tcs.pump1_on == 0 && g_tcs.tec2_on == 0 && last_pump_ch == 2,
+              "ZA-6 the open valve alone switches pump2 on");
+        CHECK(control_apply_cmd(TCS_CMD_P2_OFF) == 0, "ZA-6 pump2 forced off");
+        poll100();
+        CHECK(g_tcs.pump2_on == 0 && control_pump_warn() == 0x02,
+              "ZA-6 forcing the pump off while a valve is open raises the pump2 warning");
+        (void)control_apply_cmd(TCS_CMD_P2_AUTO);
+        poll100();
+        CHECK(g_tcs.pump2_on == 1 && control_pump_warn() == 0, "ZA-6 back to auto: pump2 on, warning gone");
+        CHECK(control_apply_cmd(TCS_CMD_V5_TOGGLE) == 0, "ZA-6 valve closed again");
+        poll100();
+        CHECK(g_tcs.pump2_on == 1, "ZA-6 valve closed: pump2 keeps running through the lag");
+        for (int i = 0; i < 300; i++) poll100();      /* 30 s（100ms 一拍）*/
+        CHECK(g_tcs.pump2_on == 0, "ZA-6 pump2 stops at the end of the lag");
+
+        /* ZA-7 命令入口：20..27 分区加减（到端点回 1 = CLAMP）、36 回默认、28..35 阀切换（自动模式下 -2）、其余 -1 */
+        enter_auto_healthy();
+        CHECK(control_apply_cmd(TCS_CMD_ZONE1_UP) == 0, "ZA-7 cmd 24: zone 1 +0.1");
+        (void)control_zone_view(&zv);
+        CHECK(znear(zv.temp_c[0], 36.6f) && znear(zv.temp_c[1], 36.5f), "ZA-7 only zone 1 changed");
+        CHECK(control_apply_cmd(TCS_CMD_ZONE1_DOWN) == 0 && control_apply_cmd(TCS_CMD_ZONE1_DOWN) == 0,
+              "ZA-7 cmd 20 twice");
+        (void)control_zone_view(&zv);
+        CHECK(znear(zv.temp_c[0], 36.4f), "ZA-7 zone 1 is 36.4");
+        {
+            int n = 0;
+            while (n < 200 && control_apply_cmd(TCS_CMD_ZONE4_UP) == 0) n++;
+            CHECK(n == 55, "ZA-7 zone 4: 36.5 -> 42.0 takes 55 steps");
+            CHECK(control_apply_cmd(TCS_CMD_ZONE4_UP) == 1, "ZA-7 at 42.0 the + key reports CLAMP (1)");
+            (void)control_zone_view(&zv);
+            CHECK(znear(zv.temp_c[3], 42.0f), "ZA-7 zone 4 stops at 42.0");
+            n = 0;
+            while (n < 200 && control_apply_cmd(TCS_CMD_ZONE4_DOWN) == 0) n++;
+            CHECK(n == 120 && control_apply_cmd(TCS_CMD_ZONE4_DOWN) == 1,
+                  "ZA-7 42.0 -> 30.0 takes 120 steps, then CLAMP");
+        }
+        CHECK(control_apply_cmd(TCS_CMD_ZONE_RESET) == 0, "ZA-7 cmd 36: back to defaults");
+        (void)control_zone_view(&zv);
+        CHECK(znear(zv.temp_c[0], 36.5f) && znear(zv.temp_c[3], 36.5f), "ZA-7 all zones back to 36.5");
+        CHECK(control_apply_cmd(18) == -1 && control_apply_cmd(19) == -1 && control_apply_cmd(37) == -1,
+              "ZA-7 18 / 19 / 37 are not commands");
+        CHECK(control_apply_cmd(TCS_CMD_V1_TOGGLE) == -2,
+              "ZA-7 in auto mode the valves belong to the rule: toggle refused (-2)");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0, "ZA-7 a refused toggle leaves the valves alone");
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        CHECK(control_apply_cmd(TCS_CMD_V1_TOGGLE) == 0 && control_apply_cmd(TCS_CMD_V5_TOGGLE) == 0,
+              "ZA-7 manual: cmd 28 / 32 toggle pump1 / pump2 zone 0");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x11, "ZA-7 cmd 28 -> bit0, cmd 32 -> bit4");
+        CHECK(control_apply_cmd(TCS_CMD_V4_TOGGLE) == 0 && control_apply_cmd(TCS_CMD_V8_TOGGLE) == 0,
+              "ZA-7 manual: cmd 31 / 35");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x99, "ZA-7 cmd 31 -> bit3, cmd 35 -> bit7");
+        CHECK(control_apply_cmd(TCS_CMD_V1_TOGGLE) == 0 && control_apply_cmd(TCS_CMD_V5_TOGGLE) == 0
+              && control_apply_cmd(TCS_CMD_V4_TOGGLE) == 0 && control_apply_cmd(TCS_CMD_V8_TOGGLE) == 0,
+              "ZA-7 toggling again closes them");
+        (void)param_set(PARAM_ID_MODE, 1.0f, 4);    /* 回自动：加减键驱动规则 */
+        {
+            int ok = 0;
+            for (int i = 0; i < 16; i++) ok += (control_apply_cmd(TCS_CMD_ZONE1_UP) == 0);
+            CHECK(ok == 16, "ZA-7 zone 1: 16 steps up to 38.1");
+            tick();
+            CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1,
+                  "ZA-7 the + key drives the rule: zone 1 is now too hot");
+            (void)control_zone_view(&zv);
+            CHECK(zv.valve == 0x01, "ZA-7 its own cold valve (zone 1 = bit0) is the one that opened");
+        }
+
+        /* ZA-8 快照用的输出方向：规则开着的冷源那一路报制冷、热源那一路报制热；都不是规则开的照旧 */
+        enter_auto_healthy();
+        zone_demand(1, 1); tick();
+        CHECK(control_tec_dir(1) == TEC_DIR_COOL && control_tec_dir(2) == TEC_DIR_HEAT,
+              "ZA-8 rule-driven channels report cool / heat");
+        zone_demand(0, 0); tick();
+        CHECK(control_tec_dir(1) == TEC_DIR_PAUSE && control_tec_dir(2) == TEC_DIR_PAUSE, "ZA-8 nothing on -> pause");
+        (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+        poll100();
+        control_manual_tec(1, 1);                  /* 网页 / 台架的旧命令 */
+        CHECK(control_tec_dir(1) == TEC_DIR_EXT, "ZA-8 a channel opened by a legacy command still reports EXT");
+
+        /* ZA-9 评估仍是 500ms 一次（服务节拍 100ms）：改了模拟体温之后最多等一个评估周期 */
+        enter_auto_healthy();
+        poll100();                                  /* 进自动的第一拍：两路全关、当拍评估一次（无需求）*/
+        CHECK(control_state() == CTRL_IDLE, "ZA-9 first tick in auto: IDLE");
+        zone_demand(1, 0);
+        poll100();                                  /* +100ms */
+        CHECK(control_state() == CTRL_IDLE && g_tcs.tec1_on == 0, "ZA-9 100ms after the change: not evaluated yet");
+        for (int i = 0; i < 3; i++) poll100();      /* +400ms */
+        CHECK(control_state() == CTRL_IDLE && g_tcs.tec1_on == 0, "ZA-9 400ms after the change: still not evaluated");
+        poll100();                                  /* +500ms：评估 */
+        CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "ZA-9 evaluated on the 500ms tick");
+    }
 
     printf("test_control: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -76,7 +76,7 @@ static esp_err_t h_api_big(httpd_req_t *req)
 
 static esp_err_t h_api_status(httpd_req_t *req)
 {
-    char buf[768];
+char buf[768];                       /* 一条 st 最坏 585B（含 WP-ZONE 的 zone/valve/zflags；test_web_status.c 的 J3）*/
     size_t n = ws_status_json(buf, sizeof buf);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");

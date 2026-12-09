@@ -29,13 +29,23 @@ typedef struct {
     float    tc1_set, tc2_set; /* 两路设定 */
     uint8_t  tec1, tec2, fan;  /* 执行器开关 */
     /* WP-PUMP：双水泵（param_registry.h 的 tcs_state_t，control 写）。
-     * on = 实际输出（1=运行）；mode = 0 自动（跟随对应 TEC）/ 1 强制开 / 2 强制关；
-     * warn = bit0=泵1 bit1=泵2：强制关但对应 TEC 在运行（只告警，不拦 TEC）。*/
+     * on = 实际输出（1=运行）；mode = 0 自动（WP-ZONE 起：对应 TEC 在运行，**或这一路至少一个分区阀开着**）
+     * / 1 强制开 / 2 强制关；
+     * warn = bit0=泵1 bit1=泵2：强制关但对应 TEC 在运行或有分区阀开着（只告警，不拦 TEC）。
+     * WP-ZONE（2026-12-10，老师新要求）：泵随水箱叫冷水泵 / 热水泵（名字跟各自 TEC 的方向走，见 web_tank_prefix）。*/
     uint8_t  pump1, pump2;
     uint8_t  pump1_mode, pump2_mode;
     uint8_t  pump_warn;
+    /* WP-ZONE（2026-12-10，老师新要求）：四个分区的体温（主控内存里的**模拟值**，上电 36.5，范围 30.0–42.0；
+     * 分区 0..3 = 腋下 / 前胸 / 后背 / 手臂）与分区阀（同样是模拟的开关，只放主控内存）。
+     * 目标温度是参数 0x0B..0x0E，走 reg / pv，不在这里。
+     * valve 与屏协议 0x20.valve 同构（protocol/tcs_proto.h）：bit0-3 = 泵1 的分区 1..4、bit4-7 = 泵2 的分区 1..4，1 = 开；
+     * zflags = 0x20.zflags（TCS_ZFLAG_SIM = bit0：分区体温是模拟值）。*/
+    float    zone[4];
+    uint8_t  valve;
+    uint8_t  zflags;
     uint8_t  mode;             /* 0 手动 / 1 自动 */
-    uint8_t  state;            /* ctrl_state_t：0 待机 / 1 制冷 / 2 制热 / 3 安全态 */
+    uint8_t  state;            /* ctrl_state_t：0 待机 / 1 制冷 / 2 制热 / 3 安全态 / 4 制冷 + 制热（WP-ZONE：两路同时开）*/
     uint16_t alarm;            /* ALM_* 位 */
     uint8_t  latch;            /* SAFETY_BIT_* 位 */
     uint8_t  armed;            /* post_arm_t：0 未布防 / 1 已布防 / 2 丢失报警中 */
@@ -58,6 +68,14 @@ int web_status_fill_json(const web_status_t *s, cJSON *root);
  * age 每 50ms 量化一跳，算进去的话每拍都"变了"，500ms 心跳就永远走不到）。
  * 水温/体温按发出去的两位小数比较——原始 float 的末位抖动不算变化。*/
 int web_status_changed(const web_status_t *a, const web_status_t *b);
+
+/* ====== WP-ZONE：水箱 / 水泵的名字，跟各自 TEC 的方向走 ======
+ * 老师的要求：制冷叫冷水箱、制热叫热水箱。tec_dir 是 st 的 tec_dir（低半字节 TEC1、高半字节 TEC2；
+ * 0 暂停 / 1 制冷 / 2 制热，TCS_TEC_DIR_*），ch = 1 / 2。
+ * 方向是暂停或未知时沿用上一次见到的方向；开机后（web_log_reset 之后）还没出现过方向时按"左冷右热"：
+ * TEC1 叫冷水箱、TEC2 叫热水箱（与屏端 ui_tank_remember 同一规则）。
+ * 返回 "冷水" / "热水"，调用方自己接 "箱" / "泵" / "阀"。ch 不合法返回 "水"。*/
+const char *web_tank_prefix(uint8_t tec_dir, int ch);
 
 /* ====== 事件日志（环形，保留最新 WEB_LOG_N 条；按绝对序号访问）====== */
 #define WEB_LOG_N        50u

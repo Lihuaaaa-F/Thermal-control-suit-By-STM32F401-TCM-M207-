@@ -30,6 +30,11 @@ R1_ALLOW = {
     "verify_prod_clean.py": "把名字当\"交付档禁止出现的符号\"来核对，只读 ELF 符号表",
     "test_mb_fwcheck.py": "同一件事的自测：交付档里找到 g_tap_inject 就是 FAIL",
 }
+# R2 例外（WP-ZONE，2026-12-09）：只读引用 site_common.ACTUATOR_RECTS 做核对的工具。引用必须是
+# "sc.ACTUATOR_RECTS" 这一种写法——出现别的写法（自己定义一份、从别处 import）照样判红。
+R2_ALLOW = {
+    "ui_rects.py": "把屏上登记出来的可点键与禁区表对上（只读引用，不自带表）",
+}
 # R3：已知会注入点击的工具，必须经由 tap_guarded
 TAP_TOOLS = ("estop_matrix.py", "tune_refresh_check.py", "tap.py", "dlg_timing.py")
 
@@ -42,7 +47,10 @@ def scan(d):
             findings.append("R1 %s 直接取 g_tap_inject / 写探针（唯一的注入实现应在 site_common.tap_guarded）"
                             % p.name)
         if p.name != "site_common.py" and re.search(r"\bACTUATOR_RECTS\b", src):
-            findings.append("R2 %s 自带执行器矩形表（禁区只能有一份实现，在 site_common.py）" % p.name)
+            stray = re.sub(r"\bsc\.ACTUATOR_RECTS\b", "", src)     # 允许的只读引用去掉，剩下的都是违规
+            if p.name not in R2_ALLOW or re.search(r"\bACTUATOR_RECTS\b", stray):
+                findings.append("R2 %s 自带执行器矩形表（禁区只能有一份实现，在 site_common.py；"
+                                "只读引用只能是 sc.ACTUATOR_RECTS）" % p.name)
         if p.name in TAP_TOOLS and "tap_guarded" not in src:
             findings.append("R3 %s 会注入点击，但没有调用 site_common.tap_guarded（可能绕过了禁区）"
                             % p.name)

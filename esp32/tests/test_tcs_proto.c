@@ -22,11 +22,12 @@ int main(void)
         .tec1 = 0, .tec2 = 1, .fan = 1, .mode = 1,
         .alarm = 0x0003, .online = 0x03, .fresh_ms = 1234, .badge = 1, .pump = 0,
     };
-    uint8_t buf[64];
+    uint8_t buf[80];
     size_t n = tcs_pl_snapshot(buf, sizeof(buf), &s);
     /* m1"模式"页（2026-11-26，TCS_PROTO_VER 2）：末尾追加 9 字节，40 → 49；
-     * i3（2026-11-26，TCS_PROTO_VER 3）：再追加 3 字节，49 → 52 */
-    CHECK(n == TCS_SNAP_PL_LEN && n == 52, "snap len 52");
+     * i3（2026-11-26，TCS_PROTO_VER 3）：再追加 3 字节，49 → 52；
+     * WP-ZONE（2026-12-09，TCS_PROTO_VER 4）：再追加 18 字节，52 → 70 */
+    CHECK(n == TCS_SNAP_PL_LEN && n == 70, "snap len 70");
     CHECK(buf[0] == 1, "snap ver@0");
     CHECK(buf[1] == 0x44 && buf[2] == 0x33 && buf[3] == 0x22 && buf[4] == 0x11,
           "snap seq 小端@1-4");
@@ -50,21 +51,21 @@ int main(void)
 
     /* ---- m1"模式"页（2026-11-26，TCS_PROTO_VER 2）：末尾追加 9B。与 project_tcs/tools/proto_ref.py
      *     的 selftest、project_tcs/tests/test_proto_m1.c 用的是同一组字节 ---- */
-    CHECK(TCS_PROTO_VER == 3, "proto ver 3");
-    CHECK(TCS_SNAP_PL_LEN == 52, "snap len 52");
+    CHECK(TCS_PROTO_VER == 4, "proto ver 4");
+    CHECK(TCS_SNAP_PL_LEN == 70, "snap len 70");
     s.ver = TCS_PROTO_VER;
     s.tec_dir = tcs_tec_dir_pack(TCS_TEC_DIR_COOL, TCS_TEC_DIR_HEAT);
     s.tec1_v = -823; s.tec1_i = 310;                     /* -8.23 V / 3.10 A */
     s.tec2_v = TCS_ELEC_V_UNKNOWN; s.tec2_i = TCS_ELEC_I_UNKNOWN;
     n = tcs_pl_snapshot(buf, sizeof(buf), &s);
-    CHECK(n == 52, "snap (i3) len 52");
-    CHECK(buf[0] == 3, "snap (i3) ver@0 = 3");
+    CHECK(n == 70, "snap (i3) len 70 under ver 4");
+    CHECK(buf[0] == 4, "snap (i3) ver@0 = 4");
     CHECK(buf[40] == 0x21, "snap (m1) tec_dir@40 = cool | heat<<4");
     CHECK(buf[41] == 0xC9 && buf[42] == 0xFC, "snap (m1) tec1_v@41 = -823 (i16 LE)");
     CHECK(buf[43] == 0x36 && buf[44] == 0x01, "snap (m1) tec1_i@43 = 310 (u16 LE)");
     CHECK(buf[45] == 0x00 && buf[46] == 0x80, "snap (m1) tec2_v@45 = unknown 0x8000");
     CHECK(buf[47] == 0xFF && buf[48] == 0xFF, "snap (m1) tec2_i@47 = unknown 0xFFFF");
-    CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.ver == 3 && d.tec_dir == 0x21 && d.tec1_v == -823
+    CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.ver == 4 && d.tec_dir == 0x21 && d.tec1_v == -823
           && d.tec1_i == 310 && d.tec2_v == TCS_ELEC_V_UNKNOWN && d.tec2_i == TCS_ELEC_I_UNKNOWN,
           "snap (m1) decode tail");
     CHECK(d.seq == 0x11223344 && d.badge == 1 && d.pump == 0, "snap (m1) head 40B untouched");
@@ -75,10 +76,10 @@ int main(void)
      *     与 project_tcs/tools/proto_ref.py 的 selftest、project_tcs/tests/test_proto_m1.c 同一组字节 ---- */
     s.tec_cmd = 0x02; s.tec_act = 0x01; s.tec_known = 0x02;   /* 命令：TC2 开；回显：TC1 开；只有 TC2 的状态可信 */
     n = tcs_pl_snapshot(buf, sizeof(buf), &s);
-    CHECK(n == 52 && buf[0] == 3, "snap (i3) ver 3, 52B");
+    CHECK(n == 70 && buf[0] == 4, "snap (i3) ver 4, 70B");
     CHECK(buf[40] == 0x21 && buf[48] == 0xFF, "snap (i3) the m1 tail (40..48) is unchanged");
     CHECK(buf[49] == 0x02 && buf[50] == 0x01 && buf[51] == 0x02, "snap (i3) tec_cmd@49 tec_act@50 tec_known@51");
-    CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.ver == 3 && d.tec_cmd == 0x02 && d.tec_act == 0x01
+    CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.ver == 4 && d.tec_cmd == 0x02 && d.tec_act == 0x01
           && d.tec_known == 0x02, "snap (i3) decode tail");
     CHECK(d.tec_dir == 0x21 && d.tec1_v == -823 && d.tec1_i == 310 && d.badge == 1 && d.pump == 0
           && d.seq == 0x11223344, "snap (i3) head 49B untouched");
@@ -154,7 +155,8 @@ int main(void)
     CHECK(dn == 2 + 4 + 4 + 1 + 1 + 1 + 2 + 4 + 1, "delta 全字段=20");
 
     /* ====== WP-PUMP（2026-12-07 用户裁决）：泵状态占用 0x20 的原 rfu 字节，线长 / 版本不变 ====== */
-    CHECK(TCS_SNAP_PL_LEN == 52 && TCS_PROTO_VER == 3, "pump: adding the pump byte changes neither length nor version");
+    /* WP-ZONE 起线长 / 版本随分区段变了（52 → 70、3 → 4）；泵字节本身仍在偏移 39 */
+    CHECK(TCS_SNAP_PL_LEN == 70 && TCS_PROTO_VER == 4, "pump: the pump byte itself still sits at 39 (v4: 70B)");
     CHECK(tcs_pump_byte(1, 0, 2, 1, 0x02) == 0x99,
           "pump byte packing (logical warn bit1 -> wire 0x80)");
     CHECK(tcs_pump_byte(0, 1, 0, 0, 0x03) == 0xC2, "pump byte packing (both warn bits)");
@@ -164,8 +166,8 @@ int main(void)
         tcs_snap_pl_t ps = s;
         ps.pump = tcs_pump_byte(1, 0, 1, 2, 0x01);
         n = tcs_pl_snapshot(buf, sizeof(buf), &ps);
-        CHECK(n == 52 && buf[39] == ps.pump && (buf[39] & 0x40) && buf[40] == s.tec_dir,
-              "snap pump@39 (len still 52, m1 tail unchanged, warn bit set)");
+        CHECK(n == 70 && buf[39] == ps.pump && (buf[39] & 0x40) && buf[40] == s.tec_dir,
+              "snap pump@39 (m1 tail unchanged, warn bit set)");
         tcs_snap_pl_t pd;
         memset(&pd, 0xAA, sizeof pd);
         CHECK(tcs_scan_snapshot(buf, n, &pd) == 0 && pd.pump == ps.pump, "snap pump roundtrip");
@@ -190,6 +192,61 @@ int main(void)
         dn = tcs_pl_delta(db, sizeof(db), m3, &e);
         CHECK(dn == 2 + 1 + 8 + 1 && db[2] == 2 && db[11] == 0x59,
               "delta field order: pump byte comes after the 8 electrical bytes");
+    }
+
+    /* ====== WP-ZONE（2026-12-09，老师新要求）：协议 v4，0x20 线长 52 → 70 ======
+     * 末尾追加 18B：4 个分区体温（float，模拟值）+ 阀字节（低 4 位泵1 的 4 个阀、高 4 位泵2 的）+ 分区标志。
+     * 0x21 新增 bit11（16B 分区体温）/ bit12（2B 阀 + 标志），排在 bit10 的泵字节之后。
+     * 与 project_tcs/tests/test_proto_m1.c、project_tcs/tools/proto_ref.py 同一组字节。 */
+    {
+        tcs_snap_pl_t zs = s;
+        const float zt[4] = { 36.5f, 38.1f, 35.4f, 42.0f };
+        int i;
+        uint8_t zb[80];
+        tcs_snap_pl_t zd;
+        for (i = 0; i < 4; i++) zs.zone[i] = zt[i];
+        zs.valve = 0x81; zs.zflags = TCS_ZFLAG_SIM;
+        n = tcs_pl_snapshot(zb, sizeof zb, &zs);
+        CHECK(n == 70 && TCS_SNAP_PL_LEN == 70 && zb[0] == 4, "snap (v4) ver 4, 70B");
+        CHECK(zb[52] == 0x00 && zb[53] == 0x00 && zb[54] == 0x12 && zb[55] == 0x42, "snap (v4) zone[0]@52 = 36.5f LE");
+        CHECK(zb[68] == 0x81 && zb[69] == TCS_ZFLAG_SIM, "snap (v4) valve@68 / zflags@69");
+        memset(&zd, 0, sizeof zd);
+        CHECK(tcs_scan_snapshot(zb, n, &zd) == 0 && zd.ver == 4 && zd.valve == 0x81
+              && zd.zflags == TCS_ZFLAG_SIM && zd.zone[3] > 41.99f && zd.zone[3] < 42.01f, "snap (v4) zone roundtrip");
+        CHECK(zd.pump == 0 && zd.tec_cmd == 0x02 && zd.tec_known == 0x02 && zd.seq == 0x11223344,
+              "snap (v4) head 52B untouched");
+        CHECK(tcs_scan_snapshot(zb, 52, &zd) == -1 && tcs_scan_snapshot(zb, 69, &zd) == -1,
+              "snap (v4) 52B / 69B (old lengths) rejected under ver 4");
+        /* 0x21：bit11 / bit12 */
+        tcs_delta_src_t ze;
+        uint16_t zm = 0;
+        uint8_t zdb[48];
+        size_t zn;
+        memset(&ze, 0, sizeof ze);
+        for (i = 0; i < 4; i++) ze.zone[i] = zt[i];
+        ze.pump = 0x59; ze.valve = 0x18; ze.zflags = TCS_ZFLAG_SIM;
+        zn = tcs_pl_delta(zdb, sizeof zdb, (uint16_t)(TCS_D_PUMP | TCS_D_ZONE | TCS_D_VALVE), &ze);
+        CHECK(zn == 2 + 1 + 16 + 2 && zdb[0] == 0x00 && zdb[1] == 0x1C && zdb[2] == 0x59,
+              "delta (v4) pump + zone + valve = 21B, mask 0x1C00 LE");
+        CHECK(zdb[3] == 0x00 && zdb[4] == 0x00 && zdb[5] == 0x12 && zdb[6] == 0x42
+              && zdb[19] == 0x18 && zdb[20] == 0x01,
+              "delta (v4) zone floats after the pump byte, valve / flags last");
+        memset(&ze, 0, sizeof ze);
+        CHECK(tcs_scan_delta(zdb, zn, &ze, &zm) == 0 && zm == 0x1C00 && ze.pump == 0x59 && ze.valve == 0x18
+              && ze.zflags == TCS_ZFLAG_SIM && ze.zone[1] > 38.09f && ze.zone[1] < 38.11f, "delta (v4) roundtrip");
+        CHECK(tcs_scan_delta(zdb, zn - 1, &ze, &zm) == -1 && tcs_scan_delta(zdb, 2 + 1 + 8, &ze, &zm) == -1,
+              "delta (v4) truncated zone floats / valve rejected");
+        /* 命令码 20..36 */
+        CHECK(TCS_CMD_ZONE1_DOWN == 20 && TCS_CMD_ZONE4_UP == 27 && TCS_CMD_V1_TOGGLE == 28
+              && TCS_CMD_V8_TOGGLE == 35 && TCS_CMD_ZONE_RESET == 36, "cmd (v4) codes 20..36");
+        CHECK(tcs_cmd_zone_step(0, 0) == 20 && tcs_cmd_zone_step(3, 1) == 27
+              && tcs_cmd_valve_toggle(1, 0) == 28 && tcs_cmd_valve_toggle(1, 3) == 31
+              && tcs_cmd_valve_toggle(2, 0) == 32 && tcs_cmd_valve_toggle(2, 3) == 35, "cmd (v4) code helpers");
+        CHECK(tcs_cmd_is_zone(20) && tcs_cmd_is_zone(36) && !tcs_cmd_is_zone(19) && !tcs_cmd_is_zone(37),
+              "cmd (v4) the zone range is 20..36");
+        CHECK(tcs_valve_get(0x81, 1, 0) == 1 && tcs_valve_get(0x81, 2, 3) == 1 && tcs_valve_get(0x81, 1, 1) == 0
+              && tcs_valve_set(0x00, 1, 2, 1) == 0x04 && tcs_valve_set(0x04, 2, 2, 1) == 0x44
+              && tcs_valve_any(0x40, 2) && !tcs_valve_any(0x40, 1), "valve byte helpers");
     }
 
     /* ====== U 线 W3：0x22 INFO 编解码（设备信息 → 屏的连接页）====== */

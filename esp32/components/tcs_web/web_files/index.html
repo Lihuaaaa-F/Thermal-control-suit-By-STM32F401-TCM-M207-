@@ -31,16 +31,18 @@
 <main class="page" id="page">
 
   <!-- 1 overview: value cards / actuator switches / alarms / chart -->
+  <!-- WP-ZONE（2026-12-10，老师新要求）：水箱的名字跟各自 TEC 的方向走（制冷 = 冷水箱、制热 = 热水箱），
+       由 app.js 的 renderNames 按 st.tec_dir 刷新；这里写的是开机默认"左冷右热"。泵、TEC 行与曲线图例同理。 -->
   <section class="view" id="view-overview">
     <div class="cards">
-      <div class="card vcard" role="button" tabindex="0" aria-label="贴身水箱，查看温度曲线">
-        <div class="vhead"><span>贴身水箱</span></div>
+      <div class="card vcard" id="card-tc1" role="button" tabindex="0" aria-label="冷水箱，查看温度曲线" data-testid="card-tc1">
+        <div class="vhead"><span id="name-tc1" data-testid="name-tc1">冷水箱</span></div>
         <div class="vline"><span class="vbig" id="v-tc1" data-testid="val-tc1">—</span><span class="vunit">°C</span></div>
         <div class="vsub link" id="sub-tc1" data-testid="sub-tc1" role="button" tabindex="0" title="打开参数页修改设定">设定 —</div>
         <div class="vstate" id="state-tc1" data-testid="state-tc1">—</div>
       </div>
-      <div class="card vcard" role="button" tabindex="0" aria-label="环境水箱，查看温度曲线">
-        <div class="vhead"><span>环境水箱</span></div>
+      <div class="card vcard" id="card-tc2" role="button" tabindex="0" aria-label="热水箱，查看温度曲线" data-testid="card-tc2">
+        <div class="vhead"><span id="name-tc2" data-testid="name-tc2">热水箱</span></div>
         <div class="vline"><span class="vbig" id="v-tc2" data-testid="val-tc2">—</span><span class="vunit">°C</span></div>
         <div class="vsub link" id="sub-tc2" data-testid="sub-tc2" role="button" tabindex="0" title="打开参数页修改设定">设定 —</div>
         <div class="vstate" id="state-tc2" data-testid="state-tc2">—</div>
@@ -48,7 +50,7 @@
       <div class="card vcard" role="button" tabindex="0" aria-label="体温，查看温度曲线">
         <div class="vhead"><span>体温</span></div>
         <div class="vline"><span class="vbig" id="v-body" data-testid="val-body">—</span><span class="vunit">°C</span></div>
-        <div class="vsub" id="sub-body" data-testid="sub-body">阈值 —</div>
+        <div class="vsub" id="sub-body" data-testid="sub-body">—</div>
         <div class="vstate" id="state-body" data-testid="state-body">—</div>
       </div>
     </div>
@@ -57,7 +59,7 @@
       <h2>执行器</h2>
       <div class="tec-list">
         <div class="tec-row">
-          <span class="tec-name">贴身 TEC</span>
+          <span class="tec-name" id="name-tec1" data-testid="name-tec1">冷水箱 TEC</span>
           <div class="seg tec-dir" id="dir-tec1" data-id="9" data-testid="dir-tec1">
             <button type="button" data-v="1" data-testid="dir-tec1-cool">制冷</button>
             <button type="button" data-v="0" data-testid="dir-tec1-pause">暂停</button>
@@ -66,7 +68,7 @@
           <span class="tec-pwr" id="pwr-tec1" data-testid="pwr-tec1">—</span>
         </div>
         <div class="tec-row">
-          <span class="tec-name">环境 TEC</span>
+          <span class="tec-name" id="name-tec2" data-testid="name-tec2">热水箱 TEC</span>
           <div class="seg tec-dir" id="dir-tec2" data-id="10" data-testid="dir-tec2">
             <button type="button" data-v="1" data-testid="dir-tec2-cool">制冷</button>
             <button type="button" data-v="0" data-testid="dir-tec2-pause">暂停</button>
@@ -76,10 +78,11 @@
         </div>
       </div>
       <!-- WP-PUMP：双水泵三态（自动/开/关，cmd 12..17）。高亮只按状态回显的 mode 刷新；
-           强关但 TEC 仍在运行时状态文字给红字告警（见 app.js renderStatus）。-->
+           强关但 TEC 仍在运行或有分区阀开着时状态文字给红字告警（见 app.js renderStatus）。
+           泵随水箱叫冷水泵 / 热水泵（名字跟各自 TEC 的方向走，app.js renderNames）。-->
       <div class="pump-list">
         <div class="pump-row">
-          <span class="tec-name">贴身水泵</span>
+          <span class="tec-name" id="name-pump1" data-testid="name-pump1">冷水泵</span>
           <div class="seg pump-mode" id="pump-mode-1" data-testid="pump-mode-1">
             <button type="button" data-v="0" data-c="12" data-testid="pump1-auto">自动</button>
             <button type="button" data-v="1" data-c="13" data-testid="pump1-on">开</button>
@@ -88,7 +91,7 @@
           <span class="pump-state" id="pump-st-1" data-testid="pump-st-1">—</span>
         </div>
         <div class="pump-row">
-          <span class="tec-name">环境水泵</span>
+          <span class="tec-name" id="name-pump2" data-testid="name-pump2">热水泵</span>
           <div class="seg pump-mode" id="pump-mode-2" data-testid="pump-mode-2">
             <button type="button" data-v="0" data-c="15" data-testid="pump2-auto">自动</button>
             <button type="button" data-v="1" data-c="16" data-testid="pump2-on">开</button>
@@ -104,6 +107,20 @@
       <p class="hint hidden" id="lockhint" data-testid="lock-hint">安全态 / 数据过期 / 连接断开：控制已锁定</p>
     </div>
 
+    <!-- WP-ZONE（2026-12-10，老师新要求）：分区面板。四个分区（腋下 / 前胸 / 后背 / 手臂）：
+         分区体温是主控内存里的模拟值（30.0–42.0，步进 0.1；命令 20..27 = 减 / 加），目标是参数 0x0B..0x0E（走 set），
+         阀是模拟的开关（命令 28..35 = 切换；bit0-3 是 1 号泵的分区 1..4、bit4-7 是 2 号泵的分区 1..4）。
+         自动模式下阀由主控规则接管（主控拒绝网页的切换），按钮变灰。行由 app.js 的 buildZones 生成；
+         数值与高亮只按 st 的回读刷新，不抢先。-->
+    <div class="card">
+      <div class="card-head">
+        <h2>分区体温 <span class="tag" id="zone-sim" data-testid="zone-sim">模拟值</span></h2>
+        <button class="btn outline" id="btn-zone-reset" data-c="36" data-testid="zone-reset">体温恢复默认</button>
+      </div>
+      <p class="hint" id="zone-hint" data-testid="zone-hint">—</p>
+      <div class="zone-list" id="zones" data-testid="zones"></div>
+    </div>
+
     <div class="allok hidden" id="no-alarm" data-testid="no-alarm">● 无报警，运行正常</div>
     <button class="btn wide hidden" id="btn-ack-all" data-testid="btn-ack-all">全部解除（已恢复项）</button>
     <div class="view" id="alarms" data-testid="alarms"></div>
@@ -117,8 +134,8 @@
         </div>
       </div>
       <div class="legend">
-        <button class="lg" data-testid="legend-tc1" data-series="tc1" aria-pressed="true">贴身水箱</button>
-        <button class="lg" data-testid="legend-tc2" data-series="tc2" aria-pressed="true">环境水箱</button>
+        <button class="lg" id="lg-tc1" data-testid="legend-tc1" data-series="tc1" aria-pressed="true">冷水箱</button>
+        <button class="lg" id="lg-tc2" data-testid="legend-tc2" data-series="tc2" aria-pressed="true">热水箱</button>
         <button class="lg" data-testid="legend-body" data-series="body" aria-pressed="true">体温</button>
       </div>
       <canvas id="chart" data-testid="chart" role="img" aria-label="温度曲线"></canvas>

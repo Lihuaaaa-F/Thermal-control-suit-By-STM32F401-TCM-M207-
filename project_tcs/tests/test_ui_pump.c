@@ -365,6 +365,7 @@ int main(void)
 
     /* ====== 横幅：TEC 在转、泵被强制关 ====== */
     in = in_up(1000u, 10u);
+    in.tank_hot = UI_TANK_BOOT_HOT;                       /* WP-ZONE：开机左冷右热——泵1 冷水泵、泵2 热水泵 */
     lv = ui_link_view(&in);
     pump_fill(&in, 0, 0, TCS_PUMP_MODE_OFF, TCS_PUMP_MODE_AUTO, 0);
     ui_banner_select(&in, &lv, &b);
@@ -372,16 +373,17 @@ int main(void)
     pump_fill(&in, 0, 0, TCS_PUMP_MODE_OFF, TCS_PUMP_MODE_AUTO, 0x01u);
     ui_banner_select(&in, &lv, &b);
     CHECK(b.kind == UI_BN_PUMP_WARN && b.red == 1, "banner: pump1 warning -> red pump banner");
-    STREQ(b.title, "贴身水泵被强制关闭", "banner: pump1 title names the pump");
-    STREQ(b.detail, "TEC 运行中 · 请打开水泵", "banner: detail says what to do");
+    STREQ(b.title, "冷水泵被强制关闭", "banner: pump1 title names the pump (WP-ZONE: after its cold tank)");
+    STREQ(b.detail, "TEC 运行或有阀开 · 请打开水泵", "banner: detail says what to do (WP-ZONE: a valve left open counts too)");
     CHECK(b.extra == 0, "banner: no other alarms -> extra 0");
     CHECK(b.tap == UI_BN_TAP_HINT, "banner: tapping gives a hint, never an ack (ack cannot clear it)");
     hint = ui_banner_tap_hint(&b);
-    CHECK(hint && strstr(hint, "水泵标签") && strstr(hint, "自动"), "banner: the hint points at the pump tab");
+    CHECK(hint && strstr(hint, "手动页") && strstr(hint, "自动") && !strstr(hint, "标签"),
+          "banner: the hint points at the manual page (WP-ZONE: the pump tab now lives there)");
     pump_fill(&in, 0, 0, TCS_PUMP_MODE_AUTO, TCS_PUMP_MODE_OFF, 0x02u);
     ui_banner_select(&in, &lv, &b);
     CHECK(b.kind == UI_BN_PUMP_WARN, "banner: pump2 warning alone also raises it");
-    STREQ(b.title, "环境水泵被强制关闭", "banner: pump2 title names the other pump");
+    STREQ(b.title, "热水泵被强制关闭", "banner: pump2 title names the other pump (WP-ZONE: after its hot tank)");
     pump_fill(&in, 0, 0, TCS_PUMP_MODE_OFF, TCS_PUMP_MODE_OFF, 0x03u);
     ui_banner_select(&in, &lv, &b);
     STREQ(b.title, "两路水泵被强制关闭", "banner: both pumps -> one banner for both");

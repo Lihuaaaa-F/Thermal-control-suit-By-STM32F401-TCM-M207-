@@ -53,6 +53,18 @@ int web_status_fill_json(const web_status_t *s, cJSON *root)
     ADDN("pump1_mode", s->pump1_mode);
     ADDN("pump2_mode", s->pump2_mode);
     ADDN("pump_warn",  s->pump_warn);
+    /* WP-ZONE：四个分区的体温（模拟值；与水温 / 体温同一口径取两位小数）、分区阀与分区标志（原值直发）。
+     * 目标温度是参数 0x0B..0x0E，走 reg / pv，不在这里。*/
+    {
+        cJSON *za = cJSON_AddArrayToObject(root, "zone");
+        int i;
+        if (!za) return -1;
+        for (i = 0; i < 4; i++) {
+            if (!cJSON_AddNumberToObject(za, "item", r2(s->zone[i]))) return -1;
+        }
+    }
+    ADDN("valve",   s->valve);
+    ADDN("zflags",  s->zflags);
     ADDN("mode",      s->mode ? 1 : 0);
     ADDN("state",     s->state);
     ADDN("alarm",     s->alarm);
@@ -88,6 +100,9 @@ int web_status_changed(const web_status_t *a, const web_status_t *b)
             a->pump1 != b->pump1 || a->pump2 != b->pump2 ||
             a->pump1_mode != b->pump1_mode || a->pump2_mode != b->pump2_mode ||
             a->pump_warn != b->pump_warn ||
+            r2(a->zone[0]) != r2(b->zone[0]) || r2(a->zone[1]) != r2(b->zone[1]) ||   /* WP-ZONE：分区体温（模拟值，只在人点 +/- 时变）*/
+            r2(a->zone[2]) != r2(b->zone[2]) || r2(a->zone[3]) != r2(b->zone[3]) ||
+            a->valve != b->valve || a->zflags != b->zflags ||
             a->mode != b->mode || a->state != b->state ||
             a->alarm != b->alarm || a->latch != b->latch || a->armed != b->armed ||
             a->m207 != b->m207 || a->body_ok != b->body_ok ||
@@ -101,12 +116,16 @@ int web_status_changed(const web_status_t *a, const web_status_t *b)
 /* ============ 事件日志 ============ */
 
 static web_log_t       s_ring[WEB_LOG_N];
+/* WP-ZONE：两路 TEC 上一次见到的方向（0 = 开机后还没出现过 / 1 制冷 / 2 制热），水箱 / 水泵 / 阀的名字据此取。
+ * 写它的可能是 WS 推送任务（diff_log）与 httpd 任务（网页命令日志）：都是单字节写同一个值，不需要锁。*/
+static uint8_t         s_tank_dir[2];
 static uint32_t        s_total;     /* 已写入总条数；环内下标 = 绝对序号 % WEB_LOG_N */
 
 void web_log_reset(void)
 {
     WEB_LOCK();
     memset(s_ring, 0, sizeof(s_ring));
+    s_tank_dir[0] = s_tank_dir[1] = 0;              /* WP-ZONE：开机（或模拟器复位）后回到"左冷右热"的默认 */
     s_total = 0;
     WEB_UNLOCK();
 }
@@ -198,6 +217,48 @@ static unsigned edge(uint32_t ts, char lvl, const char *ev_on, const char *msg_o
     return 0;
 }
 
+/* ====== WP-ZONE：水箱 / 水泵 / 阀的名字（见 web_status.h 的说明）====== */
+const char *web_tank_prefix(uint8_t tec_dir, int ch)
+{
+    uint8_t d;
+    if (ch != 1 && ch != 2) return "水";
+    d = (uint8_t)((ch == 1) ? (tec_dir & 0x0Fu) : ((tec_dir >> 4) & 0x0Fu));
+    if (d == 1u || d == 2u) s_tank_dir[ch - 1] = d;     /* 只有真的方向才更新；暂停 / 未知沿用上一次 */
+    d = s_tank_dir[ch - 1];
+    if (d == 0u) d = (ch == 1) ? 1u : 2u;               /* 开机默认：TEC1 冷水箱、TEC2 热水箱 */
+    return (d == 1u) ? "冷水" : "热水";
+}
+
+/* WP-ZONE：分区阀的实际输出沿（'i'，与 TEC / 泵的沿同粒度）。阀不一定由人开关——自动模式下由分区规则
+ * 开关、急停 / 超温的安全态全关，都是状态自己走的。一拍里几个阀一起变记成一条（"冷水阀2 开；热水阀1 关"）；
+ * 超过 3 个只列前 3 个再写"等 N 个"：日志一行只有 WEB_LOG_MSG_MAX 字节，宁可自己收短，不靠截断。
+ * 阀的叫法随它那一路的水箱：冷水箱那一泵的阀叫冷水阀，热水箱那一泵的叫热水阀。返回新增条数。*/
+static unsigned valve_edges(uint32_t ts, const web_status_t *prev, const web_status_t *now)
+{
+    char msg[WEB_LOG_MSG_MAX];
+    size_t used = 0;
+    int listed = 0, total = 0;
+    for (int p = 0; p < 2; p++) {
+        for (int z = 0; z < 4; z++) {
+            const int shift = p * 4 + z;
+            const int was = (prev->valve >> shift) & 1u, is = (now->valve >> shift) & 1u;
+            int len;
+            if (was == is) continue;
+            total++;
+            if (listed >= 3) continue;
+            len = snprintf(msg + used, sizeof(msg) - used, "%s%s阀%d %s", listed ? "；" : "",
+                           web_tank_prefix(now->tec_dir, p + 1), z + 1, is ? "开" : "关");
+            if (len > 0 && (size_t)len < sizeof(msg) - used) used += (size_t)len;
+            listed++;
+        }
+    }
+    if (!total) return 0;
+    if (total > listed) snprintf(msg + used, sizeof(msg) - used, " 等%d个", total);
+    web_log_add(ts, 'i', "valve", msg);
+    return 1;
+}
+
+
 unsigned web_status_diff_log(const web_status_t *prev, const web_status_t *now)
 {
     if (!prev || !now || prev->ts_ms == 0) return 0;
@@ -225,31 +286,47 @@ unsigned web_status_diff_log(const web_status_t *prev, const web_status_t *now)
     n += edge(ts, 'w', "screen_down",  "屏幕链路断开（主控继续独立运行）",
                    "screen_up",    "屏幕已连接",
               !prev->screen, !now->screen);     /* 1→0 记"断开"：入参取反 */
-    /* WP-PUMP：强关告警沿（'w'，与上面各故障沿同组）。模式切换（自动/强开/强关）不在这里记：
-     * 网页发的泵命令在命令处留痕（websocket.c 的"网页：泵1 强制关"），这里再记会一条动作两条日志；
-     * 屏幕发的泵命令与屏幕发的 TEC / 风扇命令同一口径——不另记意图，只记实际输出的沿。*/
-    n += edge(ts, 'w', "pump1_warn_on",  "贴身水泵强制关，但贴身 TEC 还在运行",
-                   "pump1_warn_off", "贴身水泵强关告警解除",
-              prev->pump_warn & 1u, now->pump_warn & 1u);
-    n += edge(ts, 'w', "pump2_warn_on",  "环境水泵强制关，但环境 TEC 还在运行",
-                   "pump2_warn_off", "环境水泵强关告警解除",
-              (prev->pump_warn >> 1) & 1u, (now->pump_warn >> 1) & 1u);
+    /* WP-PUMP / WP-ZONE：强关告警沿（'w'，与上面各故障沿同组）。模式切换（自动/强开/强关）不在这里记：
+     * 网页发的泵命令在命令处留痕（websocket.c 的"网页：冷水泵 强制关"），这里再记会一条动作两条日志；
+     * 屏幕发的泵命令与屏幕发的 TEC / 风扇命令同一口径——不另记意图，只记实际输出的沿。
+     * 告警的口径（WP-ZONE 起）：强制关，但对应 TEC 在运行**或这一路至少一个分区阀开着**。
+     * 水泵随水箱叫冷水泵 / 热水泵（名字跟各自 TEC 的方向走）。*/
+    for (int ch = 1; ch <= 2; ch++) {
+        char on[WEB_LOG_MSG_MAX], off[WEB_LOG_MSG_MAX];
+        snprintf(on, sizeof on, "%s泵强制关，但 TEC%d 在运行或阀开着",
+                 web_tank_prefix(now->tec_dir, ch), ch);
+        snprintf(off, sizeof off, "%s泵强关告警解除", web_tank_prefix(now->tec_dir, ch));
+        n += edge(ts, 'w', (ch == 1) ? "pump1_warn_on" : "pump2_warn_on", on,
+                        (ch == 1) ? "pump1_warn_off" : "pump2_warn_off", off,
+                  (prev->pump_warn >> (ch - 1)) & 1u, (now->pump_warn >> (ch - 1)) & 1u);
+    }
     if (prev->mode != now->mode) {
         web_log_add(ts, 'i', "mode", now->mode ? "切换到自动模式" : "切换到手动模式");
         n++;
     }
-    n += edge(ts, 'i', "tec1_on", "贴身水箱 TEC 开", "tec1_off", "贴身水箱 TEC 关",
-              prev->tec1, now->tec1);
-    n += edge(ts, 'i', "tec2_on", "环境水箱 TEC 开", "tec2_off", "环境水箱 TEC 关",
-              prev->tec2, now->tec2);
+    /* 两路 TEC 的输出沿：水箱随方向叫冷水箱 / 热水箱（WP-ZONE）。关的那一下方向多半已经回到"暂停"，
+     * 名字用的是上一次见到的方向（web_tank_prefix 记着）。*/
+    for (int ch = 1; ch <= 2; ch++) {
+        const int was = (ch == 1) ? prev->tec1 : prev->tec2, is = (ch == 1) ? now->tec1 : now->tec2;
+        char msg[40];
+        if (was == is) continue;
+        snprintf(msg, sizeof msg, "%s箱 TEC %s", web_tank_prefix(now->tec_dir, ch), is ? "开" : "关");
+        web_log_add(ts, 'i', is ? (ch == 1 ? "tec1_on" : "tec2_on") : (ch == 1 ? "tec1_off" : "tec2_off"), msg);
+        n++;
+    }
     n += edge(ts, 'i', "fan_on",  "风扇 开",          "fan_off",  "风扇 关",
               prev->fan, now->fan);
     /* WP-PUMP：泵的实际输出沿（'i'，与 TEC/风扇沿同粒度）。泵不一定由人开停——自动模式跟随
-     * TEC、安全态强制运行，都是状态自己走的，只有这里能如实记下"泵几时转/停"。*/
-    n += edge(ts, 'i', "pump1_on",  "贴身水泵 开",  "pump1_off", "贴身水泵 关",
-              prev->pump1, now->pump1);
-    n += edge(ts, 'i', "pump2_on",  "环境水泵 开",  "pump2_off", "环境水泵 关",
-              prev->pump2, now->pump2);
+     * TEC 或阀、安全态强制运行，都是状态自己走的，只有这里能如实记下"泵几时转/停"。名字随水箱。*/
+    for (int ch = 1; ch <= 2; ch++) {
+        const int was = (ch == 1) ? prev->pump1 : prev->pump2, is = (ch == 1) ? now->pump1 : now->pump2;
+        char msg[40];
+        if (was == is) continue;
+        snprintf(msg, sizeof msg, "%s泵 %s", web_tank_prefix(now->tec_dir, ch), is ? "开" : "关");
+        web_log_add(ts, 'i', is ? (ch == 1 ? "pump1_on" : "pump2_on") : (ch == 1 ? "pump1_off" : "pump2_off"), msg);
+        n++;
+    }
+    n += valve_edges(ts, prev, now);                 /* WP-ZONE：分区阀的输出沿 */
     return n;
 }
 

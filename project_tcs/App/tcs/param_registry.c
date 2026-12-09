@@ -26,9 +26,11 @@ tcs_state_t g_tcs = {
 /* ====== 参数表 v1（初值/[min,max]/step/flags 严格按任务书 §3.3 表）====== */
 static param_desc_t s_params[] = {
     /* id    key            name             unit   type            flags                                              min   max   step  value */
-    { 0x01, "tc1_set",      "贴身水箱设定温度", "°C", PARAM_TYPE_F32,
+    /* 2026-12-09（WP-ZONE）：水箱改叫冷水箱 / 热水箱（跟各自 TEC 的方向走，制冷 = 冷、制热 = 热）。
+     * 设定温度绑在实物上、不跟着冷热翻转，所以名字改称 "TECn 水箱设定温度"；id / key / 范围都不变。 */
+    { 0x01, "tc1_set",      "TEC1 水箱设定温度", "°C", PARAM_TYPE_F32,
       PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST|PF_M207,              5.0f, 45.0f, 0.1f, 25.0f, 0 },
-    { 0x02, "tc2_set",      "环境水箱设定温度", "°C", PARAM_TYPE_F32,
+    { 0x02, "tc2_set",      "TEC2 水箱设定温度", "°C", PARAM_TYPE_F32,
       PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST|PF_M207,              5.0f, 45.0f, 0.1f, 25.0f, 0 },
     { 0x03, "body_hot",     "体温过热阈值",     "°C", PARAM_TYPE_F32,
       PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      36.0f, 40.0f, 0.1f, 37.5f, 0 },
@@ -48,6 +50,17 @@ static param_desc_t s_params[] = {
       PF_RW|PF_SCREEN,                                        0.0f,  2.0f,  1.0f, 0.0f, 0 },
     { 0x0A, "tec2_manual",  "TEC2 手动输出",   "",   PARAM_TYPE_U8,
       PF_RW|PF_SCREEN,                                        0.0f,  2.0f,  1.0f, 0.0f, 0 },
+    /* ====== WP-ZONE（2026-12-09，老师新要求）：四个分区体温的目标温度。真值在 ESP32（同位置四行）；
+     * 自动模式按"分区实际体温 对 目标"开关冷热阀（实际 > 目标 + 1.5 开冷阀，实际 < 目标 − 1.0 开热阀）。
+     * 分区顺序：0x0B 腋下、0x0C 前胸、0x0D 后背、0x0E 手臂。====== */
+    { 0x0B, "zone1_tgt",    "腋下目标温度",     "°C", PARAM_TYPE_F32,
+      PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
+    { 0x0C, "zone2_tgt",    "前胸目标温度",     "°C", PARAM_TYPE_F32,
+      PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
+    { 0x0D, "zone3_tgt",    "后背目标温度",     "°C", PARAM_TYPE_F32,
+      PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
+    { 0x0E, "zone4_tgt",    "手臂目标温度",     "°C", PARAM_TYPE_F32,
+      PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
     /* ====== H10 映射全表（v1.2 §2.5；所有权矩阵=模块 EEPROM 唯一真值，本地不持久）======
      * flags：PF_RW|PF_WEB|PF_M207（无 PF_SCREEN=屏不显红线；无 PF_PERSIST=不落本地 EEPROM）。
      * 值域/默认按《现行M207协议_v1.md》字典；危险参数加 PF_DANGER（网页二次确认）。
@@ -158,6 +171,7 @@ _Static_assert(sizeof(s_params) / sizeof(s_params[0]) <= PARAM_CAPACITY,
 static const float s_defaults[PARAM_N_REGISTERED] = {
     25.0f, 25.0f, 37.5f, 36.5f, 0.2f, 0.0f, 40.0f, 0.0f,
     0.0f, 0.0f,                        /* m1：0x09 / 0x0A 手动输出，上电一律暂停 */
+    36.5f, 36.5f, 36.5f, 36.5f,        /* WP-ZONE：0x0B..0x0E 分区目标温度，默认 36.5 */
     0.4f, 40.0f, 0.1f, 30.0f, 15.0f, 1.0f, 0.0f, 5.0f, 9.0f, 100.0f, -20.0f,
     -10.0f, 120.0f, 8.0f, 1.0f, 0.01f,
     0.4f, 40.0f, 0.1f, 30.0f, 15.0f, 1.0f, 0.0f, 5.0f, 9.0f, 100.0f, -20.0f,

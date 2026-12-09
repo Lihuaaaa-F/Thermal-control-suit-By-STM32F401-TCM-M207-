@@ -153,8 +153,8 @@ def main():
     ):
         if needle not in mainc:
             fails.append("H743 Core/Src/main.c 缺：%s" % needle)
-    if "(TCS_PROTO_VER == 3u)" not in read(H7, "App", "tcs", "post.c"):
-        fails.append("屏端 POST 的 VER 自检项必须与 TCS_PROTO_VER 同步（== 3u）")
+    if "(TCS_PROTO_VER == 4u)" not in read(H7, "App", "tcs", "post.c"):
+        fails.append("屏端 POST 的 VER 自检项必须与 TCS_PROTO_VER 同步（== 4u）")
 
     # 7) S 线 i3（2026-11-26；P1-09 收口；协议 TCS_PROTO_VER 3）：0x20 末尾的 3 字节（命令意图 / 模块回显 /
     #    开关状态是否可信）从控制内核取、落进快照；屏端把它落进镜像，界面据 known 位把 M207 离线的那一路
@@ -238,7 +238,9 @@ def main():
     corec2 = read(CORE, "control.c")
     coreh2 = read(CORE, "control.h")
     for needle in (
-        "        if (body_stuck && stuck_src_injected(1u)) body_stuck = 0;",
+        # WP-ZONE（2026-12-10）：体温那一路的卡死判据停用（自动模式不再读真实体温），它的注入豁免一并退役；
+        # 水温两路的豁免留着（TC2 那一路原先漏钉，一起钉上）
+        "        if (tc2_stuck  && stuck_src_injected(2u)) tc2_stuck  = 0;",
         "        if (tc1_stuck  && stuck_src_injected(2u)) tc1_stuck  = 0;",
     ):
         if needle not in corec2:
@@ -319,11 +321,59 @@ def main():
         fails.append("project_tcs/tools/site/README.md 缺（i3）：真机脚本的规则没有写进现场工具页")
 
     # 14) S 线 i3（条目 5，M09-F-06）：布防语义写进规格；屏上"参数校验失败"横幅写清后果
-    spec = read(H7, os.pardir, "docs", "现行规格说明书_v1.2.md")
+    #     读的是现行正典（版本号最高的那一份；WP-ZONE 起为 v1.4——复制法，v1.2 的原文都在里面）
+    spec = read(H7, os.pardir, "docs", "现行规格说明书_v1.4.md")
     if "自动布防的第三个条件" not in spec or "不会自动布防" not in spec or "参数存储故障期间没有传感器保护" not in spec:
         fails.append("规格说明书缺（i3）：M09-F-06 的布防语义（镜像坏 / NVS 写失败 ⇒ 不自动布防、无传感器保护）")
     if "重新设定后恢复保护" not in h7uim:
         fails.append("H743 App/lvgl_ui/ui_model.c 缺（i3）：参数存储故障的横幅没有写清后果")
+
+    # 15) WP-ZONE（2026-12-10，老师新要求）：分区体温 / 阀接到快照、命令分发与控制台——这几处只在目标板上跑，
+    #     主机测不到，逐字核对。快照任务没取分区副本 = 屏上四个分区一直是 36.5 / 阀全关；
+    #     esp_on_cmd 不认返回值 1 = 到范围端点的那一下回成 BAD_ID（屏端按"未知命令"提示）。
+    snapc = read(ESP, "main", "tcs_snap.c")
+    for needle in ("control_zone_view(&c->zv);", "for (int i = 0; i < 4; i++) d->zone[i] = c->zv.temp_c[i];",
+                   "d->valve  = c->zv.valve;", "d->zflags = c->zv.zflags;",
+                   "if (now.zone[i] != s_last.zone[i]) mask |= TCS_D_ZONE;",
+                   "if (now.valve != s_last.valve || now.zflags != s_last.zflags) mask |= TCS_D_VALVE;",
+                   "uint8_t pl[48];", ".valve = cy.zv.valve, .zflags = cy.zv.zflags,"):
+        if needle not in snapc:
+            fails.append("esp32/main/tcs_snap.c 缺（WP-ZONE）：%s" % needle)
+    mainc = read(ESP, "main", "main.c")
+    _a = mainc.find("static void esp_on_cmd(")
+    _b = mainc.find("static void esp_on_setparam(")
+    oncmd = mainc[_a:_b] if (_a >= 0 and _b > _a) else ""     # 只看 esp_on_cmd 自己的函数体
+    if not oncmd:
+        fails.append("esp32/main/main.c 缺（WP-ZONE）：找不到 esp_on_cmd")
+    # 顺序也要对：先分发、-2 → BUSY、1 → CLAMP、其它非 0 → BAD_ID、0 → OK。
+    # "非 0" 那一支排在 cr == 1 之前 = CLAMP 不可达（端点那一下回成 BAD_ID）——2026-12-10 真出过，所以连顺序一起钉。
+    # CLAMP 支与 st = TCS_ACK_CLAMP; 之间隔着注释，三段各自计数、不跨行拼。
+    oncmd = oncmd.replace("\r\n", "\n")
+    if oncmd:
+        pos = []
+        for needle in ("int cr = control_apply_cmd_src(cmd, PARAM_SRC_TOUCH);",
+                       "if (cr == -2) {\n            st = TCS_ACK_BUSY;",
+                       "} else if (cr == 1) {", "st = TCS_ACK_CLAMP;",
+                       "} else if (cr != 0) {\n            st = TCS_ACK_BAD_ID;"):
+            if oncmd.count(needle) != 1:
+                fails.append("esp32/main/main.c 的 esp_on_cmd 缺或重复（WP-ZONE）：%r" % needle)
+            pos.append(oncmd.find(needle))
+        if all(p >= 0 for p in pos) and pos != sorted(pos):
+            fails.append("esp32/main/main.c 的 esp_on_cmd（WP-ZONE）：分支顺序必须是 分发 → -2 BUSY → 1 CLAMP → 其它非 0 BAD_ID")
+        if oncmd.count("cr != 0") != 1:
+            fails.append("esp32/main/main.c 的 esp_on_cmd（WP-ZONE）：cr != 0 的分支必须只有一个（多一个在前 = CLAMP 不可达）")
+    conc = read(ESP, "main", "tcs_console.c")
+    for needle in ('{ .command="zone", .help="分区模拟体温 / 目标 / 分区阀（只读）"',
+                   "static int cmd_zone(int argc, char **argv)", "control_zone_view(&zv);"):
+        if needle not in conc:
+            fails.append("esp32/main/tcs_console.c 缺（WP-ZONE）：%s" % needle)
+    # 写操作只能在台架：PROD / 交付档的帮助文本不得带写入口
+    if conc.count('zone set <1-4> <°C>') != 1 or conc.count("#if CONFIG_TCS_DIAG\n        { .command=\"zone\"") != 1:
+        fails.append("esp32/main/tcs_console.c（WP-ZONE）：zone 的写入口必须整体在 CONFIG_TCS_DIAG 里")
+    probec = read(ESP, "main", "r1e_probe.c")
+    if "zone1 38.1 -> COOL" not in probec or 'expect_state(CTRL_HEAT, "36.299 -> HEAT")' in probec:
+        fails.append("esp32/main/r1e_probe.c（WP-ZONE）：E-21 还按体温滞回向量判（自动模式已不读体温）")
+
 
     if fails:
         print("[m1gates] FAIL")

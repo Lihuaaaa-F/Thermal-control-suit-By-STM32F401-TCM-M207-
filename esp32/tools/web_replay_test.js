@@ -75,14 +75,42 @@ async function pageChecks(exp) {
 
   // B 总览数值 = 真机 st（回放里 st 有几条在循环，取到任意一条的值都算对）
   const v1 = txt('[data-testid="val-tc1"]'), v2 = txt('[data-testid="val-tc2"]');
-  T('B1 贴身水温 = 真机 st.tc1', !!v1 && exp.tc1.some((v) => v1.indexOf(v) === 0), v1 + ' ∈ ' + exp.tc1.join('/'));
-  T('B2 环境水温 = 真机 st.tc2', !!v2 && exp.tc2.some((v) => v2.indexOf(v) === 0), v2 + ' ∈ ' + exp.tc2.join('/'));
+  T('B1 TEC1 水箱水温 = 真机 st.tc1', !!v1 && exp.tc1.some((v) => v1.indexOf(v) === 0), v1 + ' ∈ ' + exp.tc1.join('/'));
+  T('B2 TEC2 水箱水温 = 真机 st.tc2', !!v2 && exp.tc2.some((v) => v2.indexOf(v) === 0), v2 + ' ∈ ' + exp.tc2.join('/'));
   T('B3 体温探头失联时显示的是状态文字而不是 0.00', /失联|未接|断线|未知|—/.test(txt('[data-testid="val-body"]') || ''),
     txt('[data-testid="val-body"]'));
   T('B4 设定值来自真机 st（tc1_set / tc2_set）',
     (txt('[data-testid="sub-tc1"]') || '').indexOf(String(exp.stValues[0].tc1_set)) >= 0 &&
     (txt('[data-testid="sub-tc2"]') || '').indexOf(String(exp.stValues[0].tc2_set)) >= 0,
     txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]'));
+
+  // Z WP-ZONE 分区面板。转储来自 WP-ZONE 之前的固件时 st 里没有 zone：整段写明"跳过"，不假装通过。
+  if (st.zone === undefined) {
+    T('Z0 转储的 st 没有 zone（WP-ZONE 之前的固件）：分区面板检查跳过', true);
+  } else {
+    const zs = qa('#zones .zone-row'), zv = qa('#zones .zbig').map((e) => e.textContent);
+    T('Z1 分区面板有 4 行（腋下 / 前胸 / 后背 / 手臂）', zs.length === 4 &&
+      zs.map((r) => r.querySelector('.zone-name').textContent).join() === '腋下,前胸,后背,手臂', zs.length);
+    T('Z2 分区体温 = 真机 st.zone（回放里循环，取到任意一帧的值都算对）',
+      zv.length === 4 && zv.every((v, i) => exp.stValues.some((s) => v === Number(s.zone[i]).toFixed(1))), zv.join('/'));
+    const vb = qa('#zones .valve');
+    T('Z3 阀的高亮 = 真机 st.valve（bit0-3 = 1 号泵分区 1..4、bit4-7 = 2 号泵分区 1..4）',
+      vb.length === 8 && vb.every((b, k) => exp.stValues.some((s) =>
+        (((Number(s.valve) >> k) & 1) === 1) === (b.getAttribute('aria-pressed') === 'true'))),
+      vb.map((b) => b.getAttribute('aria-pressed') === 'true' ? 1 : 0).join(''));
+    // 水箱的名字跟各自 TEC 的方向走：按 st 的先后顺序记最后一次真方向，没出现过方向时左冷右热
+    const dir = [1, 2];
+    exp.stValues.forEach((s) => {
+      const d = Number(s.tec_dir) || 0, d1 = d & 0x0F, d2 = (d >> 4) & 0x0F;
+      if (d1 === 1 || d1 === 2) dir[0] = d1;
+      if (d2 === 1 || d2 === 2) dir[1] = d2;
+    });
+    const nm = (ch) => (dir[ch - 1] === 2 ? '热水' : '冷水');
+    T('Z4 水箱 / 水泵的名字跟各自 TEC 的方向走', txt('[data-testid="name-tc1"]') === nm(1) + '箱' &&
+      txt('[data-testid="name-tc2"]') === nm(2) + '箱' && txt('[data-testid="name-pump1"]') === nm(1) + '泵' &&
+      txt('[data-testid="name-pump2"]') === nm(2) + '泵',
+      [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="name-pump1"]'), txt('[data-testid="name-pump2"]')].join('/'));
+  }
 
   // D 参数页
   await tab('params');

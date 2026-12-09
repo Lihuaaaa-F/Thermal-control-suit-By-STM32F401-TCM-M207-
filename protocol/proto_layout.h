@@ -23,8 +23,8 @@ TCS_LAYOUT_ASSERT("sizeof status",     sizeof(tcs_status_pl_t) == 28);
 TCS_LAYOUT_ASSERT("sizeof param",      sizeof(tcs_param_pl_t) == 8);
 TCS_LAYOUT_ASSERT("sizeof reg_entry",  sizeof(tcs_reg_entry_t) == 100);
 TCS_LAYOUT_ASSERT("sizeof ack",        sizeof(tcs_ack_pl_t) == 8);
-TCS_LAYOUT_ASSERT("sizeof snap",       sizeof(tcs_snap_pl_t) == 60);   /* i3：56 → 60（末尾 3B + 1B 填充）*/
-TCS_LAYOUT_ASSERT("sizeof delta_src",  sizeof(tcs_delta_src_t) == 28);
+TCS_LAYOUT_ASSERT("sizeof snap",       sizeof(tcs_snap_pl_t) == 80);   /* i3：56 → 60（末尾 3B + 1B 填充）；WP-ZONE：60 → 80（末尾 18B + 2B 填充）*/
+TCS_LAYOUT_ASSERT("sizeof delta_src",  sizeof(tcs_delta_src_t) == 48); /* WP-ZONE：28 → 48 */
 
 /* 关键字段偏移*/
 TCS_LAYOUT_ASSERT("off snap.ver",      offsetof(tcs_snap_pl_t, ver) == 0);
@@ -46,6 +46,14 @@ TCS_LAYOUT_ASSERT("off snap.tec2_i",  offsetof(tcs_snap_pl_t, tec2_i) == 52);
 TCS_LAYOUT_ASSERT("off snap.tec_cmd",  offsetof(tcs_snap_pl_t, tec_cmd) == 54);
 TCS_LAYOUT_ASSERT("off snap.tec_act",  offsetof(tcs_snap_pl_t, tec_act) == 55);
 TCS_LAYOUT_ASSERT("off snap.tec_known", offsetof(tcs_snap_pl_t, tec_known) == 56);
+/* WP-ZONE（2026-12-09）追加的字段：线上顺序 zone[0..3](52..67) valve(68) zflags(69)；
+ * float 数组要对齐到 4，结构体里接在 60 的填充之后（手工逐字节编码，不经结构体内存上线路）*/
+TCS_LAYOUT_ASSERT("off snap.zone",     offsetof(tcs_snap_pl_t, zone) == 60);
+TCS_LAYOUT_ASSERT("off snap.valve",    offsetof(tcs_snap_pl_t, valve) == 76);
+TCS_LAYOUT_ASSERT("off snap.zflags",   offsetof(tcs_snap_pl_t, zflags) == 77);
+TCS_LAYOUT_ASSERT("off delta.zone",    offsetof(tcs_delta_src_t, zone) == 28);
+TCS_LAYOUT_ASSERT("off delta.valve",   offsetof(tcs_delta_src_t, valve) == 44);
+TCS_LAYOUT_ASSERT("off delta.zflags",  offsetof(tcs_delta_src_t, zflags) == 45);
 TCS_LAYOUT_ASSERT("off delta.tec_dir", offsetof(tcs_delta_src_t, tec_dir) == 18);
 TCS_LAYOUT_ASSERT("off delta.pump",    offsetof(tcs_delta_src_t, pump) == 19);
 TCS_LAYOUT_ASSERT("off delta.tec1_v",  offsetof(tcs_delta_src_t, tec1_v) == 20);
@@ -54,10 +62,10 @@ TCS_LAYOUT_ASSERT("off reg.id",        offsetof(tcs_reg_entry_t, id) == 2);
 TCS_LAYOUT_ASSERT("off reg.key",       offsetof(tcs_reg_entry_t, key) == 20);
 
 /* 线长与版本（改这里等于改协议，必须双端同 commit）*/
-TCS_LAYOUT_ASSERT("TCS_PROTO_VER",     TCS_PROTO_VER == 3);       /* i3（S 线）：2 → 3；此前 m1"模式"页 1 → 2 */
+TCS_LAYOUT_ASSERT("TCS_PROTO_VER",     TCS_PROTO_VER == 4);       /* WP-ZONE：3 → 4；i3（S 线）：2 → 3；此前 m1"模式"页 1 → 2 */
 TCS_LAYOUT_ASSERT("TCS_STATUS_PL_LEN", TCS_STATUS_PL_LEN == 19);
 TCS_LAYOUT_ASSERT("TCS_PARAM_PL_LEN",  TCS_PARAM_PL_LEN == 7);
 TCS_LAYOUT_ASSERT("TCS_ACK_PL_LEN",    TCS_ACK_PL_LEN == 7);
-TCS_LAYOUT_ASSERT("TCS_SNAP_PL_LEN",   TCS_SNAP_PL_LEN == 52);    /* i3（S 线）：49 → 52；此前 m1"模式"页 40 → 49 */
+TCS_LAYOUT_ASSERT("TCS_SNAP_PL_LEN",   TCS_SNAP_PL_LEN == 70);    /* WP-ZONE：52 → 70；i3（S 线）：49 → 52；此前 m1"模式"页 40 → 49 */
 
 #endif /* TCS_PROTO_LAYOUT_H */

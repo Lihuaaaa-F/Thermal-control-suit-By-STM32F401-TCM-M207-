@@ -333,6 +333,29 @@ int control_pump_set(uint8_t ch, uint8_t mode)
     return 0;
 }
 
+/* ====== WP-ZONE（2026-12-09）：分区体温 / 分区阀 ====== */
+
+int control_zone_step(uint8_t zone, int up)
+{
+    if (zone >= 4u || !s_cmd_hook) return -1;
+    s_cmd_hook(tcs_cmd_zone_step((int)zone, up));
+    return 0;
+}
+
+int control_valve_toggle(uint8_t pump, uint8_t zone)
+{
+    if ((pump != 1u && pump != 2u) || zone >= 4u || !s_cmd_hook) return -1;
+    s_cmd_hook(tcs_cmd_valve_toggle((int)pump, (int)zone));
+    return 0;
+}
+
+int control_zone_reset(void)
+{
+    if (!s_cmd_hook) return -1;
+    s_cmd_hook(TCS_CMD_ZONE_RESET);
+    return 0;
+}
+
 void control_on_mode_change(uint8_t m)
 {
     (void)m;   /* 手动进出不强制改输出；自动评估在下一拍 control_poll 接管 */

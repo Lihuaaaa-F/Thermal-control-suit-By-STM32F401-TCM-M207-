@@ -59,6 +59,9 @@ run tmp117pure tests/test_tmp117_pure.c    components/tcs_tmp117/tmp117_pure.c
 run fanpure   tests/test_fan_pure.c
 # WP-PUMP（2026-12-07 用户裁决）：水泵三态策略（纯逻辑）——优先级、延停 30s、强关告警、TTL 之外的模式切换
 run pumppure  tests/test_pump_pure.c       components/tcs_core/pump_policy.c
+# WP-ZONE（2026-12-10，老师新要求）：分区体温（模拟值）与分区阀的纯逻辑（头文件 inline）——加减与端点、
+# 阀切换、自动规则（> 目标 + 1.5 / < 目标 − 1.0 / 中间保持）、目标换算。接线用例在 control / ctlmanual
+run zonepure  tests/test_zone_sim.c
 # S-G e2：TMP117 采样内核（tmp117_core.c）逐拍主机用例——假器件记录每一次寄存器读写
 run tmp117core tests/test_tmp117_core.c components/tcs_tmp117/tmp117_core.c components/tcs_tmp117/tmp117_pure.c components/tcs_core/control.c components/tcs_core/pump_policy.c components/tcs_core/control_manual.c components/tcs_core/param_registry.c components/tcs_core/post_pure.c components/tcs_link/proto.c
 # 同一套用例按注入构建（CONFIG_TCS_SIM=y）再编一遍：注入实现体在交付档不编入，

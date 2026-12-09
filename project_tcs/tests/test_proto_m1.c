@@ -21,19 +21,19 @@ int main(void)
 {
     tcs_snap_pl_t s, d;
     tcs_delta_src_t e;
-    uint8_t buf[64], db[40];
+    uint8_t buf[80], db[64];
     uint16_t emask = 0;
     size_t n, dn;
 
-    CHECK(TCS_PROTO_VER == 3, "proto ver 3 (i3: 2 -> 3)");
-    CHECK(TCS_SNAP_PL_LEN == 52, "snap len 52 (i3: 49 -> 52)");
+    CHECK(TCS_PROTO_VER == 4, "proto ver 4 (WP-ZONE: 3 -> 4; i3: 2 -> 3)");
+    CHECK(TCS_SNAP_PL_LEN == 70, "snap len 70 (WP-ZONE: 52 -> 70; i3: 49 -> 52)");
     CHECK(TCS_D_TEC_DIR == 0x0100 && TCS_D_ELEC == 0x0200, "delta mask bits in the high byte");
     CHECK(TCS_ELEC_V_UNKNOWN == (int16_t)0x8000 && TCS_ELEC_I_UNKNOWN == 0xFFFF, "unknown sentinels");
     CHECK(TCS_TEC_DIR_PAUSE == 0 && TCS_TEC_DIR_COOL == 1 && TCS_TEC_DIR_HEAT == 2 && TCS_TEC_DIR_EXT == 3,
           "output direction codes");
 
     memset(&s, 0, sizeof s);
-    s.ver = 3; s.seq = 0x11223344; s.ms = 0x00AABBCC;
+    s.ver = 4; s.seq = 0x11223344; s.ms = 0x00AABBCC;
     s.tc1_act = 22.5f; s.tc2_act = 23.5f; s.body = 36.8f; s.tc1_set = 25.0f; s.tc2_set = 30.0f;
     s.tec2 = 1; s.fan = 1; s.alarm = 0x0003; s.online = 0x03; s.fresh_ms = 1234; s.badge = 1;
     s.tec_dir = tcs_tec_dir_pack(TCS_TEC_DIR_COOL, TCS_TEC_DIR_HEAT);
@@ -41,8 +41,8 @@ int main(void)
     s.tec2_v = TCS_ELEC_V_UNKNOWN; s.tec2_i = TCS_ELEC_I_UNKNOWN;
     s.tec_cmd = 0x02; s.tec_act = 0x01; s.tec_known = 0x02;   /* i3：命令 TC2 开；回显 TC1 开；只有 TC2 可信 */
     n = tcs_pl_snapshot(buf, sizeof buf, &s);
-    CHECK(n == 52, "snap len 52");
-    CHECK(buf[0] == 3 && buf[1] == 0x44 && buf[2] == 0x33 && buf[3] == 0x22 && buf[4] == 0x11, "snap ver / seq");
+    CHECK(n == 70, "snap len 70");
+    CHECK(buf[0] == 4 && buf[1] == 0x44 && buf[2] == 0x33 && buf[3] == 0x22 && buf[4] == 0x11, "snap ver / seq");
     CHECK(buf[38] == 1 && buf[39] == 0, "snap badge / rfu (offsets unchanged)");
     CHECK(buf[40] == 0x21, "snap tec_dir@40");
     CHECK(buf[41] == 0xC9 && buf[42] == 0xFC, "snap tec1_v@41 = -823");
@@ -53,7 +53,7 @@ int main(void)
 
     memset(&d, 0xAA, sizeof d);
     CHECK(tcs_scan_snapshot(buf, n, &d) == 0, "snap decode ok");
-    CHECK(d.ver == 3 && d.seq == 0x11223344 && d.ms == 0x00AABBCC, "snap decode ver/seq/ms");
+    CHECK(d.ver == 4 && d.seq == 0x11223344 && d.ms == 0x00AABBCC, "snap decode ver/seq/ms");
     CHECK(d.tec_cmd == 0x02 && d.tec_act == 0x01 && d.tec_known == 0x02, "snap (i3) decode tail");
     CHECK(d.tec_dir == 0x21 && d.tec1_v == -823 && d.tec1_i == 310
           && d.tec2_v == TCS_ELEC_V_UNKNOWN && d.tec2_i == TCS_ELEC_I_UNKNOWN, "snap decode tail");
@@ -64,6 +64,7 @@ int main(void)
     CHECK(tcs_scan_snapshot(buf, 48, &d) == -1, "48B snapshot rejected");
     CHECK(tcs_scan_snapshot(buf, 49, &d) == -1, "49B (ver-2 length) snapshot rejected under ver 3");
     CHECK(tcs_scan_snapshot(buf, 51, &d) == -1, "51B snapshot rejected");
+    CHECK(tcs_scan_snapshot(buf, 69, &d) == -1, "69B (ver-3 length) snapshot rejected under ver 4");
     CHECK(tcs_tec_known_ch(0x02, 1) == 0 && tcs_tec_known_ch(0x02, 2) == 1
           && tcs_tec_known_ch(0x03, 1) == 1 && tcs_tec_known_ch(0x00, 2) == 0,
           "tec_known per channel (bit0 = TEC1, bit1 = TEC2)");
@@ -142,7 +143,7 @@ int main(void)
         CHECK(tcs_pump_byte(1, 1, TCS_PUMP_MODE_ON, TCS_PUMP_MODE_OFF, 0x01u) == 0x67u, "pump byte pack 0x67");
         s.pump = pb;
         n = tcs_pl_snapshot(buf, sizeof buf, &s);
-        CHECK(n == 52 && buf[39] == 0x99u, "snap pump@39");
+        CHECK(n == 70 && buf[39] == 0x99u, "snap pump@39");
         memset(&d, 0, sizeof d);
         CHECK(tcs_scan_snapshot(buf, n, &d) == 0 && d.pump == 0x99u, "snap pump roundtrip");
         memset(&e, 0, sizeof e);
@@ -161,6 +162,63 @@ int main(void)
         CHECK(pm.raw == 0 && pm.on1 == 0 && pm.on2 == 0
               && pm.mode1 == TCS_PUMP_MODE_AUTO && pm.mode2 == TCS_PUMP_MODE_AUTO && pm.warn == 0,
               "mirror: zero byte = both off, both auto, no warn");
+    }
+
+    /* WP-ZONE（2026-12-09，老师新要求）：分区体温（模拟值）+ 阀状态 + 分区标志（0x20 末尾 18 字节）
+     * + 0x21 的 bit11 / bit12 + 屏端镜像 tcs_link_zone_set_* + 阀字节的取用 + 命令码的合成。*/
+    {
+        tcs_link_zone_t zm;
+        const float zt[4] = { 36.5f, 38.1f, 35.4f, 42.0f };
+        int i;
+        CHECK(TCS_D_ZONE == 0x0800 && TCS_D_VALVE == 0x1000, "delta mask bit11 / bit12 = zone / valve");
+        CHECK(TCS_CMD_ZONE1_DOWN == 20 && TCS_CMD_ZONE4_UP == 27 && TCS_CMD_V1_TOGGLE == 28
+              && TCS_CMD_V8_TOGGLE == 35 && TCS_CMD_ZONE_RESET == 36, "zone cmd codes 20..36");
+        CHECK(tcs_cmd_zone_step(0, 0) == 20 && tcs_cmd_zone_step(3, 1) == 27, "cmd: zone step code");
+        CHECK(tcs_cmd_valve_toggle(1, 0) == 28 && tcs_cmd_valve_toggle(1, 3) == 31
+              && tcs_cmd_valve_toggle(2, 0) == 32 && tcs_cmd_valve_toggle(2, 3) == 35, "cmd: valve toggle code");
+        CHECK(tcs_cmd_is_zone(20) && tcs_cmd_is_zone(36) && !tcs_cmd_is_zone(19) && !tcs_cmd_is_zone(37),
+              "cmd: zone range is 20..36");
+        for (i = 0; i < 4; i++) s.zone[i] = zt[i];
+        s.valve = 0x81u; s.zflags = TCS_ZFLAG_SIM;
+        n = tcs_pl_snapshot(buf, sizeof buf, &s);
+        CHECK(n == 70 && TCS_SNAP_PL_LEN == 70, "snap (v4) len 70");
+        CHECK(buf[52] == 0x00 && buf[53] == 0x00 && buf[54] == 0x12 && buf[55] == 0x42, "snap zone[0]@52 = 36.5f LE");
+        CHECK(buf[68] == 0x81u && buf[69] == 0x01u, "snap valve@68 / zflags@69");
+        memset(&d, 0, sizeof d);
+        CHECK(tcs_scan_snapshot(buf, n, &d) == 0, "snap (v4) decode ok");
+        CHECK(d.ver == 4 && d.valve == 0x81u && d.zflags == TCS_ZFLAG_SIM, "snap (v4) decode valve / flags");
+        CHECK(d.zone[0] > 36.49f && d.zone[0] < 36.51f && d.zone[1] > 38.09f && d.zone[1] < 38.11f
+              && d.zone[2] > 35.39f && d.zone[2] < 35.41f && d.zone[3] > 41.99f && d.zone[3] < 42.01f,
+              "snap (v4) decode zone temps");
+        /* 增量：字段排在 bit10 的泵字节之后——先是 16 字节分区体温，再是阀 + 标志 */
+        memset(&e, 0, sizeof e);
+        for (i = 0; i < 4; i++) e.zone[i] = zt[i];
+        e.valve = 0x18u; e.zflags = TCS_ZFLAG_SIM;
+        dn = tcs_pl_delta(db, sizeof db, (uint16_t)(TCS_D_PUMP | TCS_D_ZONE | TCS_D_VALVE), &e);
+        CHECK(dn == 21 && db[0] == 0x00 && db[1] == 0x1Cu, "delta pump+zone+valve = 21B, mask 0x1C00");
+        CHECK(db[3] == 0x00 && db[4] == 0x00 && db[5] == 0x12 && db[6] == 0x42
+              && db[19] == 0x18u && db[20] == 0x01u, "delta zone floats after the pump byte; valve / flags last");
+        memset(&e, 0, sizeof e);
+        CHECK(tcs_scan_delta(db, dn, &e, &emask) == 0 && emask == 0x1C00u && e.valve == 0x18u
+              && e.zflags == TCS_ZFLAG_SIM && e.zone[3] > 41.99f && e.zone[3] < 42.01f, "delta zone+valve decode");
+        CHECK(tcs_scan_delta(db, 20, &e, &emask) == -1, "delta truncated valve flags rejected");
+        CHECK(tcs_scan_delta(db, 5, &e, &emask) == -1, "delta truncated zone floats rejected");
+        /* 屏端镜像 */
+        memset(&zm, 0xAA, sizeof zm);
+        tcs_link_zone_set_temp(&zm, zt);
+        tcs_link_zone_set_valve(&zm, 0x81u, TCS_ZFLAG_SIM);
+        CHECK(zm.t[1] > 38.09f && zm.t[1] < 38.11f && zm.valve == 0x81u && zm.flags == TCS_ZFLAG_SIM,
+              "mirror: tcs_link_zone_set_*");
+        tcs_link_zone_set_valve(&zm, 0x00u, 0);
+        CHECK(zm.t[0] > 36.49f && zm.t[0] < 36.51f && zm.valve == 0, "mirror: valve update keeps the temps");
+        /* 阀字节：泵1 低 4 位、泵2 高 4 位 */
+        CHECK(tcs_valve_get(0x81u, 1, 0) == 1 && tcs_valve_get(0x81u, 1, 1) == 0
+              && tcs_valve_get(0x81u, 2, 3) == 1 && tcs_valve_get(0x81u, 2, 0) == 0,
+              "valve_get: pump1 low nibble, pump2 high nibble");
+        CHECK(tcs_valve_set(0x00u, 1, 2, 1) == 0x04u && tcs_valve_set(0x04u, 2, 2, 1) == 0x44u
+              && tcs_valve_set(0x44u, 1, 2, 0) == 0x40u, "valve_set: one bit at a time");
+        CHECK(tcs_valve_any(0x40u, 2) && !tcs_valve_any(0x40u, 1) && tcs_valve_any(0x01u, 1)
+              && !tcs_valve_any(0x00u, 1) && !tcs_valve_any(0x00u, 2), "valve_any per pump");
     }
 
     printf("test_proto_m1: PASS=%d FAIL=%d\n", g_pass, g_fail);

@@ -14,6 +14,7 @@
 #include "lv_port_indev.h"
 #include "tcs_lvgl.h"
 #include "ft5446.h"
+#include "ui_layout.h"      /* UI_REPEAT_FIRST_MS / UI_REPEAT_MS：长按连调的节拍 */
 
 volatile uint32_t g_indev_pressed_reads;
 
@@ -74,4 +75,8 @@ void lv_port_indev_init(void)
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(indev, touch_read_cb);
     lv_indev_set_display(indev, lv_display_get_default());
+    /* WP-ZONE（2026-12-09）：长按连调的节拍（ui_common.h 的 ui_button_repeat）。长按判定仍是 LVGL 默认的 400ms，
+     * 连发间隔按《UI 规范》写成 UI_REPEAT_MS（150ms；LVGL 默认 100ms）——这两个常量此前全仓没有调用者。*/
+    lv_indev_set_long_press_time(indev, (uint16_t)UI_REPEAT_FIRST_MS);
+    lv_indev_set_long_press_repeat_time(indev, (uint16_t)UI_REPEAT_MS);
 }

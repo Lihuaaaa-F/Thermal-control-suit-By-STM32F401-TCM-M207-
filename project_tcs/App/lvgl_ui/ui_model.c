@@ -174,16 +174,21 @@ void ui_banner_select(const ui_in_t *in, const ui_link_view_t *lv, ui_banner_t *
                    "已停止加热 · 降下来后点击解除", (uint8_t)(alarm_count(a) - 1u));
         return;
     }
-    /* WP-PUMP（2026-12-07）：TEC 在转、水泵却被强制关（主控 pump_policy 判定，经快照的 pump 字节带来）。
+    /* WP-PUMP（2026-12-07）：TEC 在转、水泵却被强制关（主控 pump_policy 判定，经快照的 pump 字节带来）；
+     * WP-ZONE 起这一路有阀开着也算。
      * 它不是报警位——"确认"清不掉它，把水泵切回自动 / 打开（或 TEC 停下）才消失：所以只给提示、不发确认。
      * 排在急停 / 超温之后：那两位在的时候两泵本来就是强制开的，不会与它同时出现；
      * 排在会自己好的通信类之前：水泵停着而 TEC 在转是眼下就要处理的事。*/
     if (in->pump_warn & 0x03u) {
         uint8_t w = (uint8_t)(in->pump_warn & 0x03u);
-        const char *who = (w == 0x03u) ? "两路水泵被强制关闭"
-                       : (w & 0x01u) ? "贴身水泵被强制关闭" : "环境水泵被强制关闭";
+        char who[40];
+        /* WP-ZONE：泵随水箱叫冷水泵 / 热水箱（ui_pump_name），不再写"贴身 / 环境" */
+        if (w == 0x03u)
+            snprintf(who, sizeof who, "两路水泵被强制关闭");
+        else
+            snprintf(who, sizeof who, "%s被强制关闭", ui_pump_name(in->tank_hot, (w & 0x02u) ? 1 : 0));
         set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_HINT, who,
-                   "TEC 运行中 · 请打开水泵", alarm_count(a));
+                   "TEC 运行或有阀开 · 请打开水泵", alarm_count(a));
         return;
     }
     /* S 线 i3（P1-12 的另一半）：主控有后台服务没能启动（ALM_SERVICE）。这一位确认不掉——要断电重启，
@@ -237,7 +242,7 @@ const char *ui_banner_tap_hint(const ui_banner_t *b)
             if (b->kind == UI_BN_ESTOP_PENDING) return "主控确认执行后才能解除";
             if (b->kind == UI_BN_SERVICE)       return "功能没能恢复，请断电重启";
             if (b->kind == UI_BN_VER_MISMATCH)  return "屏只能经探针烧录，请先烧屏";   /* S 线 i3，条目 11 */   /* S 线 i3；字库覆盖率门禁限定了用字 */
-            if (b->kind == UI_BN_PUMP_WARN)     return "到模式页的水泵标签，把水泵切回自动或打开";   /* WP-PUMP：确认清不掉它 */
+            if (b->kind == UI_BN_PUMP_WARN)     return "到手动页把水泵切回自动或打开";   /* WP-PUMP：确认清不掉它；WP-ZONE：水泵标签页已并进手动页 */
             return "接好后会自动恢复，不需要点确认";
         default:              return NULL;
     }
@@ -314,6 +319,8 @@ void ui_home_state(const ui_in_t *in, const ui_link_view_t *lv, ui_home_t *out)
     /* 急停键：只要屏端记下了急停（哪怕主控断了、还没送到）就是灰的——再点也不会有别的
      * 动作（意图已在，链路恢复后自动重发），红键反而像"还没急停"。*/
     out->estop = in->estop_local ? 1u : 0u;
+    /* WP-ZONE：水箱名字的记忆原样带过来——主控不在时沿用上一次的名字（下面直接 return 之前先记）*/
+    out->tank_hot = in->tank_hot;
     /* 主控不在时，执行器/模式都是陈旧值：保持 0，屏幕按"未知"画，不做乐观显示 */
     if (lv->link != UI_LINK_UP) return;
     out->mode = in->mode ? 1u : 0u;
@@ -343,6 +350,7 @@ uint32_t ui_home_diff(const ui_home_t *was, const ui_home_t *now)
     if (was->tec_known != now->tec_known) m |= UI_H_TECK;
     if (was->pump1 != now->pump1 || was->pump2 != now->pump2 ||
         was->pump_warn != now->pump_warn) m |= UI_H_PUMP;
+    if (was->tank_hot != now->tank_hot) m |= UI_H_NAME;       /* WP-ZONE：冷 / 热名字翻转 */
     return m;
 }
 
@@ -636,5 +644,147 @@ ui_mode_cmd_result_t ui_pump_cmd_poll(ui_pump_cmd_t *c, const ui_in_t *in, uint8
     /* 来了新快照、设置还是没变：按主控当前状态说原因（主控的拒绝码不透传到屏端）*/
     c->waiting = 0;
     if (in->alarm & UI_SAFE_ALARMS) return UI_MC_SAFE;
+    return UI_MC_REJECTED;
+}
+
+/* ====== WP-ZONE（2026-12-09，老师新要求）：水箱 / 水泵的名字，分区体温与分区阀 ====== */
+
+uint8_t ui_tank_remember(uint8_t hot, ui_tec_dir_t dir1, ui_tec_dir_t dir2)
+{
+    uint8_t h = (uint8_t)(hot & 0x03u);
+    /* 只有"确实是冷 / 确实是热"才改名字：暂停、未知、开着但不是模式页设的方向，都沿用上一次的 */
+    if (dir1 == UI_TD_COOL) h = (uint8_t)(h & (uint8_t)~0x01u);
+    if (dir1 == UI_TD_HEAT) h = (uint8_t)(h | 0x01u);
+    if (dir2 == UI_TD_COOL) h = (uint8_t)(h & (uint8_t)~0x02u);
+    if (dir2 == UI_TD_HEAT) h = (uint8_t)(h | 0x02u);
+    return h;
+}
+
+const char *ui_tank_name(uint8_t hot, int ch)
+{
+    uint8_t is_hot = (uint8_t)((ch ? (hot >> 1) : hot) & 0x01u);
+    return is_hot ? "热水箱" : "冷水箱";
+}
+
+const char *ui_pump_name(uint8_t hot, int ch)
+{
+    uint8_t is_hot = (uint8_t)((ch ? (hot >> 1) : hot) & 0x01u);
+    return is_hot ? "热水泵" : "冷水泵";
+}
+
+void ui_zone_state(const ui_in_t *in, const ui_link_view_t *lv, ui_zone_state_t *out)
+{
+    int p, z;
+    memset(out, 0, sizeof *out);
+    out->link = lv->link;
+    /* 主控不在：阀与目标都是断开那一刻的旧值——一律"未知 / 不可点"，不抢先也不假装实时 */
+    if (out->link != UI_LINK_UP) return;
+    out->trip = (uint8_t)((in->alarm & UI_PUMP_TRIP_ALARMS) != 0);
+    for (p = 0; p < 2; p++)
+        for (z = 0; z < 4; z++)
+            out->valve[p][z] = (uint8_t)((in->valve >> (p * 4 + z)) & 1u);
+    /* 自动温控模式：阀归主控的分区规则管（主控拒绝手动切阀）→ 阀键点了不发帧。手动页才画阀键，但这一拍主控
+     * 可能刚被切到自动（网页 / 另一端切的、页面还没重建）——点击前那一问以点击时的快照为准 */
+    out->auto_mode = (uint8_t)(in->mode != 0);
+    for (z = 0; z < 4; z++) out->target[z] = in->zone_tgt[z];
+}
+
+uint32_t ui_zone_diff(const ui_zone_state_t *was, const ui_zone_state_t *now)
+{
+    uint32_t m = 0;
+    if (was->link != now->link) m |= UI_Z_LINK;
+    if (was->trip != now->trip) m |= UI_Z_TRIP;
+    if (was->auto_mode != now->auto_mode) m |= UI_Z_AUTO;
+    /* 逐位比（不用 memcmp：结构体里有填充字节，没被 memset 的时候会比出假差异）*/
+    for (int p = 0; p < 2; p++)
+        for (int z = 0; z < 4; z++)
+            if (was->valve[p][z] != now->valve[p][z]) m |= UI_Z_VALVE;
+    for (int z = 0; z < 4; z++)
+        if (was->target[z] != now->target[z]) m |= UI_Z_TGT;
+    return m;
+}
+
+const char *ui_zone_name(int z)
+{
+    static const char *const name[4] = { "腋下", "前胸", "后背", "手臂" };
+    return (z >= 0 && z < 4) ? name[z] : "";
+}
+
+const char *ui_zone_tap_block(const ui_zone_state_t *s)
+{
+    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能调整";
+    return NULL;
+}
+
+int ui_valve_btn_style(const ui_zone_state_t *s, int pump, int z)
+{
+    if (s->link != UI_LINK_UP) return UI_VB_GRAY;
+    if (pump < 0 || pump > 1 || z < 0 || z > 3) return UI_VB_OFF;
+    return s->valve[pump][z] ? UI_VB_ON : UI_VB_OFF;
+}
+
+const char *ui_valve_tap_block(const ui_zone_state_t *s)
+{
+    /* 链路不新鲜时不发 0x15（与模式页方向键 / 风扇键同一条口径）*/
+    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";
+    /* 急停 / 超温：主控在安全态，阀被规则强制全关、手动切换会被拒 → 不发帧。
+     * 模块 / 探头 / 体温报警不在这里拦（见 UI_PUMP_TRIP_ALARMS）：发给主控裁决，被拒时 ui_valve_cmd_poll 给同一句话 */
+    if (s->trip)               return "安全态下不可操作，请先解除报警";
+    /* 自动温控模式：阀由主控的分区规则接管（主控拒绝手动切阀，与网页同一口径）→ 不发帧。
+     * 手动页才画阀键，但这一拍主控可能刚被切到自动（网页 / 另一端切的、页面还没重建）*/
+    if (s->auto_mode)          return "只能在手动模式下调节";
+    return NULL;
+}
+
+void ui_valve_chip(const ui_zone_state_t *s, int hot, int z, ui_valve_chip_t *out)
+{
+    uint8_t on;
+    z &= 3;
+    if (s->link != UI_LINK_UP) {            /* 主控不在：不知道阀开着没有——不把"不知道"画成"已关" */
+        out->text = hot ? "热阀?" : "冷阀?";
+        out->lit = 0;
+        return;
+    }
+    on = s->valve[hot ? 1 : 0][z];
+    out->text = hot ? (on ? "热阀开" : "热阀关") : (on ? "冷阀开" : "冷阀关");
+    out->lit = (uint8_t)(on ? (hot ? 2u : 1u) : 0u);
+}
+
+void ui_valve_cmd_start(ui_valve_cmd_t *c, const ui_in_t *in, uint8_t pump, uint8_t zone, uint8_t want)
+{
+    c->waiting = 1;
+    c->pump = (uint8_t)(pump & 1u);
+    c->zone = (uint8_t)(zone & 3u);
+    c->want = want ? 1u : 0u;
+    c->sent_ms = in->now_ms;
+    c->seq_at_send = in->snap_seq;
+}
+
+ui_mode_cmd_result_t ui_valve_cmd_poll(ui_valve_cmd_t *c, const ui_in_t *in, uint8_t valve_now)
+{
+    uint32_t dt;
+    if (!c->waiting) return UI_MC_DONE;
+    dt = in->now_ms - c->sent_ms;
+    /* 主控回读的阀已经是点击之后应有的状态（而且是点击之后来的新快照）：成了 */
+    if ((valve_now ? 1u : 0u) == c->want && in->snap_seq != c->seq_at_send) {
+        c->waiting = 0;
+        return UI_MC_DONE;
+    }
+    if (dt < UI_ACK_SETTLE_MS) return UI_MC_WAIT;      /* 与"点确认"同一个静置口径 */
+    /* 点击之后链路断了：屏上残留的阀状态是断开那一刻的旧值，说明不了"没切成" */
+    if (link_is_stale(in)) {
+        c->waiting = 0;
+        return UI_MC_NO_REPLY;
+    }
+    if (in->snap_seq == c->seq_at_send) {              /* 一帧新快照都没来 */
+        if (dt < UI_ACK_TIMEOUT_MS) return UI_MC_WAIT;
+        c->waiting = 0;
+        return UI_MC_NO_REPLY;
+    }
+    /* 来了新快照、阀还是没变：按主控当前状态说原因 */
+    c->waiting = 0;
+    if (in->alarm & UI_PUMP_TRIP_ALARMS) return UI_MC_SAFE;
+    /* 点击之后主控被切到了自动（网页 / 另一端切的）：阀归规则管，手动切换被拒 */
+    if (in->mode != 0) return UI_MC_NOT_MANUAL;
     return UI_MC_REJECTED;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""web_mock.py — 调温服网页控制台主机模拟台（WS_PROTOCOL.md v2；仅标准库，Python 3.8+）
+"""web_mock.py — 调温服网页控制台主机模拟台（WS_PROTOCOL.md v2 + WP-ZONE 增量；仅标准库，Python 3.8+）
 在本机复现 ESP32 tcs_web 的 HTTP + WS 行为，没有设备时用它开发/验证 web_files 前端；
 参数表直接解析固件 components/tcs_core/param_registry.c（与真机逐条一致）。
 
@@ -9,7 +9,7 @@
 
 测试控制（仅回环地址）：
   GET /__fault?body_lost=0&m207_off=0&sens_open=0&screen=1&stall=0[&overtemp=0]   写故障标志（可只给子集）
-      stall=1：停止 st 推送但保持连接。overtemp=1：把贴身水温顶到 49.5°C（验证"水温过高"锁存），清掉后快速回落
+      overtemp=1：把 1 号水箱（TEC1）的水温顶到 49.5°C（验证"水温过高"锁存），清掉后快速回落
   GET /__reset   恢复默认（参数、故障、锁存、日志）并断开所有 WS 客户端，等同设备重启
   GET /__frames  最近 300 条 客户端→服务端 帧的 JSON（frames = 原样文本）
   GET /__audit   模拟器内部状态快照
@@ -33,13 +33,15 @@ COMM = A_BODY | A_M207 | A_OPEN
 FAULTS = ("body_lost", "m207_off", "sens_open", "screen", "stall", "overtemp")
 KEYS = ("tec1", "tec2", "fan", "pump1", "pump2", "pump1_mode", "pump2_mode", "pump_warn",
         "mode", "state", "alarm", "latch", "armed",     # st 中"变化即推"的离散字段
-        "m207", "body_ok", "sens_open", "screen")
+        "m207", "body_ok", "sens_open", "screen", "valve", "zflags")   # WP-ZONE：阀与分区标志（分区体温按两位小数另比）
 # 状态沿日志表 key: (ev_on, msg_on, lvl_on, ev_off, msg_off)。**逐条照抄固件 web_status.c 的
 # web_status_diff_log**（事件码、文案、级别）：模拟器自己编一套的话，页面上看到的日志和真机对不上，
 # 之前的浏览器实测就是这么被带偏的（2026-11-24 独立复核）。固件不发 cool_on/heat_on。
 LOG = {
-    "tec0": ("tec1_on", "贴身水箱 TEC 开", "info", "tec1_off", "贴身水箱 TEC 关"),
-    "tec1": ("tec2_on", "环境水箱 TEC 开", "info", "tec2_off", "环境水箱 TEC 关"),
+    # WP-ZONE（2026-12-10）：水箱 / 水泵 / 阀的名字跟各自 TEC 的方向走（制冷 = 冷、制热 = 热），
+    # 文案是函数、记日志那一刻取名（镜像 web_status.c 的 web_tank_prefix）。分区阀的输出沿见 Sim._valves。
+    "tec0": ("tec1_on", lambda: SIM.tank(1) + "箱 TEC 开", "info", "tec1_off", lambda: SIM.tank(1) + "箱 TEC 关"),
+    "tec1": ("tec2_on", lambda: SIM.tank(2) + "箱 TEC 开", "info", "tec2_off", lambda: SIM.tank(2) + "箱 TEC 关"),
     "fan": ("fan_on", "风扇 开", "info", "fan_off", "风扇 关"),
     "mode": ("mode", "切换到自动模式", "info", "mode", "切换到手动模式"),
     "safe": ("safe_in", "进入安全态", "alarm", "safe_out", "退出安全态"),
@@ -50,10 +52,12 @@ LOG = {
     "sens_open": ("sens_open", "水温探头断线", "warn", "sens_closed", "水温探头恢复"),
     "scr": ("screen_down", "屏幕链路断开（主控继续独立运行）", "warn", "screen_up", "屏幕已连接"),
     # WP-PUMP（2026-12-07）：泵的实际输出沿与强关告警沿（同上，逐条照抄固件）
-    "pump0": ("pump1_on", "贴身水泵 开", "info", "pump1_off", "贴身水泵 关"),
-    "pump1": ("pump2_on", "环境水泵 开", "info", "pump2_off", "环境水泵 关"),
-    "pumpw0": ("pump1_warn_on", "贴身水泵强制关，但贴身 TEC 还在运行", "warn", "pump1_warn_off", "贴身水泵强关告警解除"),
-    "pumpw1": ("pump2_warn_on", "环境水泵强制关，但环境 TEC 还在运行", "warn", "pump2_warn_off", "环境水泵强关告警解除"),
+    "pump0": ("pump1_on", lambda: SIM.tank(1) + "泵 开", "info", "pump1_off", lambda: SIM.tank(1) + "泵 关"),
+    "pump1": ("pump2_on", lambda: SIM.tank(2) + "泵 开", "info", "pump2_off", lambda: SIM.tank(2) + "泵 关"),
+    "pumpw0": ("pump1_warn_on", lambda: SIM.tank(1) + "泵强制关，但 TEC1 在运行或阀开着", "warn",
+              "pump1_warn_off", lambda: SIM.tank(1) + "泵强关告警解除"),
+    "pumpw1": ("pump2_warn_on", lambda: SIM.tank(2) + "泵强制关，但 TEC2 在运行或阀开着", "warn",
+              "pump2_warn_off", lambda: SIM.tank(2) + "泵强关告警解除"),
 }
 
 def _extract_registry():
@@ -99,6 +103,8 @@ class Sim:
         self.tc, self.body, self.sample_t = [22.0, 24.0], 36.8, 0
         self.tec, self.fan, self.state, self.seq, self.run = [0, 0], 0, 0, 0, 0
         self.pmode, self.pump, self.pwarn = [0, 0], [0, 0], 0   # 双水泵：设置（0 自动）/ 实际输出 / 强关告警位
+        self.zone, self.valve = [36.5] * 4, 0        # WP-ZONE：四个分区的模拟体温（上电 36.5）与阀（上电全关）
+        self.tankdir, self.eval_t, self.auto_on, self.was_auto = [0, 0], 0, [False, False], False
         self.alarm = self.latch = self.armed = 0
         self.fault = dict.fromkeys(FAULTS, 0)
         self.fault["screen"] = 1                       # 默认：屏幕在线
@@ -129,13 +135,48 @@ class Sim:
         del self.log[:-50]
 
     def _edge(self, key, active):
-        """状态沿 → 日志（文案见 LOG 表）；首次只记初值，不记日志。"""
+        """状态沿 → 日志（文案见 LOG 表；名字跟 TEC 方向走的那几条文案是函数，记日志那一刻才取名）；
+        首次只记初值，不记日志。"""
         if key not in self.prev:
             self.prev[key] = active
         elif self.prev[key] != active:
             self.prev[key] = active
             on, m_on, lvl, off, m_off = LOG[key]
-            self._log(on if active else off, m_on if active else m_off, lvl if active else "info")
+            m = m_on if active else m_off
+            self._log(on if active else off, m() if callable(m) else m, lvl if active else "info")
+
+    def tec_dir(self):
+        """st 的 tec_dir（低半字节 TEC1、高半字节 TEC2；0 暂停 / 1 制冷 / 2 制热），镜像 control_tec_dir：
+        自动模式下开着的那一路方向由规则定（冷源制冷、热源制热），没开是暂停；手动模式看参数 9 / 10。"""
+        d = []
+        for ch in (0, 1):
+            d.append((0 if not self.tec[ch] else (1 if ch == 0 else 2)) if self.mode() else int(self.pv(9 + ch)) & 0x0F)
+        return d[0] | (d[1] << 4)
+
+    def tank(self, ch):
+        """水箱的名字前缀（"冷水" / "热水"），镜像 web_status.c 的 web_tank_prefix（ch = 1 / 2）：
+        只有真的方向才更新记忆；暂停 / 未知沿用上一次；开机后还没出现过方向时左冷右热。"""
+        d = self.tec_dir()
+        d = (d & 0x0F) if ch == 1 else ((d >> 4) & 0x0F)
+        if d in (1, 2):
+            self.tankdir[ch - 1] = d
+        return "冷水" if (self.tankdir[ch - 1] or (1 if ch == 1 else 2)) == 1 else "热水"
+
+    def _valves(self, v):
+        """WP-ZONE：分区阀（模拟的开关；bit0-3 = 1 号泵的分区 1..4、bit4-7 = 2 号泵的分区 1..4）。
+        输出沿记一条日志（镜像 web_status.c 的 valve_edges：一拍里几个阀一起变记成一条，超过 3 个只列 3 个）。"""
+        chg, total = [], 0
+        for p in (0, 1):
+            for z in range(4):
+                was, now = (self.valve >> (p * 4 + z)) & 1, (v >> (p * 4 + z)) & 1
+                if was == now:
+                    continue
+                total += 1
+                if len(chg) < 3:
+                    chg.append("%s阀%d %s" % (self.tank(p + 1), z + 1, "开" if now else "关"))
+        self.valve = v
+        if total:
+            self._log("valve", "；".join(chg) + (" 等%d个" % total if total > 3 else ""))
 
     def _tec(self, ch, on):                           # 输出原语（带沿日志）；锁存期"开"被压成 0
         self.tec[ch] = int(bool(on) and not self.latch)
@@ -146,19 +187,19 @@ class Sim:
         self._edge("fan", self.fan)
 
     def _pumps(self):                                 # 双水泵（WP-PUMP，镜像 pump_policy.c 的优先级）：
-        self.pump, self.pwarn = [0, 0], 0             # 安全态 > 强开 > 强关 > 自动（跟对应 TEC）
-        for ch in (0, 1):                             # 模拟器不做 30s 延停（TEC 关即停）；强关而 TEC 在转 = 告警
+        self.pump, self.pwarn = [0, 0], 0             # 安全态 > 强开 > 强关 > 自动（跟对应 TEC，或这一路有阀开着）
+        for ch in (0, 1):                             # 模拟器不做 30s 延停（TEC / 阀全关即停）；强关而 TEC 在转或阀开着 = 告警
             m, safe = self.pmode[ch], self.state == 3
-            self.pump[ch] = int(safe or m == 1 or (m == 0 and self.tec[ch] != 0))
-            warn = int(not safe and m == 2 and self.tec[ch] != 0)
+            need = self.tec[ch] != 0 or any((self.valve >> (ch * 4 + z)) & 1 for z in range(4))
+            self.pump[ch] = int(safe or m == 1 or (m == 0 and need))
+            warn = int(not safe and m == 2 and need)
             self.pwarn |= warn << ch
             self._edge("pump%d" % ch, self.pump[ch])
             self._edge("pumpw%d" % ch, warn)
 
-    def _goto(self, st):                              # 0 待机 / 1 制冷 / 2 制热 / 3 安全态
+    def _goto(self, st):                              # 0 待机 / 1 制冷 / 2 制热 / 3 安全态 / 4 制冷 + 制热（WP-ZONE）
         self.state = st
-        for key, n in (("cool", 1), ("heat", 2), ("safe", 3)):
-            self._edge(key, st == n)
+        self._edge("safe", st == 3)                   # 固件只记 safe_in / safe_out，不发 cool_on / heat_on
 
     def _safe(self):                                  # 安全态：TEC 全停 + 风扇全速
         self._tec(0, 0)
@@ -184,7 +225,7 @@ class Sim:
 
     def _safety(self):                                # 镜像 control_poll 前半（过热/锁存/安全态）
         f, now = self.fault, self.ms()
-        hot = self.tc[0] > 48.0                       # 过热硬切断：任意模式、任意布防态
+        hot = self.tc[0] > 48.0 or self.tc[1] > 48.0  # 过热硬切断：两路水温任一路超 48（任意模式、任意布防态）
         if hot:
             self.alarm |= A_OT
             self.latch |= L_OT
@@ -203,6 +244,8 @@ class Sim:
                 self.latch &= ~(L_BODY | L_M207)
                 self.alarm &= ~COMM
         if self.latch:                                # 锁存期：不再评估，停在安全态
+            if self.latch & (L_OT | L_ESTOP):
+                self._valves(0)                       # WP-ZONE：急停 / 超温的安全态阀全关（通信类安全态阀保持）
             self._safe()
             return
         lost = f["m207_off"] or f["sens_open"]
@@ -214,23 +257,53 @@ class Sim:
             self._fan(0)
             self._goto(0)
 
-    def _control(self):                               # 自动模式迁移表（镜像 control_poll 后半，含滞回）
+    def _rule(self):
+        """WP-ZONE：自动模式每 500ms 评估一次（镜像 control.c 的 auto_evaluate + zone_sim.c 的 zone_sim_auto）。
+        某区实际 > 目标 + 1.5：该区冷水阀（1 号泵）开、热水阀关；实际 < 目标 − 1.0：热水阀（2 号泵）开、冷水阀关；
+        中间保持。有区要冷 → TEC1 制冷；有区要热 → TEC2 制热；风扇跟 TEC；两路都开时状态是 4。自动模式固定左冷右热。"""
+        now = self.ms()
+        if now - self.eval_t < 500:
+            return
+        self.eval_t = now
+        if self.fault["body_lost"]:                   # 没有有效体温样本：自动不出力（阀不动，TEC / 风扇关）
+            self.auto_on = [False, False]
+            self._tec(0, 0)
+            self._tec(1, 0)
+            self._fan(0)
+            self._goto(0)
+            return
+        v = 0
+        for z in range(4):
+            t, tgt = self.zone[z], self.pv(0x0B + z)
+            c, h = (self.valve >> z) & 1, (self.valve >> (4 + z)) & 1
+            if t > tgt + 1.5:
+                c, h = 1, 0
+            elif t < tgt - 1.0:
+                c, h = 0, 1
+            v |= c << z | h << (4 + z)
+        self._valves(v)
+        cool, heat = any((v >> z) & 1 for z in range(4)), any((v >> (4 + z)) & 1 for z in range(4))
+        self.auto_on = [cool, heat]
+        self._tec(0, cool)                            # 规则接管的输出：进自动的第一拍就把手动开着的输出换成规则的
+        self._tec(1, heat)
+        self._fan(cool or heat)
+        self._goto(4 if cool and heat else 1 if cool else 2 if heat else 0)
+
+    def _control(self):                               # 控制后半：手动 = 输出保持人工值；自动 = 分区规则
         if self.state == 3:
             return                                    # 安全态的进出由 _safety 负责
-        hot, cold, hyst, b = self.pv(3), self.pv(4), self.pv(5), self.body
-        want = 1 if b > hot + hyst or self.state == 1 and b >= hot - hyst \
-            else 2 if b < cold - hyst or self.state == 2 and b <= cold + hyst else 0
-        if not self.mode():                           # 手动：状态机旁路，输出保持人工值
-            self._goto(0)
-        elif self.fault["body_lost"]:                 # 无有效体温样本不得继续自动冷热
-            if self.state:
-                self._tec(0, 0)
-                self._fan(0)
-                self._goto(0)
-        elif want != self.state:                      # 0 待机 / 1 制冷 / 2 制热；风扇随启停
-            self._tec(0, want > 0)
-            self._fan(1 if want else 0)
-            self._goto(want)
+        if self.mode():                               # WP-ZONE：自动模式按分区体温开关阀、泵和 TEC
+            self.was_auto = True
+            self._rule()
+            return
+        self._goto(0)                                 # 手动：状态机旁路，阀保持人工点的那几位
+        if self.was_auto:                             # 退出自动：规则开着的那两路 TEC 与风扇关掉（阀不动）
+            self.was_auto = False
+            for ch in (0, 1):
+                if self.auto_on[ch]:
+                    self._tec(ch, 0)
+            self.auto_on = [False, False]
+            self._fan(0)
 
     def _arming(self):
         """布防三态机（post_arm_step）：0 未布防 / 1 已布防 / 2 布防但源丢失报警中。"""
@@ -255,7 +328,7 @@ class Sim:
 
     def status(self):                                 # 一条 st（seq 由 broadcast 填）
         f, now, tc = self.fault, self.ms(), self.tc
-        return {"t": "st", "seq": self.seq, "ts": now, "ver": 3, "fw": FW,
+        return {"t": "st", "seq": self.seq, "ts": now, "ver": 4, "fw": FW,   # ver = TCS_PROTO_VER（WP-ZONE 起 4）
                 "tc1": round(tc[0], 2), "tc2": round(tc[1], 2), "body": round(self.body, 2),
                 "age": 65535 if f["m207_off"] else min(65535, now - self.sample_t),
                 "tc1_set": self.pv(1), "tc2_set": self.pv(2),
@@ -265,33 +338,55 @@ class Sim:
                 "state": self.state, "alarm": self.alarm, "latch": self.latch, "armed": self.armed,
                 "m207": 1 - f["m207_off"], "body_ok": 1 - f["body_lost"], "sens_open": f["sens_open"],
                 "screen": f["screen"], "up_s": now // 1000, "reset": 1,
-                "tec_dir": (int(self.pv(9)) & 0x0F) | ((int(self.pv(10)) & 0x0F) << 4),
+                "zone": [round(x, 2) for x in self.zone], "valve": self.valve, "zflags": 1,   # WP-ZONE：分区体温（模拟值）/ 阀 / 标志
+                "tec_dir": self.tec_dir(),
                 "tec1_ok": 1, "tec1_v": (-823 if self.tec[0] else 0), "tec1_i": (310 if self.tec[0] else 0),
                 "tec2_ok": 1, "tec2_v": (0 if not self.tec[1] else 812), "tec2_i": (0 if not self.tec[1] else 295),
                 "screen_fw": 0x13,
                 "heap": int(8500000 + 12000 * math.sin(now / 7000.0))}
 
     def cmd(self, c):
-        """执行网页命令，返回 ack.rv（0 成功 / -1 未知 / -2 安全态或模块离线拒绝 / 10 = 已下发条数）。"""
+        """执行网页命令，返回 ack.rv（0 成功 / 1 分区体温已在范围端点、值没再变 / -1 未知 / -2 被拒绝 / 10 = 已下发条数）。
+        被拒绝（-2）的口径与 control_apply_cmd_src 相同：TEC / 泵类命令在安全态；风扇切换在安全态或自动模式；
+        阀切换在自动模式（阀归规则）或急停 / 超温锁存；急停 / 超温锁存期间切自动。分区体温加减（20..27）与
+        恢复默认（36）任何时候都接受。"""
         rv = 0
-        if c in (1, 2, 3, 4, 5) + tuple(range(12, 18)) and self.state == 3:
-            return -2                                 # 安全态拒绝 TEC/风扇/水泵类命令（两泵强制运行）
-        if c in (1, 2, 3, 4):                         # TEC 开/关：c//3 选通道，奇数开、偶数关
+        if c in (1, 2, 3, 4) + tuple(range(12, 18)) and self.state == 3:
+            return -2                                 # 安全态拒绝 TEC / 水泵类命令（两泵强制运行）
+        if c == 5 and self.state == 3:
+            return -2                                 # 安全态风扇全速，不接受切换
+        if 20 <= c <= 27:                             # WP-ZONE：分区体温减 / 加 0.1（模拟值，30.0–42.0；到端点回 1）
+            z, up = (c - 20) % 4, c >= 24
+            t = round(self.zone[z] + (0.1 if up else -0.1), 6)
+            if t < 30.0 or t > 42.0:
+                return 1
+            self.zone[z] = t
+        elif 28 <= c <= 35:                           # WP-ZONE：分区阀切换（28..31 = 1 号泵分区 1..4，32..35 = 2 号泵）
+            if self.mode() or self.latch & (L_OT | L_ESTOP):
+                return -2
+            self._valves(self.valve ^ (1 << (c - 28)))
+        elif c == 36:                                 # WP-ZONE：四个分区的模拟体温恢复默认（36.5）；阀不动
+            self.zone = [36.5] * 4
+            self._log("web_cmd", "网页：分区体温恢复默认")
+        elif c in (1, 2, 3, 4):                       # TEC 开/关：c//3 选通道，奇数开、偶数关
             self._tec(c // 3, c & 1)
         elif c in range(12, 18):                      # WP-PUMP：泵三态 12..14 = 泵1 自动/开/关，15..17 = 泵2
             ch, m = (c - 12) // 3, (c - 12) % 3
             self.pmode[ch] = m
-            self._log("web_cmd", "网页：%s" % (("泵1", "泵2")[ch] + (" 回自动（跟随 TEC）", " 强制开", " 强制关")[m]))
+            self._log("web_cmd", "网页：%s泵 %s" % (self.tank(ch + 1), (" 回自动（TEC 在运行或有阀开着）", " 强制开", " 强制关")[m]))
         elif c == 5:
-            self._fan(1 - self.fan)                   # 风扇切换
+            if self.mode():
+                return -2                             # WP-ZONE：自动模式风扇全自动，切换被拒
+            self._fan(1 - self.fan)                   # 风扇切换（手动）
         elif c in (6, 7):                             # 切自动 / 切手动（与固件同走参数 6）
             if not self.set_param(6, float(7 - c), "web", 0) and c == 6:
                 return -2                             # 急停/超温锁存期间不得切自动（control_param_check）
-        elif c == 8:                                  # 急停：TEC 全停 + 风扇全速 + 切手动 + 锁存
+        elif c == 8:                                  # 急停：TEC 全停 + 风扇全速 + 阀全关 + 切手动 + 锁存
             self._edge("estop", True)
             self.alarm |= A_ESTOP
             self.latch |= L_ESTOP
             self.set_param(6, 0.0, "console", 0)
+            self._valves(0)                           # WP-ZONE：急停的安全态阀全关
             self._safe()
         elif c == 9:
             self.ack()
@@ -431,7 +526,8 @@ def broadcast(force=False):
         push({"t": "log", "list": SIM.log[-(SIM.log_total - SIM.log_sent):]})
         SIM.log_sent = SIM.log_total
     st = SIM.status()
-    disc = [st[k] for k in KEYS] + [round(st.get(k, 0) or 0, 2) for k in ("tc1", "tc2", "body", "tc1_set", "tc2_set")]
+    disc = [st[k] for k in KEYS] + [round(st.get(k, 0) or 0, 2) for k in ("tc1", "tc2", "body", "tc1_set", "tc2_set")] \
+        + list(st.get("zone", []))            # WP-ZONE：分区体温变了也立即推（它只在人点 +/- 时变，不会推频）
     if SIM.fault["stall"] or not (force or disc != SIM.last_disc):
         return
     SIM.last_disc, SIM.seq = disc, SIM.seq + 1
@@ -466,7 +562,10 @@ def on_frame(text, sock):
             SIM.settle()
         elif msg["t"] == "cmd":
             code = "bad_cmd"
-            c = _int(_num(msg["c"]), 1, 10)            # 网页只放行 1..10（11 是屏链路的内部命令）
+            c = _num(msg["c"])                       # 网页放行 1..10、12..17、20..36（镜像 websocket.c 的 handle_cmd）：
+            if c != int(c) or not (1 <= c <= 10 or 12 <= c <= 17 or 20 <= c <= 36):   # 11 是屏链路的内部命令；18 / 19 留给以后的裁决
+                raise ValueError("not an admitted command: %r" % (c,))
+            c = int(c)
             push({"t": "ack", "c": c, "rv": SIM.cmd(c), "ref": _int(_num(msg.get("ref", 0)), 0, 4294967295)}, sock)
         elif msg["t"] == "wifi":
             push({"t": "wifi_ok"}, sock)

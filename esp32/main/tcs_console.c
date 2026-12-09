@@ -23,6 +23,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>           /* WP-ZONE：zone set 的 lroundf */
 #include "esp_system.h"
 #include "esp_log.h"
 #include "esp_console.h"
@@ -561,6 +562,72 @@ static int cmd_ltx(int argc, char **argv)
 }
 #endif /* CONFIG_TCS_DIAG：ltx */
 
+/* WP-ZONE（2026-12-10，老师新要求）：分区模拟体温 / 目标 / 分区阀。
+ * 三档都能只读打印——屏上显示的就是这一份（control_zone_view 与快照同源）；
+ * 写操作只在台架（CONFIG_TCS_DIAG）：没有屏也要能把分区摆成"要冷 / 要热"来验自动模式；
+ * PROD 由屏 / 网页经权威链（命令 20..36）改。zone set 走的是与按键同一条路径（一步 0.1°C）。*/
+static int cmd_zone(int argc, char **argv)
+{
+    zone_view_t zv;
+    int i;
+    control_zone_view(&zv);
+    if (argc < 2) {
+        printf("zone t=");
+        for (i = 0; i < 4; i++) printf("%s%.1f", i ? "/" : "", (double)zv.temp_c[i]);
+        printf(" tgt=");
+        for (i = 0; i < 4; i++) printf("%s%.1f", i ? "/" : "", (double)param_get(PARAM_ID_ZONE_TGT(i)));
+        printf(" valve=P1:");
+        for (i = 0; i < 4; i++) putchar(tcs_valve_get(zv.valve, 1, i) ? '1' : '0');
+        printf(" P2:");
+        for (i = 0; i < 4; i++) putchar(tcs_valve_get(zv.valve, 2, i) ? '1' : '0');
+        printf(" (0x%02X) sim=%u state=%d mode=%u)\n", (unsigned)zv.valve,
+               (unsigned)((zv.zflags & TCS_ZFLAG_SIM) ? 1u : 0u), (int)control_state(),
+               (unsigned)g_tcs.mode);
+        return 0;
+    }
+#if CONFIG_TCS_DIAG
+    if (strcmp(argv[1], "reset") == 0) {
+        int r = control_zone_reset();
+        printf("zone reset -> %d\n", r);
+        return r ? 1 : 0;
+    }
+    if (strcmp(argv[1], "set") == 0 && argc >= 4) {
+        int z = atoi(argv[2]) - 1;
+        int want, guard = 0;
+        if (z < 0 || z > 3) { printf("zone set <1-4> <30.0-42.0>\n"); return 1; }
+        want = (int)lroundf((float)atof(argv[3]) * 10.0f);
+        if (want < ZONE_T_MIN) want = ZONE_T_MIN;
+        if (want > ZONE_T_MAX) want = ZONE_T_MAX;
+        for (;;) {                        /* 一步 0.1°C，与按键 / 网页同一条路径 */
+            int cur;
+            control_zone_view(&zv);
+            cur = (int)lroundf(zv.temp_c[z] * 10.0f);
+            if (cur == want || ++guard > 200) break;
+            if (control_zone_step(z, cur < want) != 0) break;
+        }
+        control_zone_view(&zv);
+        printf("zone%d = %.1f (want %.1f)\n", z + 1, (double)zv.temp_c[z], (double)want / 10.0);
+        return ((int)lroundf(zv.temp_c[z] * 10.0f) == want) ? 0 : 1;
+    }
+    if (strcmp(argv[1], "valve") == 0 && argc >= 4) {
+        int p = atoi(argv[2]), z = atoi(argv[3]) - 1;
+        int r;
+        if ((p != 1 && p != 2) || z < 0 || z > 3) { printf("zone valve <1|2> <1-4>\n"); return 1; }
+        r = control_zone_valve_toggle(p, z);
+        printf("zone valve P%d.%d -> %d%s\n", p, z + 1, r,
+               (r == -2) ? " (拒绝：自动模式下阀归规则，或急停 / 超温锁存)" : "");
+        return r ? 1 : 0;
+    }
+    printf("zone [set <1-4> <°C> | valve <1|2> <1-4> | reset]（台架）\n");
+    return 1;
+#else
+    (void)argv;
+    printf("zone：只读（要改请用屏 / 网页）\n");
+    return 1;
+#endif
+}
+
+
 static int cmd_reset(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -615,6 +682,13 @@ int tcs_console_start(void)
           .func=cmd_ack, .argtable=NULL },
         { .command="status", .help="状态一行", .hint=NULL,
           .func=cmd_status, .argtable=NULL },
+#if CONFIG_TCS_DIAG
+        { .command="zone", .help="zone：分区模拟体温 / 目标 / 分区阀（只读）；台架另可 zone set <1-4> <°C> | zone valve <1|2> <1-4> | zone reset",
+          .hint=NULL, .func=cmd_zone, .argtable=NULL },
+#else
+        { .command="zone", .help="分区模拟体温 / 目标 / 分区阀（只读）", .hint=NULL,
+          .func=cmd_zone, .argtable=NULL },
+#endif
 #if CONFIG_TCS_DIAG || CONFIG_TCS_SIM
         { .command="webtest", .help="网页端点自检：回环 GET 9 个端点 + WebSocket 回环自检；webtest dump 另把 /api/ 各接口的响应体与收到的帧原文转储到控制台（台架/现场档）", .hint="[dump]",
           .func=cmd_webtest, .argtable=NULL },

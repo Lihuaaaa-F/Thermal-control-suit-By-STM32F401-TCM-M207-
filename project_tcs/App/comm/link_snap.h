@@ -153,6 +153,28 @@ static inline void tcs_link_pump_set(tcs_link_pump_t *p, uint8_t pump)
     p->warn  = tcs_pump_warn(pump);
 }
 
+/* ====== WP-ZONE（2026-12-09，老师新要求）：分区体温（模拟值）与分区阀（模拟的开关）======
+ * 取自 0x20 快照末尾的 18 字节 / 0x21 增量的 TCS_D_ZONE（16B）与 TCS_D_VALVE（2B）。
+ * main.c 维护，界面只读；链路断了由界面整体转灰——这里留下的是最后一帧的旧值。*/
+typedef struct {
+    float   t[4];      /* 分区 0..3 的体温（腋下 / 前胸 / 后背 / 手臂）*/
+    uint8_t valve;     /* 位定义同 0x20.valve：bit0-3 = 泵1 的分区 0..3，bit4-7 = 泵2；1 = 开 */
+    uint8_t flags;     /* 同 0x20.zflags：bit0 = TCS_ZFLAG_SIM（分区体温是模拟值）*/
+} tcs_link_zone_t;
+void tcs_link_zone_copy(tcs_link_zone_t *out);
+
+/* 0x20.zone / 0x21 的 TCS_D_ZONE 落镜像（纯逻辑，用例 tests/test_proto_m1.c 直接编）*/
+static inline void tcs_link_zone_set_temp(tcs_link_zone_t *z, const float t[4])
+{
+    for (int i = 0; i < 4; i++) z->t[i] = t[i];
+}
+/* 0x20.valve + zflags / 0x21 的 TCS_D_VALVE 落镜像 */
+static inline void tcs_link_zone_set_valve(tcs_link_zone_t *z, uint8_t valve, uint8_t flags)
+{
+    z->valve = valve;
+    z->flags = flags;
+}
+
 #ifdef __cplusplus
 }
 #endif

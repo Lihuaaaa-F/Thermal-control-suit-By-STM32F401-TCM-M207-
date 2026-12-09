@@ -21,6 +21,7 @@ esp32/components/tcs_core/pump_policy.c
 esp32/components/tcs_core/pump_policy.h
 esp32/components/tcs_core/svc_status.c
 esp32/components/tcs_core/svc_status.h
+esp32/components/tcs_core/zone_sim.h
 esp32/components/tcs_fan/fan_service.c
 esp32/components/tcs_fan/include/fan_service.h
 esp32/components/tcs_link/comm.c
@@ -89,6 +90,7 @@ esp32/tests/mutation_control.py
 esp32/tests/mutation_control_manual.py
 esp32/tests/mutation_core.py
 esp32/tests/mutation_m207_force.py
+esp32/tests/mutation_zone_sim.py
 esp32/tests/mutation_web.py
 esp32/tests/shim_h7/m207.h
 esp32/tests/test_comm_burst.c
@@ -121,6 +123,7 @@ esp32/tests/test_tmp117_pure.c
 esp32/tests/test_web_gates.py
 esp32/tests/test_web_hardening.c
 esp32/tests/test_web_status.c
+esp32/tests/test_zone_sim.c
 esp32/tools/fix_cr_literals.py
 esp32/tools/led_sweep.py
 esp32/tools/m207_boot_listen.py
@@ -268,6 +271,7 @@ project_tcs/tests/test_ui_mismatch.c
 project_tcs/tests/test_ui_model.c
 project_tcs/tests/test_ui_pump.c
 project_tcs/tests/test_ui_svc.c
+project_tcs/tests/test_ui_zone.c
 project_tcs/tests/test_ws_json_escape.c
 project_tcs/tools/card_surface_check.py
 project_tcs/tools/colorblind_check.py
@@ -297,12 +301,15 @@ project_tcs/tools/site/dlg_timing.py
 project_tcs/tools/site/esp_bridge.py
 project_tcs/tools/site/esp_cmd.py
 project_tcs/tools/site/estop_matrix.py
+project_tcs/tools/site/frame_matrix.py
 project_tcs/tools/site/hist_read.py
 project_tcs/tools/site/mask_lattice.py
 project_tcs/tools/site/rtt_live.py
 project_tcs/tools/site/site_common.py
 project_tcs/tools/site/site_web_check.py
 project_tcs/tools/site/tap.py
+project_tcs/tools/site/ui_inject.py
+project_tcs/tools/site/ui_rects.py
 project_tcs/tools/site/test_mb_fwcheck.py
 project_tcs/tools/site/test_ws_client.py
 project_tcs/tools/site/tune_refresh_check.py
@@ -310,6 +317,7 @@ project_tcs/tools/site/verify_prod_clean.py
 project_tcs/tools/site/wvar.py
 project_tcs/tools/src_byte_check.py
 project_tcs/tools/study_cards_check.py
+project_tcs/tools/text_budget.py
 project_tcs/tools/tl8_read.py
 project_tcs/tools/touch_analyze.py
 project_tcs/tools/touch_inject_test.py
@@ -323,3 +331,4 @@ protocol/tcs_version.h
 tools/proto_sync.py
 tools/version_bump.py
 esp32/tools/chart_test.js
+esp32/tools/web_zone_check.py

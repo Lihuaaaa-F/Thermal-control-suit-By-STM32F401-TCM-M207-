@@ -24,6 +24,8 @@ TEST = HERE / "test_ui_model.c"
 TEST_KNOWN = HERE / "test_ui_known.c"
 # WP-PUMP（2026-12-07）：主页泵胶囊 / 模式页"水泵"标签页 / 强关告警横幅的用例。P 系列变异配这一份。
 TEST_PUMP = HERE / "test_ui_pump.c"
+# WP-ZONE（2026-12-09）：水箱 / 水泵改名、分区状态、阀键、状态块、等回读的用例。Z 系列配这一份。
+TEST_ZONE = HERE / "test_ui_zone.c"
 VARS64 = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 
 # (名称, 文件内唯一原文, 替换文)。原文必须在 ui_model.c 里恰好出现一次。
@@ -89,8 +91,12 @@ MUTATIONS = [
      "    out->estop = 0;"),
     ("M18 主控断开时急停位归零（没送到也显示成红键）",
      "    out->estop = in->estop_local ? 1u : 0u;\n"
+     "    /* WP-ZONE：水箱名字的记忆原样带过来——主控不在时沿用上一次的名字（下面直接 return 之前先记）*/\n"
+     "    out->tank_hot = in->tank_hot;\n"
      "    /* 主控不在时，执行器/模式都是陈旧值：保持 0，屏幕按\"未知\"画，不做乐观显示 */\n"
      "    if (lv->link != UI_LINK_UP) return;",
+     "    /* WP-ZONE：水箱名字的记忆原样带过来——主控不在时沿用上一次的名字（下面直接 return 之前先记）*/\n"
+     "    out->tank_hot = in->tank_hot;\n"
      "    /* 主控不在时，执行器/模式都是陈旧值：保持 0，屏幕按\"未知\"画，不做乐观显示 */\n"
      "    if (lv->link != UI_LINK_UP) return;\n"
      "    out->estop = in->estop_local ? 1u : 0u;"),
@@ -175,8 +181,8 @@ MUTATIONS = [
      "    if (s->link != UI_LINK_UP) return UI_MD_BTN_OFF;\n    if (ch < 0 || ch > 1) return UI_MD_BTN_NORMAL;\n    /* 高亮的是主控回读里",
      "    if (ch < 0 || ch > 1) return UI_MD_BTN_NORMAL;\n    /* 高亮的是主控回读里", TEST_PUMP),
     ("P09 水泵页：急停 / 超温下点了照发",
-     '    if (s->trip)               return "安全态下不可操作，请先解除报警";\n    return NULL;',
-     "    return NULL;", TEST_PUMP),
+     '被拒时 ui_pump_cmd_poll 给同一句话 */\n    if (s->trip)               return "安全态下不可操作，请先解除报警";\n    return NULL;',
+     '被拒时 ui_pump_cmd_poll 给同一句话 */\n    return NULL;', TEST_PUMP),
     ("P10 水泵页：链路断了点了照发",
      '    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";\n    /* 安全态下两泵由主控强制开',
      "    /* 安全态下两泵由主控强制开", TEST_PUMP),
@@ -207,12 +213,16 @@ MUTATIONS = [
     ("P19 横幅：强关泵点击去发确认（确认清不掉它）",
      'set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_HINT, who,',
      'set_banner(out, UI_BN_PUMP_WARN, 1, UI_BN_TAP_ACK, who,', TEST_PUMP),
+    # WP-ZONE（2026-12-09）重锚：横幅改叫冷水泵 / 热水泵（ui_pump_name），不再写"贴身 / 环境"
     ("P20 横幅：泵1 / 泵2 写反",
-     '                       : (w & 0x01u) ? "贴身水泵被强制关闭" : "环境水泵被强制关闭";',
-     '                       : (w & 0x01u) ? "环境水泵被强制关闭" : "贴身水泵被强制关闭";', TEST_PUMP),
+     'ui_pump_name(in->tank_hot, (w & 0x02u) ? 1 : 0)',
+     'ui_pump_name(in->tank_hot, (w & 0x02u) ? 0 : 1)', TEST_PUMP),
     ("P21 横幅：别的报警不算进\"还有 N 条\"",
-     '                   "TEC 运行中 · 请打开水泵", alarm_count(a));',
-     '                   "TEC 运行中 · 请打开水泵", 0);', TEST_PUMP),
+     '                   "TEC 运行或有阀开 · 请打开水泵", alarm_count(a));',
+     '                   "TEC 运行或有阀开 · 请打开水泵", 0);', TEST_PUMP),
+    ("P27 横幅：强关告警的说明不提阀（WP-ZONE 起有阀开着也会告警）",
+     '                   "TEC 运行或有阀开 · 请打开水泵", alarm_count(a));',
+     '                   "TEC 运行中 · 请打开水泵", alarm_count(a));', TEST_PUMP),
     # ---- 2026-12-08 真机帧发现：不接模块的台架上泵键点不动。只有急停 / 超温是"主控一定在安全态"。----
     ("P22 水泵页：把模块 / 探头 / 体温报警也当成一定在安全态（回到改前：不接模块的台架上泵键点不动）",
      "#define UI_PUMP_TRIP_ALARMS  (ALM_ESTOP | ALM_OVERTEMP)",
@@ -229,6 +239,159 @@ MUTATIONS = [
     ("P26 水泵页：设成\"开\"时在安全态也写\"强制运行\"（未布防、模块报警的台架上主控并不强制）",
      '    if (s->safe && on && s->mode[ch ? 1 : 0] != UI_PUMP_ON) return "强制运行";',
      '    if (s->safe && on) return "强制运行";', TEST_PUMP),
+    # ---- WP-ZONE（2026-12-09，老师新要求）：水箱 / 水泵改名、分区状态、阀键、状态块、等回读。Z 系列配 test_ui_zone.c ----
+    ("Z01 水箱名字：制冷不改叫冷水箱",
+     "    if (dir1 == UI_TD_COOL) h = (uint8_t)(h & (uint8_t)~0x01u);",
+     "    if (0) h = (uint8_t)(h & (uint8_t)~0x01u);", TEST_ZONE),
+    ("Z02 水箱名字：制热不改叫热水箱",
+     "    if (dir2 == UI_TD_HEAT) h = (uint8_t)(h | 0x02u);",
+     "    if (0) h = (uint8_t)(h | 0x02u);", TEST_ZONE),
+    ("Z03 水箱名字：暂停 / 未知也当成冷（名字来回跳）",
+     "    if (dir1 == UI_TD_COOL) h = (uint8_t)(h & (uint8_t)~0x01u);",
+     "    if (dir1 != UI_TD_HEAT) h = (uint8_t)(h & (uint8_t)~0x01u);", TEST_ZONE),
+    ("Z04 水箱名字：TEC1 的方向动了 TEC2 的位",
+     "    if (dir1 == UI_TD_HEAT) h = (uint8_t)(h | 0x01u);",
+     "    if (dir1 == UI_TD_HEAT) h = (uint8_t)(h | 0x02u);", TEST_ZONE),
+    ("Z05 水箱名字：冷 / 热写反",
+     '    return is_hot ? "热水箱" : "冷水箱";',
+     '    return is_hot ? "冷水箱" : "热水箱";', TEST_ZONE),
+    ("Z06 水泵名字：跟错水箱（两路都看 TEC1 的）",
+     'const char *ui_pump_name(uint8_t hot, int ch)\n{\n    uint8_t is_hot = (uint8_t)((ch ? (hot >> 1) : hot) & 0x01u);',
+     'const char *ui_pump_name(uint8_t hot, int ch)\n{\n    uint8_t is_hot = (uint8_t)(hot & 0x01u);', TEST_ZONE),
+    ("Z07 主页差分：名字翻转不置 UI_H_NAME（卡标题停在旧名字）",
+     "    if (was->tank_hot != now->tank_hot) m |= UI_H_NAME;",
+     "    if (0) m |= UI_H_NAME;", TEST_ZONE),
+    ("Z08 主页：主控不在时把名字记忆清零",
+     "    out->tank_hot = in->tank_hot;",
+     "    out->tank_hot = 0;", TEST_ZONE),
+    ("Z09 横幅：强关提示仍指向已经取消的水泵标签页",
+     'if (b->kind == UI_BN_PUMP_WARN)     return "到手动页把水泵切回自动或打开";',
+     'if (b->kind == UI_BN_PUMP_WARN)     return "到水泵标签页把水泵切回自动或打开";', TEST_ZONE),
+    ("Z10 分区状态：主控不在时仍抄陈旧的阀 / 目标",
+     '    /* 主控不在：阀与目标都是断开那一刻的旧值——一律"未知 / 不可点"，不抢先也不假装实时 */\n'
+     "    if (out->link != UI_LINK_UP) return;",
+     '    /* 主控不在：阀与目标都是断开那一刻的旧值——一律"未知 / 不可点"，不抢先也不假装实时 */', TEST_ZONE),
+    ("Z11 分区状态：trip 不跟报警位（急停 / 超温也不拦）",
+     "    out->trip = (uint8_t)((in->alarm & UI_PUMP_TRIP_ALARMS) != 0);\n"
+     "    for (p = 0; p < 2; p++)\n        for (z = 0; z < 4; z++)\n            out->valve[p][z]",
+     "    out->trip = 0;\n"
+     "    for (p = 0; p < 2; p++)\n        for (z = 0; z < 4; z++)\n            out->valve[p][z]", TEST_ZONE),
+    ("Z12 分区状态：阀字节高低 4 位取反（泵1 拿到泵2 的阀）",
+     "(in->valve >> (p * 4 + z)) & 1u",
+     "(in->valve >> ((1 - p) * 4 + z)) & 1u", TEST_ZONE),
+    ("Z13 分区状态：目标温度不抄镜像",
+     "    for (z = 0; z < 4; z++) out->target[z] = in->zone_tgt[z];",
+     "    for (z = 0; z < 4; z++) out->target[z] = 0.0f;", TEST_ZONE),
+    ("Z14 分区差分：阀变了不报",
+     "            if (was->valve[p][z] != now->valve[p][z]) m |= UI_Z_VALVE;",
+     "            if (0) m |= UI_Z_VALVE;", TEST_ZONE),
+    ("Z15 分区差分：目标变了不报",
+     "        if (was->target[z] != now->target[z]) m |= UI_Z_TGT;",
+     "        if (0) m |= UI_Z_TGT;", TEST_ZONE),
+    ("Z16 分区差分：trip 变了不报",
+     "    if (was->trip != now->trip) m |= UI_Z_TRIP;",
+     "    if (0) m |= UI_Z_TRIP;", TEST_ZONE),
+    ("Z17 分区差分：链路变了不报",
+     "    if (was->link != now->link) m |= UI_Z_LINK;",
+     "    if (0) m |= UI_Z_LINK;", TEST_ZONE),
+    ("Z18 区名顺序错",
+     'static const char *const name[4] = { "腋下", "前胸", "后背", "手臂" };',
+     'static const char *const name[4] = { "前胸", "腋下", "后背", "手臂" };', TEST_ZONE),
+    ("Z19 区名下标越界不防",
+     'return (z >= 0 && z < 4) ? name[z] : "";',
+     'return name[z & 3];', TEST_ZONE),
+    ("Z20 分区加减键：安全态下也不让调（改的只是主控内存里的模拟值，主控接受）",
+     '    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能调整";\n    return NULL;',
+     '    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能调整";\n'
+     '    if (s->trip) return "安全态下不可操作，请先解除报警";\n    return NULL;', TEST_ZONE),
+    ("Z21 阀键：急停 / 超温时不拦（主控一定拒绝，白发一帧）",
+     '被拒时 ui_valve_cmd_poll 给同一句话 */\n    if (s->trip)               return "安全态下不可操作，请先解除报警";',
+     '被拒时 ui_valve_cmd_poll 给同一句话 */\n    if (0)                     return "安全态下不可操作，请先解除报警";', TEST_ZONE),
+    ("Z22 阀键：链路断了也放行",
+     '    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";\n    /* 急停 / 超温',
+     '    if (0) return "主控连接中断，现在不能操作";\n    /* 急停 / 超温', TEST_ZONE),
+    ("Z23 阀键样式：主控断开不置灰",
+     "    if (s->link != UI_LINK_UP) return UI_VB_GRAY;",
+     "    if (0) return UI_VB_GRAY;", TEST_ZONE),
+    ("Z24 阀键样式：关着的阀也高亮",
+     "    return s->valve[pump][z] ? UI_VB_ON : UI_VB_OFF;",
+     "    return UI_VB_ON;", TEST_ZONE),
+    ("Z25 阀键样式：下标越界时不挡（泵1 的分区 4 读到泵2 的分区 0）",
+     "    if (pump < 0 || pump > 1 || z < 0 || z > 3) return UI_VB_OFF;",
+     "    if (0) return UI_VB_OFF;", TEST_ZONE),
+    ("Z26 状态块：主控断开时画成\"已关\"（把不知道画成已关）",
+     '    if (s->link != UI_LINK_UP) {            /* 主控不在：不知道阀开着没有',
+     '    if (0) {            /* 主控不在：不知道阀开着没有', TEST_ZONE),
+    ("Z27 状态块：冷阀 / 热阀看错泵",
+     "    on = s->valve[hot ? 1 : 0][z];",
+     "    on = s->valve[hot ? 0 : 1][z];", TEST_ZONE),
+    ("Z28 状态块：阀关着也点亮",
+     "    out->lit = (uint8_t)(on ? (hot ? 2u : 1u) : 0u);",
+     "    out->lit = (uint8_t)(hot ? 2u : 1u);", TEST_ZONE),
+    ("Z29 状态块：开 / 关文字反了",
+     '    out->text = hot ? (on ? "热阀开" : "热阀关") : (on ? "冷阀开" : "冷阀关");',
+     '    out->text = hot ? (on ? "热阀关" : "热阀开") : (on ? "冷阀关" : "冷阀开");', TEST_ZONE),
+    ("Z30 等回读：拿点击那一刻的旧帧下结论",
+     "    if ((valve_now ? 1u : 0u) == c->want && in->snap_seq != c->seq_at_send) {",
+     "    if ((valve_now ? 1u : 0u) == c->want) {", TEST_ZONE),
+    ("Z31 等回读：去掉静置期",
+     '    if (dt < UI_ACK_SETTLE_MS) return UI_MC_WAIT;      /* 与"点确认"同一个静置口径 */\n'
+     '    /* 点击之后链路断了：屏上残留的阀状态是断开那一刻的旧值',
+     '    if (0) return UI_MC_WAIT;      /* 与"点确认"同一个静置口径 */\n'
+     '    /* 点击之后链路断了：屏上残留的阀状态是断开那一刻的旧值', TEST_ZONE),
+    ("Z32 等回读：点击之后断链仍拿陈旧阀状态下结论",
+     '屏上残留的阀状态是断开那一刻的旧值，说明不了"没切成" */\n    if (link_is_stale(in)) {',
+     '屏上残留的阀状态是断开那一刻的旧值，说明不了"没切成" */\n    if (0) {', TEST_ZONE),
+    ("Z33 等回读：一帧新快照都没来也不等到超时",
+     '屏上残留的阀状态是断开那一刻的旧值，说明不了"没切成" */\n'
+     "    if (link_is_stale(in)) {\n"
+     "        c->waiting = 0;\n"
+     "        return UI_MC_NO_REPLY;\n"
+     "    }\n"
+     "    if (in->snap_seq == c->seq_at_send) {              /* 一帧新快照都没来 */\n"
+     "        if (dt < UI_ACK_TIMEOUT_MS) return UI_MC_WAIT;",
+     '屏上残留的阀状态是断开那一刻的旧值，说明不了"没切成" */\n'
+     "    if (link_is_stale(in)) {\n"
+     "        c->waiting = 0;\n"
+     "        return UI_MC_NO_REPLY;\n"
+     "    }\n"
+     "    if (in->snap_seq == c->seq_at_send) {              /* 一帧新快照都没来 */\n"
+     "        if (0) return UI_MC_WAIT;", TEST_ZONE),
+    ("Z34 等回读：急停锁存时说成普通拒绝",
+     "    if (in->alarm & UI_PUMP_TRIP_ALARMS) return UI_MC_SAFE;",
+     "    if (0) return UI_MC_SAFE;", TEST_ZONE),
+    # ---- 2026-12-10 补：首轮跑完变异表后的缺口（断链、名字文字、记忆的位）----
+    ("Z35 分区加减键：链路断了也放行（白发一帧 0x15）",
+     '    if (s->link != UI_LINK_UP) return "主控连接中断，现在不能调整";\n    return NULL;',
+     "    return NULL;", TEST_ZONE),
+    ("Z36 水泵名字：冷 / 热写反",
+     'return is_hot ? "热水泵" : "冷水泵";',
+     'return is_hot ? "冷水泵" : "热水泵";', TEST_ZONE),
+    ("Z37 水箱名字：两路都看 TEC1 的位",
+     'const char *ui_tank_name(uint8_t hot, int ch)\n{\n    uint8_t is_hot = (uint8_t)((ch ? (hot >> 1) : hot) & 0x01u);',
+     'const char *ui_tank_name(uint8_t hot, int ch)\n{\n    uint8_t is_hot = (uint8_t)(hot & 0x01u);', TEST_ZONE),
+    ("Z38 名字记忆：TEC2 的方向动了 TEC1 的位",
+     "    if (dir2 == UI_TD_COOL) h = (uint8_t)(h & (uint8_t)~0x02u);",
+     "    if (dir2 == UI_TD_COOL) h = (uint8_t)(h & (uint8_t)~0x01u);", TEST_ZONE),
+    ("Z39 名字记忆：高位不带掉（bit2 以上留在记忆里）",
+     "    uint8_t h = (uint8_t)(hot & 0x03u);",
+    "    uint8_t h = hot;", TEST_ZONE),
+    # ---- 2026-12-10 补：自动温控模式下的阀键（阀归主控的分区规则管，主控拒绝手动切阀）----
+    ("Z40 分区状态：自动模式不记（阀键在自动模式下也放行，主控一定拒绝）",
+     "    out->auto_mode = (uint8_t)(in->mode != 0);",
+     "    out->auto_mode = 0;", TEST_ZONE),
+    ("Z41 分区差分：手动 / 自动换了不报",
+     "    if (was->auto_mode != now->auto_mode) m |= UI_Z_AUTO;",
+     "    if (0) m |= UI_Z_AUTO;", TEST_ZONE),
+    ("Z42 阀键：自动模式下不拦（阀归规则管，主控拒绝手动切换，白发一帧）",
+     '    if (s->auto_mode)          return "只能在手动模式下调节";',
+     '    if (0)          return "只能在手动模式下调节";', TEST_ZONE),
+    ("Z43 等回读：主控切到自动时说成普通拒绝",
+     "    if (in->mode != 0) return UI_MC_NOT_MANUAL;",
+     "    if (0) return UI_MC_NOT_MANUAL;", TEST_ZONE),
+    ("Z44 等回读：自动模式的原因压过急停（安全态说成\"不在手动模式\"）",
+     "    if (in->alarm & UI_PUMP_TRIP_ALARMS) return UI_MC_SAFE;\n    /* 点击之后主控被切到了自动（网页 / 另一端切的）：阀归规则管，手动切换被拒 */\n    if (in->mode != 0) return UI_MC_NOT_MANUAL;",
+     "    if (in->mode != 0) return UI_MC_NOT_MANUAL;\n    if (in->alarm & UI_PUMP_TRIP_ALARMS) return UI_MC_SAFE;\n    /* 点击之后主控被切到了自动（网页 / 另一端切的）：阀归规则管，手动切换被拒 */", TEST_ZONE),
 ]
 
 

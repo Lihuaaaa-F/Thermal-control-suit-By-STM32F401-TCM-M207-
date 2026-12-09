@@ -15,6 +15,13 @@
 用法（在 esp32/ 根目录）：python tests/mutation_control.py [--old <旧 control.c 路径>]
 编译器与 tests/run_m207_tests.sh 相同（MSVC cl + vcvars64）。
 退出码 0 = 全部按预期（旧实现红、每个非等价变异红、原版绿）。
+
+WP-ZONE（2026-12-10，老师新要求）之后的两处变化：
+  - 自动模式的判据换成"分区模拟体温 → 冷热阀 → 冷源 / 热源两路"。规则本体在 zone_sim.h
+    （tests/mutation_zone_sim.py）；这里新增 ZC 段，专改 control.c 里的接线（用例 ZA-1…ZA-9）。
+  - 体温读数的卡死判据停用：原先围着它的 M33 / M38 / M42 / M75 / M78 / M79 / M80 随判据退役，
+    反向变异 M83 守住"不许加回来"（用例 K1 / K2 / K9 / K9b：体温冻住也不进 SAFE）。
+  - "旧实现必须红"多一个对照物 ZONE_BASELINE（WP-ZONE 之前的最后一个提交）。
 """
 import os
 import re
@@ -28,6 +35,7 @@ CORE = os.path.join(ESP, "components", "tcs_core")
 VARS64 = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 TEST = os.path.join(HERE, "test_control_esp32.c")
 BASELINE = "d061041"
+ZONE_BASELINE = "2499370"     # WP-ZONE 之前的最后一个提交：ZA 接线用例与"体温冻住不判"反向用例的对照物
 
 _A = "if (!g_tcs.m207_online || g_tcs.m207_sensor_open\n"
 _B = "            || (s_safety_latch & (uint8_t)~SAFETY_BIT_BODY_LOST)) {"
@@ -65,7 +73,8 @@ MUTATIONS = [
        "    s_restore_tec2_ok = 0;")], ""),
     ("M11 自动模式退出 SAFE 复原故障前风扇（P1-1 回归）",
      [("        out_fan(0);                 /* 风扇归状态机管：先归零，本函数末尾当拍评估 */",
-       "        out_fan(s_fan_before_safe);")], ""),
+       "        out_fan(s_fan_before_safe);")],
+      "等价：leave_safe 末尾必调 auto_evaluate（M12 钉住），评估拍当拍把风扇同步成规则的结果——先归零与先复原故障前的选择都被它盖掉；两道一起删见 D03"),
     ("M12 自动模式退出 SAFE 不当拍评估",
      [("    if (auto_now) auto_evaluate(now_ms);", "    ;")], ""),
     ("M13 人工确认退出也复原 TEC2（P1-3）",
@@ -131,9 +140,14 @@ MUTATIONS = [
      [("#define CTRL_STUCK_WINDOW_MS    30000u", "#define CTRL_STUCK_WINDOW_MS    0xFFFFFFFFu")], ""),
     ("M32 卡死窗口 30000ms 改 30100ms",
      [("#define CTRL_STUCK_WINDOW_MS    30000u", "#define CTRL_STUCK_WINDOW_MS    30100u")], ""),
-    ("M33 体温卡死受布防门控（未布防就不判）",
-     [("        body_stuck = (uint8_t)(g_tcs.mode != 0 && (s_state == CTRL_HEAT || s_state == CTRL_COOL)",
-       "        body_stuck = (uint8_t)(commissioned() && g_tcs.mode != 0 && (s_state == CTRL_HEAT || s_state == CTRL_COOL)")], ""),
+# ---- WP-ZONE（2026-12-10）：体温那一路的卡死判据停用（自动模式不再读真实体温，模拟体温是常数）。
+#      原先围着它的 M33 / M38 / M42 / M75 / M78 / M79 / M80 随判据退役（改的都是已经不存在的支路）；
+#      反向变异 M83 守住"不许加回来"，用例是 test_control_esp32.c 的 K1 / K2 / K9 / K9b。----
+    ("M83 体温卡死判据恢复（WP-ZONE 回退：自动模式 TEC 开着 + 体温冻满 30 秒又进 SAFE）",
+     [("        if (tc1_stuck || tc2_stuck) {\n            tcs_alarm_raise(ALM_SENSOR_OPEN);",
+       "        if (g_tcs.mode != 0u && (s_state == CTRL_HEAT || s_state == CTRL_COOL)\n"
+       "            && stuck_is(&s_stuck_body, now_ms, s_tec_on_since[s_state == CTRL_COOL ? 0u : 1u])) tc1_stuck = 1;\n"
+       "        if (tc1_stuck || tc2_stuck) {\n            tcs_alarm_raise(ALM_SENSOR_OPEN);")], ""),
     ("M34 水温卡死不看 TEC 是否开着",
      [("        tc1_stuck  = (uint8_t)(s_tec_cmd_on[0] && stuck_is(&s_stuck_tc1, now_ms, s_tec_on_since[0]));",
        "        tc1_stuck  = (uint8_t)(m207_src_ok && stuck_is(&s_stuck_tc1, now_ms, now_ms - CTRL_STUCK_WINDOW_MS));")], ""),
@@ -152,9 +166,8 @@ MUTATIONS = [
     ("M37 STUCK 自愈不看读数是否恢复变化（还冻着也 2s 自清）",
      [("                          | (stuck_recovered(now_ms, stuck_chn) ? SAFETY_BIT_STUCK : 0u));",
        "                          | SAFETY_BIT_STUCK);")], ""),
-    ("M38 ack 清掉卡死借用的报警位（设备停在 SAFE 而屏上说不出原因）",
-     [("    if (!(lat & SAFETY_BIT_BODY_LOST) && !(stuck_chn & 1u) && g_tcs.body_sensor_ok)",
-       "    if (!(lat & SAFETY_BIT_BODY_LOST) && g_tcs.body_sensor_ok)")], ""),
+    # （M38 随体温卡死判据退役：涉事通道的 bit0 不再置位，"ack 不清借来的体温报警位"没有可判别的用例；
+    #   水温那一路的同一条保护由 M77 守住。）
     ("M39 ack 不看读数是否恢复变化就清 STUCK",
      [("        safety_set_ok(SAFETY_BIT_STUCK, stuck_recovered(s_poll_now_ms, stuck_chn));",
        "        safety_set_ok(SAFETY_BIT_STUCK, 1);")], ""),
@@ -164,11 +177,7 @@ MUTATIONS = [
     ("M41 上电不丢弃存储里留着的 STUCK 位",
      [("        s_safety_latch = (uint8_t)(lat & SAFETY_PERSIST_MASK);",
        "        s_safety_latch = lat;")], ""),
-    ("M42 体温卡死不分模式（手动模式下任何 TEC 开着就判）",
-     [("        body_stuck = (uint8_t)(g_tcs.mode != 0 && (s_state == CTRL_HEAT || s_state == CTRL_COOL)",
-       "        body_stuck = (uint8_t)((g_tcs.tec1_on || g_tcs.tec2_on)"),
-      ("                               && stuck_is(&s_stuck_body, now_ms, s_tec_on_since[0]));",
-       "                               && stuck_is(&s_stuck_body, now_ms, now_ms - CTRL_STUCK_WINDOW_MS));")], ""),
+    # （M42 随体温卡死判据退役，见上面的说明。）
     # ---- 2026-11-25 S 线 e3a：SAFE 到得了执行器（P1-09）。用例 P9-1…P9-7 在 test_control_esp32.c ----
     ("M43 SAFE 的关断不走安全关断通道（回到只占普通队列）",
      [("    if (force && s_ops.tec_force) s_ops.tec_force(ch, on);",
@@ -204,47 +213,29 @@ MUTATIONS = [
       ("    safety_set_ok(SAFETY_BIT_OVERTEMP, (uint8_t)!water_overtemp());   /* r7f R7-08：两路水温 */",
        "    safety_set_ok(SAFETY_BIT_OVERTEMP, (uint8_t)(g_tcs.tc1_act <= ALM_OVERTEMP_HARD_C));"),
       ("    if (!(lat & SAFETY_BIT_OVERTEMP) && !water_overtemp())   /* r7f R7-08：两路水温 */",
-       "    if (!(lat & SAFETY_BIT_OVERTEMP) && g_tcs.tc1_act <= ALM_OVERTEMP_HARD_C)")], ""),
+        "    if (!(lat & SAFETY_BIT_OVERTEMP) && g_tcs.tc1_act <= ALM_OVERTEMP_HARD_C)")], ""),
+    ("D03 自动模式退出 SAFE 先复原故障前的风扇 + 评估拍不下发风扇（两道一起删：风扇从此不跟规则）",
+      [("        out_fan(0);                 /* 风扇归状态机管：先归零，本函数末尾当拍评估 */",
+        "        out_fan(s_fan_before_safe);"),
+       ("    if (fan != (uint8_t)(g_tcs.fan_on ? 1u : 0u)) out_fan(fan);", "    (void)fan;")], ""),
     # ---- 2026-11-26 r7f（独立复核 R7-04，P2）：卡死判据的 30 秒起步盲窗 + 体温遮住水温。
     #      用例 K9b / K9c / K24 在 test_control_esp32.c ----
     ("M66 TEC 开沿不预判「读数早就冻住」（回到 30 秒起步盲窗）",
      [("    if (!c->last_change || !on_since) return 0;", "    if (1) return 0;")],
      "等价：R9-03 起预冻判据的收益被 30 秒确认窗吸收——预冻成立时挂起 30 秒才判，撤掉预冻则"
-     "走 stuck_is 的 30 秒宽限，两条路径都在开沿 +30 秒判（K9c 的 29.9 s / 30.1 s 两条断言"
+     "走 stuck_is 的 30 秒宽限，两条路径都在开沿 +30 秒判（K9c 的 29.9 s / 30.0 s 两条断言"
      "在变异前后一模一样）。预冻路径本身由 M82 钉住。"),
     # ---- 2026-11-26 r8f（独立复核 R8-01 / R8-02，P2）。用例 K25 / K24（K24b 是对照）在
-    #      test_control_esp32.c。R8-02 的修法撤掉了 r7f R7-04 的 tc1_pre 支路（它用 30 秒短窗口把
-    #      稳态水温也拖进涉事通道），原来的 M67 / M68 没有锚点了；回归变异改成 M78（把短窗口拖拽加回去）。----
+#      test_control_esp32.c。R8-02 的修法撤掉了 r7f R7-04 的 tc1_pre 支路（它用 30 秒短窗口把稳态水温
+#      也拖进涉事通道），原来的 M67 / M68 没有锚点了。
+#      （M78 / M79 / M80 随体温卡死判据退役，WP-ZONE 2026-12-10：它们改的都是"体温先判出来时"的支路；
+#        R9-02 的"锁存期间复查水温长窗口"一段随之从 control.c 删除——STUCK 只可能由水温自己判出来，
+#        涉事通道在 trip 那一拍就已经记全。）----
     ("M77 ack 清借来的报警位只认 TC1（TC2-only 卡死时屏上“没有原因”）",
      [("!(stuck_chn & (2u | 4u))", "!(stuck_chn & 2u)")], ""),
-    ("M78 体温先判出来时按 30 秒短窗口把也“没动”的水温记进涉事通道（R8-02 回退：稳态水温把设备按在 SAFE）",
-     [("            if (tc1_stuck || tc2_stuck)  tcs_alarm_raise(ALM_SENSOR_OPEN);   /* 两路水温共用借来的这一位 */\n"
-       "            SAFETY_LOCK();",
-       "            if (tc1_stuck || tc2_stuck)  tcs_alarm_raise(ALM_SENSOR_OPEN);   /* 两路水温共用借来的这一位 */\n"
-       "            if (body_stuck && s_tec_cmd_on[0] && stuck_is(&s_stuck_tc1, now_ms, s_tec_on_since[0]))\n"
-       "                tcs_alarm_raise(ALM_SENSOR_OPEN);\n"
-       "            SAFETY_LOCK();"),
-      ("            s_stuck_chn |= (uint8_t)((body_stuck ? 1u : 0u) | (tc1_stuck ? 2u : 0u) | (tc2_stuck ? 4u : 0u));",
-       "            s_stuck_chn |= (uint8_t)((body_stuck ? 1u : 0u) | (tc1_stuck ? 2u : 0u) | (tc2_stuck ? 4u : 0u));\n"
-       "            if (body_stuck && s_tec_cmd_on[0] && stuck_is(&s_stuck_tc1, now_ms, s_tec_on_since[0])) s_stuck_chn |= 2u;")], ""),
-    ("M79 TEC 开沿的体温预冻判据恢复（R8-03 回退：自动进 HEAT 的当拍就可能误进 SAFE）",
-     [("        body_stuck = (uint8_t)(g_tcs.mode != 0 && (s_state == CTRL_HEAT || s_state == CTRL_COOL)\n"
-       "                               && stuck_is(&s_stuck_body, now_ms, s_tec_on_since[0]));",
-       "        body_stuck = (uint8_t)(g_tcs.mode != 0 && (s_state == CTRL_HEAT || s_state == CTRL_COOL)\n"
-       "                               && (stuck_is(&s_stuck_body, now_ms, s_tec_on_since[0])\n"
-       "                                   || stuck_prefrozen(&s_stuck_body, now_ms, s_tec_on_since[0], CTRL_STUCK_WINDOW_MS)));")], ""),
-    # ---- 2026-11-26 r9f（独立复核 R9-02，P2）。用例 K26 在 test_control_esp32.c。----
-    ("M80 锁存期间不再复查水温的长窗口（R9-02 回退：体温一恢复就放行，输出对着冻住的水温读数开下去）",
-     [("            if ((s_stuck_watch & 2u) && s_stuck_tc1.last_change && stuck_water_is(&s_stuck_tc1, now_ms)) wet |= 2u;\n"
-       "            if ((s_stuck_watch & 4u) && s_stuck_tc2.last_change && stuck_water_is(&s_stuck_tc2, now_ms)) wet |= 4u;",
-       "            ;"),
-      ("            if (body_stuck) { tc1_stuck |= tc1_pre; tc2_stuck |= tc2_pre; }   /* 报警位随下面同一条路径置 */",
-       "            (void)tc1_pre; (void)tc2_pre;")], ""),
-    ("M81 只含 STUCK 的锁存也落盘（R9-04 回退：ack+重锁每对 2 次 NVS 写，STUCK 写进去的值从没变过）",
-     [("    if (changed && (bit & SAFETY_PERSIST_MASK)) safety_persist_now();   /* 锁外取最新值落盘（N-04） */",
-       "    if (changed) safety_persist_now();   /* 锁外取最新值落盘（N-04） */"),
-      ("    if (drop && view_changed) safety_persist_now();      /* N-04：写当前值，不会用旧快照覆盖并发 trip */",
-       "    if (drop) safety_persist_now();      /* N-04：写当前值，不会用旧快照覆盖并发 trip */")], ""),
+("M81 只含 STUCK 的锁存也落盘（R9-04 回退：ack+重锁每对 2 次 NVS 写，STUCK 写进去的值从没变过）",
+     [("    if (changed && (bit & SAFETY_PERSIST_MASK)) {", "    if (changed) {"),
+      ("    if (drop && view_changed) safety_persist_now();", "    if (drop) safety_persist_now();")], ""),
     ("M82 水温预冻回到'开沿当拍'判卡死（R9-03 回退：热稳态 10 分钟不动就报探头断线）",
      [("                               || (stuck_water_prefrozen(0u, &s_stuck_tc1, now_ms)\n"
        "                                   && stuck_water_is(&s_stuck_tc1, now_ms)));",
@@ -253,21 +244,16 @@ MUTATIONS = [
     ("M62 ack 的超温判据只看 TC1",
      [("    safety_set_ok(SAFETY_BIT_OVERTEMP, (uint8_t)!water_overtemp());   /* r7f R7-08：两路水温 */",
        "    safety_set_ok(SAFETY_BIT_OVERTEMP, (uint8_t)(g_tcs.tc1_act <= ALM_OVERTEMP_HARD_C));")], ""),
-    ("M63 TC2 卡死判据不参与（回到只判 TC1 / 体温）",
-     [("        if (tc1_stuck || body_stuck || tc2_stuck) {", "        if (tc1_stuck || body_stuck) {")], ""),
-    # M64 / M65（r9f 更新）：R9-02 起"锁存期间复查水温长窗口"这一段也会把 TC2 记进涉事通道并报
-    # 借来的报警位，单改 trip 那一处已经不再等价于"TC2 没有任何保护"（变异会被这一段默默补上）。
-    # 两处一起删，变异的语义保持不变：TC2 卡死时既不进涉事通道，也不出可见报警。
-    ("M64 TC2 卡死不进涉事通道（自愈 / 确认不等它恢复变化）",
-     [("            s_stuck_chn |= (uint8_t)((body_stuck ? 1u : 0u) | (tc1_stuck ? 2u : 0u) | (tc2_stuck ? 4u : 0u));",
-       "            s_stuck_chn |= (uint8_t)((body_stuck ? 1u : 0u) | (tc1_stuck ? 2u : 0u));"),
-      ("            if ((s_stuck_watch & 4u) && s_stuck_tc2.last_change && stuck_water_is(&s_stuck_tc2, now_ms)) wet |= 4u;",
-       "            ;")], ""),
-    ("M65 TC2 卡死不报水路的报警位（屏上说不清为什么停在 SAFE）",
-     [("            if (tc1_stuck || tc2_stuck)  tcs_alarm_raise(ALM_SENSOR_OPEN);   /* 两路水温共用借来的这一位 */",
-       "            if (tc1_stuck)  tcs_alarm_raise(ALM_SENSOR_OPEN);"),
-      ("                tcs_alarm_raise(ALM_SENSOR_OPEN);\n            }\n        } else if (!(s_safety_latch & SAFETY_BIT_STUCK)) {",
-       "                if (wet & 2u) tcs_alarm_raise(ALM_SENSOR_OPEN);\n            }\n        } else if (!(s_safety_latch & SAFETY_BIT_STUCK)) {")], ""),
+("M63 TC2 卡死判据不参与（回到只判 TC1）",
+     [("        if (tc1_stuck || tc2_stuck) {", "        if (tc1_stuck) {")], ""),
+    # M64 / M65：TC2 卡死时既不进涉事通道，也不出可见报警（R9-02 的"锁存期间复查"一段已随体温卡死判据
+    # 退役从 control.c 删除，这两条回到只改 trip 那一处。）
+("M64 TC2 卡死不进涉事通道（自愈 / 确认不等它恢复变化）",
+     [("            s_stuck_chn |= (uint8_t)((tc1_stuck ? 2u : 0u) | (tc2_stuck ? 4u : 0u));",
+       "            s_stuck_chn |= (uint8_t)(tc1_stuck ? 2u : 0u);")], ""),
+("M65 TC2 卡死不报水路的报警位（屏上说不清为什么停在 SAFE）",
+     [("            tcs_alarm_raise(ALM_SENSOR_OPEN);           /* 两路水温共用借来的这一位 */",
+       "            if (tc1_stuck) tcs_alarm_raise(ALM_SENSOR_OPEN);   /* 变异：TC2 那一路不报 */")], ""),
     # ---- 2026-11-26 S 线 e3a（X06-F-03）：把 5 条 P0 安全路径的修复回退成修前写法，必须被抓住 ----
     ("M47 超温只报警不锁存（回到 P0-01 修前）",
      [("    if (g_tcs.tc1_act > ALM_OVERTEMP_HARD_C) {\n        tcs_alarm_raise(ALM_OVERTEMP);\n        safety_trip(SAFETY_BIT_OVERTEMP);",
@@ -302,12 +288,95 @@ MUTATIONS = [
     #      test_control_esp32.c；执行器那一侧的注入实现（water 命令 / m207_sim_water）在 SIM 档。
     ("M74 水温注入在生效也照判卡死（恒定水温的台架流程被自己打断）",
      [("        if (tc1_stuck  && stuck_src_injected(2u)) tc1_stuck  = 0;", "        ;")], ""),
-    ("M75 体温注入在生效也照判卡死",
-     [("        if (body_stuck && stuck_src_injected(1u)) body_stuck = 0;", "        ;")], ""),
+    # （M75 随体温卡死判据退役，见上面的说明；注入档里体温注入不再需要豁免——它本来就不判。）
     ("M76 豁免恒成立（交付档也豁免：真实读数冻结判不出来）",
      [("    uint8_t r = (uint8_t)((s_ops.stuck_exempt && s_ops.stuck_exempt(ch)) ? 1u : 0u);",
        "    uint8_t r = 1u;")], ""),
+    # ---- WP-ZONE（2026-12-10，老师新要求）：分区规则接进控制回路的接线。规则本体在 zone_sim.h
+    #      （tests/mutation_zone_sim.py）；这里改坏的是 control.c 里的接线，用例 ZA-1…ZA-9 在
+    #      test_control_esp32.c。----
+    ("ZC01 自动规则不跑（阀不摆、两路都不开）",
+     [("    want = zone_sim_auto(&s_zone, tgt);", "    (void)zone_sim_auto(&s_zone, tgt); want = 0;")], ""),
+    ("ZC02 冷热两路的需求报反（冷阀要冷却去开热源）",
+     [("    auto_channel(0, (uint8_t)(want & 1u), TEC_COOL_TARGET_C);\n"
+       "    auto_channel(1, (uint8_t)((want >> 1) & 1u), TEC_HEAT_TARGET_C);",
+       "    auto_channel(0, (uint8_t)((want >> 1) & 1u), TEC_COOL_TARGET_C);\n"
+       "    auto_channel(1, (uint8_t)(want & 1u), TEC_HEAT_TARGET_C);")], ""),
+    ("ZC03 冷源那一路的制冷目标写错",
+     [("    auto_channel(0, (uint8_t)(want & 1u), TEC_COOL_TARGET_C);", "    auto_channel(0, (uint8_t)(want & 1u), TEC_HEAT_TARGET_C);")], ""),
+    ("ZC04 热源那一路的制热目标写错",
+     [("    auto_channel(1, (uint8_t)((want >> 1) & 1u), TEC_HEAT_TARGET_C);", "    auto_channel(1, (uint8_t)((want >> 1) & 1u), TEC_COOL_TARGET_C);")], ""),
+    ("ZC05 目标不每拍从参数表现取（永远用默认 36.5）",
+     [("    for (i = 0; i < ZONE_N; i++) tgt[i] = zone_target_tenths(param_get(PARAM_ID_ZONE_TGT(i)));",
+       "    for (i = 0; i < ZONE_N; i++) tgt[i] = ZONE_T_DEFAULT;")], ""),
+    ("ZC06 进 / 退自动与退出安全态的收尾不关 TEC",
+     [("        if (tec_is_on((uint8_t)i)) out_tec_sw((uint8_t)(i + 1u), 0);", "        ;")], ""),
+    ("ZC07 进 / 退自动的收尾不关风扇",
+     [("    if (g_tcs.fan_on) out_fan(0);\n    s_last_eval = s_poll_now_ms - CTRL_EVAL_MS;",
+       "    s_last_eval = s_poll_now_ms - CTRL_EVAL_MS;")], ""),
+    ("ZC08 评估拍不下发风扇（风扇不跟自动输出走）",
+     [("    if (fan != (uint8_t)(g_tcs.fan_on ? 1u : 0u)) out_fan(fan);", "    (void)fan;")], ""),
+    ("ZC09 自动输出期间每拍重申风扇删掉（别处关了要等下一个评估拍）",
+     [("    if (!g_tcs.fan_on && g_tcs.mode != 0 && (s_auto_on[0] || s_auto_on[1])) out_fan(1);", "    ;")], ""),
+    ("ZC10 自动模式不再拒绝切风扇",
+     [("            if (g_tcs.mode != 0) return -2;\n            if (g_tcs.fan_on && manual_tec) return -2;",
+       "            if (g_tcs.fan_on && manual_tec) return -2;")], ""),
+    ("ZC11 急停 / 超温的安全态不全关阀",
+     [("    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) {\n        ZONE_LOCK();\n        zone_sim_valves_close(&s_zone);",
+       "    if (0) {\n        ZONE_LOCK();\n        zone_sim_valves_close(&s_zone);")], ""),
+    ("ZC12 通信类安全态也关阀（过严：自愈后规则要重新开阀、泵要重新起）",
+     [("    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) {\n        ZONE_LOCK();\n        zone_sim_valves_close(&s_zone);",
+       "    if (s_safety_latch) {\n        ZONE_LOCK();\n        zone_sim_valves_close(&s_zone);")], ""),
+    ("ZC13 急停 / 超温锁存期间切阀不拒绝",
+     [("    if (g_tcs.mode != 0u) return -2;\n    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) return -2;",
+       "    if (g_tcs.mode != 0u) return -2;")], ""),
+    ("ZC14 自动模式下切阀不拒绝（阀不归规则）",
+     [("    if (g_tcs.mode != 0u) return -2;\n    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) return -2;",
+       "    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) return -2;")], ""),
+    ("ZC15 泵的自动只看 TEC、不看阀",
+     [("    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_COLD)), safety);\n"
+       "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_HOT)), safety);",
+       "    pump_tick_ch(1, now, (uint8_t)g_tcs.tec1_on, safety);\n"
+       "    pump_tick_ch(2, now, (uint8_t)g_tcs.tec2_on, safety);")], ""),
+    ("ZC16 两路泵看的是对方那一路的阀",
+     [("    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_COLD)), safety);\n"
+       "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_HOT)), safety);",
+       "    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_HOT)), safety);\n"
+       "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_COLD)), safety);")], ""),
+    ("ZC17 阀命令的泵号算反（28..31 落到泵 2、32..35 落到泵 1）",
+     [("            return control_zone_valve_toggle(cmd >= TCS_CMD_V5_TOGGLE ? 2 : 1,",
+       "            return control_zone_valve_toggle(cmd >= TCS_CMD_V5_TOGGLE ? 1 : 2,")], ""),
+    ("ZC18 分区加减命令的区号写死成分区 1",
+     [("            return control_zone_step((cmd - TCS_CMD_ZONE1_DOWN) & 3, cmd >= TCS_CMD_ZONE1_UP);",
+       "            return control_zone_step(0, cmd >= TCS_CMD_ZONE1_UP);")], ""),
+    ("ZC19 到范围端点不报告（屏 / 网页把夹住当成功）",
+     [("    rv = zone_sim_step(&s_zone, zone, up);\n    ZONE_UNLOCK();\n    return rv;",
+       "    (void)zone_sim_step(&s_zone, zone, up);\n    ZONE_UNLOCK();\n    return 0;")], ""),
+    ("ZC20 上电不回默认（分区体温与阀留着上一次的）",
+     [("    zone_sim_init(&s_zone);", "    ;")], ""),
+    ("ZC21 快照方向：规则开着的冷源那一路报制热",
+     [("        if (ch == 1u && s_auto_on[0]) return TEC_DIR_COOL;", "        if (ch == 1u && s_auto_on[0]) return TEC_DIR_HEAT;")], ""),
+    ("ZC22 快照方向：规则开着的的热源那一路报制冷",
+     [("        if (ch == 2u && s_auto_on[1]) return TEC_DIR_HEAT;", "        if (ch == 2u && s_auto_on[1]) return TEC_DIR_COOL;")], ""),
+    ("ZC23 快照方向：自动模式的方向整段不报（规则开的通道被当成网页旧命令）",
+     [("        if (ch == 1u && s_auto_on[0]) return TEC_DIR_COOL;\n        if (ch == 2u && s_auto_on[1]) return TEC_DIR_HEAT;", "        ;")], ""),
+    ("ZC24 两路同时开时状态不报 COOL_AND_HEAT",
+     [("    if (s_auto_on[0] && s_auto_on[1]) return CTRL_COOL_AND_HEAT;", "    ;")], ""),
+    ("ZC25 评估节拍闸失效（每 100ms 都评估）",
+     [("    if (now_ms - s_last_eval < CTRL_EVAL_MS) return;", "    if (0) return;")], ""),
+    ("ZC26 没有有效体温样本时自动照常出力（M06-F-06 联锁去掉）",
+     [("    if (!g_tcs.body_sensor_ok) {\n        auto_release();", "    if (0) {\n        auto_release();")], ""),
+    ("ZC27 退回手动时不收自动输出",
+     [("        if (s_auto_engaged) {\n            s_auto_engaged = 0;\n            auto_release();\n        }",
+       "        s_auto_engaged = 0;")], ""),
+    ("ZC28 要开的那一路不看目标有没有被受理",
+     [("        if (out_tec_temp(ch, target_c) == 0) {", "        if (1) {")], ""),
+    ("ZC29 规则不要了也不关",
+     [("    } else if (!need && s_auto_on[i]) {", "    } else if (0) {")], ""),
+    ("ZC30 通道被别处关了仍算'规则开着'（不重开）",
+     [("    if (s_auto_on[i] && !tec_is_on(i)) s_auto_on[i] = 0;", "    ;")], ""),
 ]
+
 
 
 def run_cl(work, control_c):
@@ -355,6 +424,55 @@ def compile_run(control_src_text):
     return run_cl(d, c)
 
 
+# 旧实现里没有的新接口：只为链接补上"什么都不改"的桩——各自的用例在旧实现上必须是红的。
+# 每项 (符号名, 桩代码)；按"旧 control.c 里没有这个符号"逐个补。
+# 桩的取值沿用本脚本原先那几条：control_tec_known 恒回"已知"（P9-6 的"离线 = 未知"在旧实现上照样红）、
+# control_tec_cmd / control_tec_act 回修前那个与命令混用的字段。
+_LINK_STUBS = (
+    ("control_ms_from_us",
+     "uint32_t control_ms_from_us(int64_t us) { return (uint32_t)((uint64_t)us / 1000u); }\n"),
+    ("control_param_check",
+     "int control_param_check(uint16_t id, float v) { (void)id; (void)v; return 0; }\n"),
+    ("control_apply_cmd_src",
+     "int control_apply_cmd_src(uint8_t cmd, uint8_t src) { (void)src; return control_apply_cmd(cmd); }\n"),
+    ("tcs_emergency_stop_src",
+     "void tcs_emergency_stop_src(uint8_t src) { (void)src; tcs_emergency_stop(); }\n"),
+    ("control_tec_known", "uint8_t control_tec_known(void) { return 0x03u; }\n"),
+    ("control_tec_cmd",
+     "uint8_t control_tec_cmd(uint8_t ch) { (void)ch; return g_tcs.tec1_on; }\n"
+     "uint8_t control_tec_act(uint8_t ch) { (void)ch; return g_tcs.tec1_on; }\n"),
+    ("control_tec_echo_set",
+     "void control_tec_echo_set(uint8_t ch, uint8_t on) {\n"
+     "    if (ch == 1) g_tcs.tec1_on = on ? 1u : 0u; else if (ch == 2) g_tcs.tec2_on = on ? 1u : 0u; }\n"),
+    ("control_safety_persist", "void control_safety_persist(void) {}\n"),
+    ("control_tec_dir", "uint8_t control_tec_dir(uint8_t ch) { (void)ch; return 0; }\n"),
+    ("control_pump_mode", "uint8_t control_pump_mode(uint8_t ch) { (void)ch; return 0xFF; }\n"),
+    ("control_pump_warn", "uint8_t control_pump_warn(void) { return 0; }\n"),
+    ("control_manual_pump",
+     "int control_manual_pump(uint8_t ch, uint8_t mode, uint32_t ttl_ms) { (void)ch; (void)mode; (void)ttl_ms; return -1; }\n"),
+    # WP-ZONE：分区接口与单测钩子（旧实现没有分区规则，桩一律"拒绝 / 空"）
+    ("control_zone_step", "int control_zone_step(int zone, int up) { (void)zone; (void)up; return -1; }\n"),
+    ("control_zone_reset", "int control_zone_reset(void) { return -1; }\n"),
+    ("control_zone_valve_toggle",
+     "int control_zone_valve_toggle(int pump, int zone) { (void)pump; (void)zone; return -1; }\n"),
+    ("control_zone_any", "uint8_t control_zone_any(int pump) { (void)pump; return 0; }\n"),
+    ("control_zone_view",
+     "void control_zone_view(zone_view_t *out) { int i; if (!out) return;\n"
+     "    for (i = 0; i < ZONE_N; i++) out->temp_c[i] = 0.0f; out->valve = 0; out->zflags = 0; }\n"),
+    ("control_test_zone_set", "void control_test_zone_set(int zone, uint16_t t) { (void)zone; (void)t; }\n"),
+    ("control_test_valve_set", "void control_test_valve_set(uint8_t valve) { (void)valve; }\n"),
+)
+
+
+def with_stubs(text):
+    """给旧实现补上它没有的新接口（只为链接）。按"符号名后紧跟括号"找，注释里提到的不算。"""
+    for sym, code in _LINK_STUBS:
+        if not re.search(r"\b%s\s*\(" % re.escape(sym), text):
+            text += "\n/* mutation_control.py: 基线没有 %s，为链接补上 */\n%s" % (sym, code)
+    return text
+
+
+
 def fails_of(out):
     return re.findall(r"^FAIL: (.+?) \(line", out, flags=re.M)
 
@@ -375,55 +493,47 @@ def main():
     m = re.search(r"PASS=(\d+) FAIL=(\d+)", out)
     print("[current] PASS=%s FAIL=%s" % (m.group(1), m.group(2)))
 
-    # 1) 旧实现必须红，且红在新用例上
+    # 1) 旧实现必须红，且红在新用例上。两个对照物：
+    #    BASELINE（d061041，U 线开工前）—— W2 用例的对照物，以后不随分支前进而变；
+    #    ZONE_BASELINE（2499370，WP-ZONE 之前）—— ZA 接线用例与"体温冻住不判"反向用例的对照物。
+    #    要对照别的版本用 --old 指定路径（只跑那一个）。
+    def old_check(label, text, prefixes, need):
+        """text = 旧 control.c；prefixes = 必须变红的用例名前缀；need = 至少几条。返回 0 = 符合预期。"""
+        if not text.strip():
+            print("[%s] SKIP: 取不到旧实现" % label)
+            return 1
+        text = with_stubs(text)
+        ok, out, rc = compile_run(text)
+        if not ok:
+            print("[%s] COMPILE FAIL（旧实现缺少新接口？不得如此——测试只用旧接口 + with_stubs 的链接桩）" % label)
+            print(out[-1500:])
+            return 1
+        fl = fails_of(out)
+        m = re.search(r"PASS=(\d+) FAIL=(\d+)", out)
+        hit = [x for x in fl if x.startswith(prefixes)]
+        print("[%s] rc=%s PASS=%s FAIL=%s (%s fails: %d)"
+              % (label, rc, m and m.group(1), m and m.group(2), "/".join(prefixes), len(hit)))
+        for x in fl:
+            print("    red: " + x)
+        if rc == 0 or len(hit) < need:
+            print("[%s] NOT DISCRIMINATING: 旧实现没有被足够多的新用例抓红" % label)
+            return 1
+        return 0
+
+    def git_show(commit):
+        return subprocess.run(["git", "-C", ESP, "show", commit + ":esp32/components/tcs_core/control.c"],
+                              capture_output=True, text=True, encoding="utf-8").stdout
+
     old_arg = None
     if "--old" in sys.argv:
         old_arg = sys.argv[sys.argv.index("--old") + 1]
     if old_arg:
-        with open(old_arg, encoding="utf-8") as f:
-            old = f.read()
+        with open(old_arg, encoding="utf-8") as fh:
+            bad += old_check("old impl", fh.read(), ("W2-",), 5)
     else:
-        old = subprocess.run(["git", "-C", ESP, "show",
-                              BASELINE + ":esp32/components/tcs_core/control.c"],
-                             capture_output=True, text=True, encoding="utf-8").stdout
-    # 基线里没有 U 线之后新增的这几个函数：补上"什么都不改"的实现只为让测试链接得过。
-    # W2-21 测的是 control_ms_from_us 本身、W2-22/23 测的是新加的行为，它们在旧实现上绿是正常的。
-    if "control_ms_from_us" not in old:
-        old += ("\n/* mutation_control.py: 基线没有这些函数，为链接补上 */\n"
-                "uint32_t control_ms_from_us(int64_t us) { return (uint32_t)((uint64_t)us / 1000u); }\n"
-                "int control_param_check(uint16_t id, float v) { (void)id; (void)v; return 0; }\n"
-                "int control_apply_cmd_src(uint8_t cmd, uint8_t src) { (void)src; return control_apply_cmd(cmd); }\n"
-                "void tcs_emergency_stop_src(uint8_t src) { (void)src; tcs_emergency_stop(); }\n")
-    # S 线 e3a（P1-09）：更近的基线已含上面那几个函数，缺的是这个读接口。桩恒回"已知"，
-    # 所以 P9-6 的"离线 = 未知"断言在旧实现上照样是红的。
-    if "control_tec_known" not in old:
-        old += ("\n/* mutation_control.py: 基线没有 control_tec_known，为链接补上 */\n"
-                "uint8_t control_tec_known(void) { return 0x03u; }\n")
-    # S 线 e3a（X03-F-08）：命令 / 回显取值接口；桩回到修前的口径（两者都是那个混用字段）
-    if "control_tec_cmd" not in old:
-        old += ("\n/* mutation_control.py: 基线没有 control_tec_cmd / control_tec_act，为链接补上 */\n"
-                "uint8_t control_tec_cmd(uint8_t ch) { (void)ch; return g_tcs.tec1_on; }\n"
-                "uint8_t control_tec_act(uint8_t ch) { (void)ch; return g_tcs.tec1_on; }\n")
-    # S 线 i3（P1-09 收口）：模块回显改成独立字段后的写入口；桩回到修前的耦合（回显 = 那个混用字段）
-    if "control_tec_echo_set" not in old:
-        old += ("\n/* mutation_control.py: 基线没有 control_tec_echo_set，为链接补上（修前：回显就是混用字段）*/\n"
-                "void control_tec_echo_set(uint8_t ch, uint8_t on) {\n"
-                "    if (ch == 1) g_tcs.tec1_on = on ? 1u : 0u; else if (ch == 2) g_tcs.tec2_on = on ? 1u : 0u; }\n")
-    ok, out, rc = compile_run(old)
-    if ok:
-        fl = fails_of(out)
-        m = re.search(r"PASS=(\d+) FAIL=(\d+)", out)
-        w2 = [x for x in fl if x.startswith("W2-")]
-        print("[old impl] rc=%s PASS=%s FAIL=%s (W2 fails: %d)" % (rc, m and m.group(1), m and m.group(2), len(w2)))
-        for x in fl:
-            print("    red: " + x)
-        if rc == 0 or len(w2) < 5:
-            print("[old impl] NOT DISCRIMINATING: 旧实现没有被足够多的新用例抓红")
-            bad += 1
-    else:
-        print("[old impl] COMPILE FAIL（旧实现缺少新接口？不得如此——测试只用旧接口）")
-        print(out[-1500:])
-        bad += 1
+        bad += old_check("old impl", git_show(BASELINE), ("W2-",), 5)
+        bad += old_check("pre-zone impl", git_show(ZONE_BASELINE), ("ZA-", "K1 ", "K2 "), 10)
+
 
     # 2) 变异必须红（注明"等价"的允许存活）
     for name, edits, note in MUTATIONS:

@@ -12,6 +12,7 @@
 
 #include "lvgl.h"
 #include "tcs_tokens_lvgl.h"
+#include "tcs_profile.h"     /* TCS_PROFILE：控件坐标登记只在台架 / 仿真档 */
 
 LV_FONT_DECLARE(tcs_font_lv24);
 LV_FONT_DECLARE(tcs_font_lv_ext);
@@ -61,6 +62,8 @@ lv_obj_t *ui_text_center(lv_obj_t *parent, const lv_font_t *f, lv_color_t c, con
 #define UI_BTN_ON_COOL   9
 #define UI_BTN_ON_HEAT   10
 #define UI_BTN_ON_PAUSE  11
+/* WP-ZONE（2026-12-09）：开着的分区阀 / 热阀状态块——红底白字（冷阀沿用 UI_BTN_ON_COOL 的蓝）*/
+#define UI_BTN_ON_HOT    12
 
 typedef struct { lv_obj_t *obj; lv_obj_t *label; uint8_t style; } ui_button_t;
 
@@ -68,6 +71,41 @@ ui_button_t ui_button(lv_obj_t *p, int x, int y, int w, int h, const char *text,
                       const lv_font_t *f, lv_event_cb_t cb, void *user);
 void ui_button_set_text(ui_button_t *b, const char *text);
 void ui_button_set_style(ui_button_t *b, int style);
+
+/* ---- 长按连调（WP-ZONE，2026-12-09）----
+ * 与 ui_button 相同，另外把同一个回调、同一份 user 也挂给 LV_EVENT_PRESSED / LONG_PRESSED / LONG_PRESSED_REPEAT：
+ * 按住 UI_REPEAT_FIRST_MS 走第一步，之后每 UI_REPEAT_MS 一步。节拍是输入设备的 long_press_time /
+ * long_press_repeat_time（lv_port_indev.c 设成这两个常量）。
+ * LVGL 的规则：长按过，松开时照样发 CLICKED——回调里用 ui_press_was_long() 把这一下滤掉，否则松手多走一步：
+ *     static void clk(lv_event_t *e) {
+ *         if (lv_event_get_code(e) == LV_EVENT_PRESSED) return;
+ *         if (lv_event_get_code(e) == LV_EVENT_CLICKED && ui_press_was_long(lv_event_get_target(e))) return;
+ *         ...走一步...
+ *     } */
+ui_button_t ui_button_repeat(lv_obj_t *p, int x, int y, int w, int h, const char *text, int style,
+                             const lv_font_t *f, lv_event_cb_t cb, void *user);
+/* 这一下按压过程中有没有发生过长按（只对 ui_button_repeat 建的键有意义）*/
+int ui_press_was_long(lv_obj_t *btn);
+
+/* ---- 状态块：外观同按钮、不可点，只用来显示"开 / 关"这类状态（自动页的阀状态）---- */
+ui_button_t ui_chip(lv_obj_t *p, int x, int y, int w, int h, const char *text, const lv_font_t *f);
+void ui_chip_set(ui_button_t *c, const char *text, int style);
+
+/* ---- 矢量 − / ＋：不依赖字库里的符号，粗细位置都可控；颜色可随后改（置灰 / 选中）---- */
+typedef struct { lv_obj_t *a, *b; } ui_sym_t;       /* b = 竖臂（减号没有，为 NULL）*/
+ui_sym_t ui_symbol(lv_obj_t *btn, int plus, int arm, int thick, lv_color_t c);
+void ui_symbol_color(const ui_sym_t *s, lv_color_t c);
+
+#if TCS_PROFILE >= 1
+/* ---- 台架 / 仿真档：控件坐标登记（交付档不编译）----
+ * ui_button / ui_card / ui_chip 建的时候把自己的矩形记进 g_ui_rects（屏幕绝对坐标），
+ * 主机端 tools/site/ui_rects.py 经探针读出来，逐页查重叠 / 出屏 / 键高 / 间距。
+ * 每条 5 个字：x, y, w, h, kind（1 可点键 2 卡片 3 状态块）。切页时清零。*/
+#define UI_RECT_MAX  96
+extern volatile uint32_t g_ui_rects[UI_RECT_MAX * 5];
+extern volatile uint32_t g_ui_rect_n;
+void ui_rect_reset(void);
+#endif
 
 /* ---- 状态胶囊：圆点 + 文字，整组居中；宽度随文字 ---- */
 typedef struct { lv_obj_t *obj; lv_obj_t *dot; lv_obj_t *label; int h; } ui_pill_t;

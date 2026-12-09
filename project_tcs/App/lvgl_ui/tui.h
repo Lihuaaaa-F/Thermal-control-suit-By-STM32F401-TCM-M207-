@@ -38,16 +38,14 @@ void tui_input_refresh(void);
  * 二级页另有 set_banner_room(room)：横幅占 y 64..120，会压住页面内容；room=1 时页面把内容
  * 挪开（只改位置，不重建对象），room=0 时挪回。由 tui.c 在横幅出现/消失时调用。*/
 void tui_p0_build(lv_obj_t *scr);   int tui_p0_update(void);   /* 主页 */
+/* 调参页（WP-ZONE，2026-12-09 起两页各 4 行：第 1 页四个分区目标温度，第 2 页原来的四个参数；只留加减、步长 0.1、长按连调）*/
 void tui_p1_build(lv_obj_t *scr);   int tui_p1_update(void);   void tui_p1_set_banner_room(int room);
 void tui_p2_build(lv_obj_t *scr);   int tui_p2_update(void);   void tui_p2_set_banner_room(int room);
 void tui_p3_build(lv_obj_t *scr);   int tui_p3_update(void);   void tui_p3_set_banner_room(int room);
-/* m1"模式"页（2026-11-26）：手动模式下两路 TEC 各点"制冷 / 暂停 / 制热"，手动 / 自动两页都显示功率。
- * WP-PUMP（2026-12-07）：标题行右侧多了"温控 | 水泵"两个标签页；tab 0 = 温控（上面的内容），
- * tab 1 = 水泵（两路水泵各"自动 / 开 / 关"）。底栏风扇 / 切换模式 / 急停两个标签页共用。 */
+/* 模式页（2026-11-26 起；WP-ZONE 2026-12-09 改版）：手动页四行（水箱行 + 它的泵与阀 ×2），两路 TEC 各点
+ * "制冷 / 暂停 / 制热"；自动页 = 模拟页：两个水箱信息块 + 四张分区卡（分区体温加减、阀状态只显示）。
+ * 底栏：手动页"风扇 / 切换到自动模式 / 急停"，自动页"切换到手动模式 / 急停"（风扇全自动，不给键）。 */
 void tui_p4_build(lv_obj_t *scr);   int tui_p4_update(void);   void tui_p4_set_banner_room(int room);
-/* 选哪个标签页（0 温控 / 1 水泵）。只在台架 / 仿真档给走查命令用（tui.c 的 g_ui_cmd 18 / 19）；
- * 真机上点标题行的两个标签键。改了之后由走查命令自己请求重建当前页。*/
-void tui_p4_set_tab(int tab);
 #if TCS_PROFILE >= 1
 void tui_diag_build(lv_obj_t *scr, int mode);                   /* 诊断页（只走查用；交付档不编译）*/
 void tui_diag_set_mode(int mode);
@@ -73,19 +71,29 @@ void ui_toast(const char *text);
 
 /* ---- 走查钩子（probe 写 g_ui_cmd；只在台架/仿真档，2026-11-24 S 线 C01）----
  * 1=dlg_estop 2=dlg_mode 3=goto 调参 4=goto 曲线 5=goto 连接 6=风扇切换 7=切手动
- * 8=点击横幅 9=TUNE +step 10=TUNE -step 11=TUNE 步进切换 12=TUNE 行选择+1 13=HOME
- * 14=TUNE 滑条中点 15=关弹窗 16=关旧弹窗→开急停弹窗 100..103=诊断页 17=goto 模式页（m1，2026-11-26）
- * 18=模式页·温控标签 19=模式页·水泵标签（WP-PUMP，2026-12-07；只换页面内容，不发任何执行器命令）
+ * 8=点击横幅 9=TUNE 选中行 +0.1 10=TUNE 选中行 -0.1 11=TUNE 翻到另一页 12=TUNE 行选择+1 13=HOME
+ * 15=关弹窗 16=关旧弹窗→开急停弹窗 17=goto 模式页（m1，2026-11-26）100..103=诊断页
+ * 200+i=TUNE 第 i 行设到范围最大值 210+i=设到最小值（WP-ZONE，帧矩阵取证用；直接写镜像、不发帧）
+ * WP-ZONE（2026-12-09）：11 原为"步进切换"、14 原为"滑条中点"、18 / 19 原为模式页两个标签页——
+ * 步进键、滑条、标签页都随这次改版去掉了，命令号留空不复用。
  * 审查条目 M03-F-12：g_ui_cmd 能开弹窗、切页、切风扇、切手动——交付档里没有这个变量，
- * 也没有消费它的代码。tui_step_toggle 不在此列：调参页自己的步进按钮在用。 */
+ * 也没有消费它的代码。 */
+/* 调参页翻页：三档都有（底栏"下一页"键 clk_next 调它；定义在 tui_p1.c，不在条件块里）。
+ * 2026-12-10 构建矩阵抓到：原型原先只在下面这个台架 / 仿真档条件块里，交付档里 clk_next 调它是
+ * 隐式声明（-Wimplicit-function-declaration，交付档告警 4 → 6）。原型不该跟着走查钩子进条件块。*/
+void tui_tune_next_page(void);
 #if TCS_PROFILE >= 1
 extern volatile uint32_t g_ui_cmd;
 void tui_step_param(int dir);
 void tui_sel_next(void);
-void tui_slider_center(void);
+void tui_tune_set_extreme(int row, int to_max);
+/* 冻结输入（帧矩阵取证）：g_ui_inj_on 非 0 时 tui.c 的 input_refresh 不再重读链路 / 快照，
+ * 画面完全由主机写进 g_ui_inj_ptr 指向的那份 ui_in_t 决定。台架上做不出的状态（模块在线、最大数值、
+ * 冷热翻转）靠它摆出来；只在屏上画，不向主控发任何命令。交付档没有这两个符号。 */
+extern volatile uint32_t g_ui_inj_on;
+extern ui_in_t *g_ui_inj_ptr;
 /* tui_sel_param_id() 已删（审查条目 M03-F-14 死代码）：2026-11-24 核对全仓零调用者，连台架档里也没有人用。 */
 #endif
-void tui_step_toggle(void);
 
 /* 运行统计（probe 直读）：[0] 整页重建 [1] 就地更新 [2] 横幅重建 [3] 横幅点击
  * [4] 提示条次数 [5] 状态变化→上屏 最大延迟 ms [6] 最近一次延迟 ms

@@ -51,6 +51,13 @@ typedef struct {
     uint8_t  pump_on;                    /* bit0 = 泵1 在转，bit1 = 泵2（主控回读的实际输出）*/
     uint8_t  pump_mode;                  /* bits0-1 = 泵1、bits2-3 = 泵2 的设置：TCS_PUMP_MODE_AUTO / ON / OFF */
     uint8_t  pump_warn;                  /* bit0 = 泵1、bit1 = 泵2：TEC 在转却被强制关（主控判定的告警）*/
+    /* WP-ZONE（2026-12-09，老师新要求）：四个分区的体温（模拟值）与两路泵各自的四个分区阀（同样是模拟的开关）。
+     * 取自主控快照末尾（协议 v4 的 0x20 / 0x21）。同样只在主控在线时有意义。
+     * zone_tgt 来自屏端注册表镜像（参数 0x0B..0x0E：分区目标温度）；tank_hot 是水箱名字的记忆（见 ui_tank_remember）。*/
+    float    zone[4];                      /* 分区 0..3（腋下 / 前胸 / 后背 / 手臂）的体温 */
+    float    zone_tgt[4];                  /* 分区目标温度 */
+    uint8_t  valve;                        /* bit0-3 = 泵1 的分区 0..3 阀，bit4-7 = 泵2；1 = 开 */
+    uint8_t  tank_hot;                     /* bit0 = TEC1 这一路叫热水箱，bit1 = TEC2 */
 } ui_in_t;
 
 /* ====== 连接视图 ====== */
@@ -150,6 +157,7 @@ typedef struct {
     uint8_t   tec_known;         /* S 线 i3：bit0 = TEC1 bit1 = TEC2 的开关状态可信；主控不在时为 0 */
     uint8_t   pump_warn;         /* WP-PUMP：bit0 = 泵1、bit1 = 泵2 强关告警（主页胶囊画红）；主控不在时为 0 */
     uint8_t   pump1, pump2;      /* WP-PUMP：两路水泵在转（主页"泵开 / 泵关"胶囊）；主控不在时为 0（画"泵？"）*/
+    uint8_t   tank_hot;          /* WP-ZONE：水箱名字的记忆（ui_in_t.tank_hot 原样带过来）；主控不在时沿用上一次的 */
 } ui_home_t;
 
 #define UI_H_LINK   (1u << 0)   /* 顶栏状态条（主控 / 模块两枚胶囊一起重画）*/
@@ -162,6 +170,7 @@ typedef struct {
 #define UI_H_ESTOP  (1u << 7)
 #define UI_H_TECK   (1u << 8)   /* S 线 i3：某一路 TEC 的开关状态在"可信 / 未知"之间变了：TEC 胶囊重画 */
 #define UI_H_PUMP   (1u << 9)   /* WP-PUMP：某一路水泵的开关 / 强关告警变了：泵胶囊重画（页面自己看是哪一路）*/
+#define UI_H_NAME   (1u << 10)  /* WP-ZONE：某一路水箱改叫冷水箱 / 热水箱了：卡标题重画 */
 
 void     ui_home_state(const ui_in_t *in, const ui_link_view_t *lv, ui_home_t *out);
 uint32_t ui_home_diff(const ui_home_t *was, const ui_home_t *now);   /* 位或：UI_H_* */
@@ -250,7 +259,7 @@ const char           *ui_mode_cmd_hint(ui_mode_cmd_result_t r);
 
 /* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页 ======
  * 两路水泵各三个键"自动 / 开 / 关"。与 TEC 方向键的三点不同：
- *   ① 不分手动 / 自动温控模式——水泵的自动只跟 TEC 开没开走，任何模式下都可以改；
+ *   ① 不分手动 / 自动温控模式——水泵的自动跟"TEC 在转或这一路有阀开着"走（WP-ZONE 起），任何模式下都可以改；
  *   ② 急停 / 超温时主控一定在安全态、两泵强制开，点了不发帧；模块 / 探头 / 体温报警不提前拦
  *      （未布防时这三位只置报警位、主控并不在安全态——台架上不接 M207 就是这样），发给主控裁决；
  *   ③ 没有方向，只有设置（AUTO / ON / OFF）与实际输出两件事：高亮跟设置，"运行 / 停止"跟实际输出。
@@ -261,7 +270,7 @@ typedef struct {
     uint8_t   trip;              /* 1 = 急停 / 超温锁存中：主控一定在安全态、一定拒绝手动设置 → 点了不发帧 */
     uint8_t   on[2];             /* 下标 0 = 泵1（TEC1），1 = 泵2（TEC2）：实际输出 */
     uint8_t   mode[2];           /* 当前设置：UI_PUMP_AUTO / ON / OFF */
-    uint8_t   warn[2];           /* 1 = TEC 在转却被强制关 */
+    uint8_t   warn[2];           /* 1 = TEC 在转或有阀开着，却被强制关 */
 } ui_pump_state_t;
 
 #define UI_PUMP_AUTO TCS_PUMP_MODE_AUTO
@@ -281,7 +290,7 @@ uint32_t    ui_pump_diff(const ui_pump_state_t *was, const ui_pump_state_t *now)
 int ui_pump_btn_style(const ui_pump_state_t *s, int ch, int mode);
 
 /* 实际输出的文字："运行" / "停止"；安全态下被强制开 = "强制运行"（设置停在"关"或"自动"时才这么写，
- * 设置是"开"时泵转就是设置的结果，仍写"运行"）；TEC 在转却被强制关 = "强关告警"；主控断开 = "未知" */
+ * 设置是"开"时泵转就是设置的结果，仍写"运行"）；TEC 在转或有阀开着却被强制关 = "强关告警"；主控断开 = "未知" */
 const char *ui_pump_state_text(const ui_pump_state_t *s, int ch);
 
 /* 点水泵键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）。
@@ -300,6 +309,73 @@ typedef struct {
 
 void                  ui_pump_cmd_start(ui_pump_cmd_t *c, const ui_in_t *in, uint8_t ch, uint8_t mode);
 ui_mode_cmd_result_t  ui_pump_cmd_poll(ui_pump_cmd_t *c, const ui_in_t *in, uint8_t mode_now);
+
+/* ====== WP-ZONE（2026-12-09，老师新要求）：水箱 / 水泵的名字，分区体温与分区阀 ======
+ * 水箱改叫冷水箱 / 热水箱：跟各自 TEC 的方向走——制冷的那一路叫冷水箱，制热的叫热水箱（"全局都改"）。
+ * 暂停、未知、或"开着但不是模式页设的方向"时沿用上一次的名字（名字来回跳比不改更糟）；
+ * 开机还没出现过方向时左卡冷水箱、右卡热水箱。泵随水箱叫冷水泵 / 热水泵。
+ * hot 的 bit0 = TEC1（下标 0）叫热水箱，bit1 = TEC2（下标 1）。画在 tui_p0 / tui_p2 / tui_p4_mode。 */
+#define UI_TANK_BOOT_HOT  0x02u
+/* 喂进这一拍两路的方向（ui_mode_state_t.dir，主控在线且可信时才是冷 / 热），返回更新后的记忆 */
+uint8_t     ui_tank_remember(uint8_t hot, ui_tec_dir_t dir1, ui_tec_dir_t dir2);
+const char *ui_tank_name(uint8_t hot, int ch);       /* "冷水箱" / "热水箱" */
+const char *ui_pump_name(uint8_t hot, int ch);       /* "冷水泵" / "热水泵" */
+
+/* 自动页（模拟页）与手动页的泵阀行共用的状态。
+ * 分区 0..3 = 腋下 / 前胸 / 后背 / 手臂；泵 0 = 泵1（自动模式下的冷源那一路），泵 1 = 泵2。 */
+typedef struct {
+    ui_link_t link;
+    uint8_t   trip;              /* 1 = 急停 / 超温锁存中（与 ui_pump_state_t.trip 同一口径）：主控在安全态、阀被规则全关，阀键点了不发帧 */
+    uint8_t   valve[2][4];       /* [泵 0/1][分区 0..3]：1 = 开（主控回读）*/
+    uint8_t   auto_mode;         /* 1 = 自动温控模式：阀由主控的分区规则接管（主控拒绝手动切阀）→ 阀键点了不发帧 */
+    float     target[4];         /* 分区目标温度（参数 0x0B..0x0E 的镜像）*/
+} ui_zone_state_t;
+
+#define UI_Z_LINK  (1u << 0)
+#define UI_Z_TRIP  (1u << 1)
+#define UI_Z_VALVE (1u << 2)     /* 任何一个阀变了（页面自己看是哪个）*/
+#define UI_Z_TGT   (1u << 3)     /* 目标温度变了 */
+#define UI_Z_AUTO  (1u << 4)     /* 手动 / 自动换了：阀键能不能点跟着变 */
+
+void        ui_zone_state(const ui_in_t *in, const ui_link_view_t *lv, ui_zone_state_t *out);
+uint32_t    ui_zone_diff(const ui_zone_state_t *was, const ui_zone_state_t *now);   /* 位或：UI_Z_* */
+const char *ui_zone_name(int z);                  /* "腋下" / "前胸" / "后背" / "手臂"；下标越界返回 "" */
+
+/* 分区体温加减键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）。
+ * 改的是主控内存里的模拟值，安全态下主控也接受——所以只拦"主控不在"。*/
+const char *ui_zone_tap_block(const ui_zone_state_t *s);
+
+/* 阀键的样式：主控断开置灰不可点；开 = 高亮（冷阀蓝、热阀红，颜色由页面按水箱名字取）；关 = 普通样式 */
+#define UI_VB_OFF   0
+#define UI_VB_ON    1
+#define UI_VB_GRAY  2
+int ui_valve_btn_style(const ui_zone_state_t *s, int pump, int z);
+
+/* 点阀键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）。
+ * 拦三件事：主控不在；急停 / 超温（主控一定在安全态，阀被规则强制全关，主控也拒绝）；
+ * 自动温控模式（阀由主控的分区规则接管，主控拒绝手动切换——与网页同一口径）。
+ * 模块 / 探头 / 体温报警不拦：发给主控裁决，被拒时 ui_valve_cmd_poll 给同一句话。*/
+const char *ui_valve_tap_block(const ui_zone_state_t *s);
+
+/* 自动页的阀状态块："冷阀开 / 冷阀关 / 热阀开 / 热阀关"；主控断开不知道 → "冷阀?" / "热阀?"。
+ * lit：0 = 灰（关 / 未知），1 = 蓝（冷阀开），2 = 红（热阀开）。hot = 0 取泵1（冷）那一位，1 取泵2（热）。 */
+typedef struct { const char *text; uint8_t lit; } ui_valve_chip_t;
+void ui_valve_chip(const ui_zone_state_t *s, int hot, int z, ui_valve_chip_t *out);
+
+/* 点了阀键之后：命令是"切换"，以主控回读为准（want 是点了之后应该变成的状态），不抢先高亮。
+ * 结果与提示语沿用 ui_mode_cmd_result_t / ui_mode_cmd_hint：急停 / 超温锁存 → UI_MC_SAFE；
+ * 点击之后主控被切到了自动模式 → UI_MC_NOT_MANUAL。 */
+typedef struct {
+    uint8_t  waiting;
+    uint8_t  pump;                /* 0 = 泵1，1 = 泵2 */
+    uint8_t  zone;                /* 0..3 */
+    uint8_t  want;                /* 要的状态：0 关 / 1 开 */
+    uint32_t sent_ms;
+    uint32_t seq_at_send;         /* 点击那一刻的快照序号：变了才说明来过新帧 */
+} ui_valve_cmd_t;
+
+void                  ui_valve_cmd_start(ui_valve_cmd_t *c, const ui_in_t *in, uint8_t pump, uint8_t zone, uint8_t want);
+ui_mode_cmd_result_t  ui_valve_cmd_poll(ui_valve_cmd_t *c, const ui_in_t *in, uint8_t valve_now);
 
 #ifdef __cplusplus
 }

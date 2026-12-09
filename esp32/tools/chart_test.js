@@ -19,6 +19,9 @@ function makeCanvas() {
     get(t, k) {
       if (k === 'measureText') return (s) => ({ width: String(s).length * 6 });
       if (k === 'setLineDash') return () => {};
+      /* W-23 起 chart.js 画 48 °C 阈值线时用 save / restore；桩里没有这两个方法时整段测试一上来就抛
+       * TypeError（2026-12-10 WP-ZONE 收尾时发现：这份测试在 2499370 上就是红的）。*/
+      if (k === 'save' || k === 'restore') return () => {};
       if (k === 'arc') return () => {};
       if (typeof k === 'string' && ['moveTo', 'lineTo', 'beginPath', 'stroke', 'fill', 'fillRect', 'strokeRect',
         'clearRect', 'fillText', 'setTransform'].includes(k))
@@ -53,7 +56,7 @@ const T0 = 1700000000000;
   const cv = makeCanvas(), ch = TCSChart.create(cv);
   const now = T0 + 900000;
   const pts = Array.from({ length: 900 }, (v, i) => [T0 + i * 1000, 20 + Math.sin(i / 50)]);
-  ch.setData([{ id: 'tc1', name: '贴身水箱', points: pts }, { id: 'tc2', name: '环境水箱', points: pts.map((p) => [p[0], p[1] + 3]) }]);
+  ch.setData([{ id: 'tc1', name: '冷水箱', points: pts }, { id: 'tc2', name: '热水箱', points: pts.map((p) => [p[0], p[1] + 3]) }]);
   ch.setWindow(30 * 60000);
   cv.calls.length = 0;
   ch.render(now);
@@ -69,7 +72,7 @@ const T0 = 1700000000000;
   const now = T0 + 300000, pts = [];
   for (let i = 0; i < 120; i++) pts.push([T0 + i * 1000, 20]);
   for (let i = 0; i < 60; i++) pts.push([T0 + 180000 + i * 1000, 21]);
-  ch.setData([{ id: 'tc1', name: '贴身水箱', points: pts }]);
+  ch.setData([{ id: 'tc1', name: '冷水箱', points: pts }]);
   cv.calls.length = 0;
   ch.render(now);
   const a = seg(cv, SER[0]);
@@ -81,7 +84,7 @@ const T0 = 1700000000000;
   const cv = makeCanvas(), ch = TCSChart.create(cv);
   const now = T0 + 60000;
   const mk = (id, name, off) => ({ id, name, points: Array.from({ length: 60 }, (v, i) => [T0 + i * 1000, 20 + off + i / 100]) });
-  ch.setData([mk('tc1', '贴身水箱', 0), mk('tc2', '环境水箱', 3), mk('body', '体温', 17)]);
+  ch.setData([mk('tc1', '冷水箱', 0), mk('tc2', '热水箱', 3), mk('body', '体温', 17)]);
   cv.calls.length = 0;
   ch.render(now);
   SER.forEach((c, i) => check(seg(cv, c).stroked && !seg(cv, SER[(i + 1) % 3]).moves === false, 'series ' + i + ' drawn in its own colour with all visible'));
@@ -98,7 +101,7 @@ const T0 = 1700000000000;
 {
   const cv = makeCanvas(), ch = TCSChart.create(cv);
   const now = T0 + 60000;
-  ch.setData([{ id: 'tc1', name: '贴身水箱', points: Array.from({ length: 60 }, (v, i) => [T0 + i * 1000, 20]) }]);
+  ch.setData([{ id: 'tc1', name: '冷水箱', points: Array.from({ length: 60 }, (v, i) => [T0 + i * 1000, 20]) }]);
   cv.calls.length = 0;
   ch.render(now);
   const a = seg(cv, SER[0]);

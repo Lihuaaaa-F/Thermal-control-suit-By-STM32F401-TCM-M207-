@@ -59,6 +59,9 @@ typedef struct {
     /* i3（S 线，2026-11-26；P1-09 / X03-F-08 收口）：TEC 开关的命令意图 / 模块回显 / 是否可信，
      * bit0=tec1 bit1=tec2。屏据 known 位把模块离线时的那一路画成"未知"，不是"已关" */
     uint8_t  tec_cmd, tec_act, tec_known;
+    /* WP-ZONE（2026-12-10，老师新要求）：分区模拟体温 / 阀 / 标志——control_zone_view 一次取走一份
+     * 一致的副本（它自带一把锁）。模拟体温只放主控内存，屏上显示的唯一来源就是这里。*/
+    zone_view_t zv;
 } snap_cycle_t;
 
 /* m1（模式页）：该通道的电学量能不能用（取到过、不太旧）→ 定点；否则"未知" */
@@ -72,6 +75,7 @@ static void snap_elec(uint8_t ch, int16_t *v, uint16_t *i)
 
 static void snap_sample(snap_cycle_t *c)
 {
+    control_zone_view(&c->zv);                          /* WP-ZONE：在快照临界区外面取（自带锁，不嵌套）*/
     taskENTER_CRITICAL(&s_snap_mux);
     c->st = g_tcs;                                   /* 约 28B */
     c->tc1_set = param_get(PARAM_ID_TC1_SET);
@@ -108,6 +112,10 @@ static void build_delta_src(tcs_delta_src_t *d, const snap_cycle_t *c)
     /* WP-PUMP：泵状态与上面各字段同一拍取样（g_tcs 由 control 写），打包成一个字节 */
     d->pump   = tcs_pump_byte(c->st.pump1_on, c->st.pump2_on,
                               c->st.pump1_mode, c->st.pump2_mode, c->st.pump_warn);
+    /* WP-ZONE：分区体温 / 阀 / 标志（同一拍的副本）*/
+    for (int i = 0; i < 4; i++) d->zone[i] = c->zv.temp_c[i];
+    d->valve  = c->zv.valve;
+    d->zflags = c->zv.zflags;
 }
 
 /* 现场取证（见 tcs_snap.h 的 tcs_snap_mute）：静默期内 snap_send 一帧都不发。
@@ -221,8 +229,12 @@ static void snap_task(void *arg)
                 now.tec2_v != s_last.tec2_v || now.tec2_i != s_last.tec2_i) mask |= TCS_D_ELEC;
             /* WP-PUMP：泵状态字节变化（运行 / 模式 / 告警任一变化）*/
             if (now.pump    != s_last.pump)    mask |= TCS_D_PUMP;
+            /* WP-ZONE：分区体温（逐个比，哪一区变了都带全 4 个）/ 阀与标志（2 字节一起）*/
+            for (int i = 0; i < 4; i++)
+                if (now.zone[i] != s_last.zone[i]) mask |= TCS_D_ZONE;
+            if (now.valve != s_last.valve || now.zflags != s_last.zflags) mask |= TCS_D_VALVE;
             if (mask) {
-                uint8_t pl[40];                   /* 全字段 2+20，再加 m1 的 1+8，再加泵的 1 */
+uint8_t pl[48];                   /* 全字段 2+20 + m1 的 1+8 + 泵的 1 + WP-ZONE 的 16+2 = 48 */
                 size_t n = tcs_pl_delta(pl, sizeof(pl), mask, &now);
                 snap_send(MT_TCS_DELTA, pl, n, &s_delta_cnt);
             }
@@ -254,6 +266,9 @@ static void snap_task(void *arg)
             .tec2_v = cy.tec2_v, .tec2_i = cy.tec2_i,
             /* i3：末尾追加的 3 字节（命令意图 / 模块回显 / 开关状态是否可信）*/
             .tec_cmd = cy.tec_cmd, .tec_act = cy.tec_act, .tec_known = cy.tec_known,
+            /* WP-ZONE：末尾追加的 18 字节（分区体温 float×4 + 阀 + 标志）*/
+            .zone = { cy.zv.temp_c[0], cy.zv.temp_c[1], cy.zv.temp_c[2], cy.zv.temp_c[3] },
+            .valve = cy.zv.valve, .zflags = cy.zv.zflags,
         };
         uint8_t pl[TCS_SNAP_PL_LEN];
         size_t n = tcs_pl_snapshot(pl, sizeof(pl), &s);

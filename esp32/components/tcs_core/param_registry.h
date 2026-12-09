@@ -8,7 +8,7 @@
  *   - on_mode_change：mode 变更通知 control
  *   - eeprom_commit：2s 防抖到点后的物理写（eeprom.c 实现；PC 测试桩计数）
  *
- * 硬编码红线：贴身水箱设定温度上限 45°C 在表内 [min,max]；TEC 制热 45.0/制冷 15.0
+ * 硬编码红线：冷水箱（TC1；2026-12-10 前写作贴身水箱）设定温度上限 45°C 在表内 [min,max]；TEC 制热 45.0/制冷 15.0
  * 是安全常量（control.c），不进参数表。
  */
 #ifndef PARAM_REGISTRY_H
@@ -52,6 +52,12 @@ typedef enum {
  * 只在手动模式、非安全态下可写；写前校验见 param_set 的前置检查块，输出映射见 control_manual.c。*/
 #define PARAM_ID_TEC1_MANUAL    0x09
 #define PARAM_ID_TEC2_MANUAL    0x0A
+/* ===== WP-ZONE（2026-12-09，老师新要求）：四个分区体温的目标温度（0x0B..0x0E 连号，下标 0..3）=====
+ * 分区顺序：腋下 / 前胸 / 后背 / 手臂。31.0..40.0，默认 36.5，持久化。
+ * 自动模式按"分区实际体温（模拟值）对目标"开关冷热阀（zone_sim.c）。*/
+#define PARAM_ID_ZONE1_TGT      0x0B
+#define PARAM_ID_ZONE_TGT(z)    (PARAM_ID_ZONE1_TGT + (z))     /* z = 0..3 */
+#define PARAM_ID_ZONE_TGT_N     4
 #define PARAM_ID_M207_BASE      0x100  /* M207 底层参数段（文档到后启用，WP9）*/
 
 /* m1（模式页）：内核自己把 0x09 / 0x0A 清回暂停时用的来源标记（内核只会写 0）。

@@ -51,6 +51,12 @@ typedef enum {
  * 0 = 暂停、1 = 制冷、2 = 制热；不持久化（上电一律暂停）、不带 PF_WEB。"模式"页写它 → 0x12 → 主控。*/
 #define PARAM_ID_TEC1_MANUAL    0x09
 #define PARAM_ID_TEC2_MANUAL    0x0A
+/* ===== WP-ZONE（2026-12-09，老师新要求）：四个分区体温的目标温度（0x0B..0x0E 连号，下标 0..3）=====
+ * 分区顺序：腋下 / 前胸 / 后背 / 手臂。31.0..40.0，默认 36.5，持久化。
+ * 自动模式按"分区实际体温（模拟值）对目标"开关冷热阀；调参页第 1 页就是这四个。*/
+#define PARAM_ID_ZONE1_TGT      0x0B
+#define PARAM_ID_ZONE_TGT(z)    (PARAM_ID_ZONE1_TGT + (z))     /* z = 0..3 */
+#define PARAM_ID_ZONE_TGT_N     4
 #define PARAM_ID_M207_BASE      0x100  /* M207 底层参数段（文档到后启用，WP9）*/
 
 #define PARAM_CAPACITY      64    /* 注册表数组容量（条数不再手写：见 param_registry.c 的 PARAM_N_REGISTERED 与 _Static_assert）*/

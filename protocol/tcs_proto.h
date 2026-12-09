@@ -41,10 +41,13 @@
  * 2026-11-26（S 线 i3，P1-09 / X03-F-08 收口）递增到 3：0x20 快照末尾再追加 3 字节（命令意图 /
  * 模块回显 / 开关状态是否可信），屏据此把"模块离线时无从得知的 TEC 状态"显示成"未知"而不是"已关"。
  * 屏端 POST 的 VER 自检项同改成 == 3。
+ * 2026-12-09（WP-ZONE，老师新要求"分区体温 + 模拟阀"）递增到 4：0x20 快照末尾再追加 18 字节
+ * （4 个分区体温 float + 1 字节阀状态 + 1 字节分区标志），0x21 增量多两个 mask 位（bit11 / bit12），
+ * 0x15 命令码新增 20..36（载荷仍是 1 字节，只增不改）。两端必须成对更新；屏端 POST 的 VER 自检项同改成 == 4。
  * ★ OTA 发布规则（D6 第八节的事故，2026-11-26）：主控可以经网页 OTA 升级，屏只能经探针烧录；
  * 协议版本一变，屏就拒收全部快照，表现为"主控连接中断"。OTA 包不得改变 TCS_PROTO_VER，
  * 除非屏固件同步升级（先烧屏、后 OTA 主控；细则见 docs 里的 OTA 发布规则）。*/
-#define TCS_PROTO_VER       3U
+#define TCS_PROTO_VER       4U
 
 /* ====== 方向：这一帧是谁发的（R5-01，2026-11-25）======
  *
@@ -83,8 +86,10 @@
  *   0x14    REGISTRY_ENTRY  H743         变长   免 ARQ        ESP32：注册表条目
  *   0x15    CMD             双向           1B   等 ACK        对端执行命令。ESP32→H743 方向
  *                                                      当前没有调用者（link_send_cmd 零调用）
- *   0x20    SNAPSHOT        ESP32         49B   免 ARQ        H743：全量快照（屏唯一读源；末尾 9B = 两路输出方向 + 电压电流）
- *   0x21    DELTA           ESP32        变长   免 ARQ        H743：位图增量（mask 高 8 位里 0x0100 输出方向、0x0200 电压电流）
+ *   0x20    SNAPSHOT        ESP32         70B   免 ARQ        H743：全量快照（屏唯一读源；末尾自 v2 起追加方向 / 电学量 / 开关可信位，
+ *                                                      v4 起再追加分区体温 + 阀状态 + 分区标志，见下方 0x20/0x21 段）
+ *   0x21    DELTA           ESP32        变长   免 ARQ        H743：位图增量（mask 高 8 位里 0x0100 输出方向、0x0200 电压电流，
+ *                                                     0x0400 泵状态，0x0800 分区体温，0x1000 阀状态）
  *   0x22    INFO            ESP32        变长   免 ARQ        H743：热点名/密码/网址/固件版本
  *   0x90    ACK             双向           7B   免 ARQ        comm 层消费（清 pending、判活）
  *
@@ -231,6 +236,48 @@ static inline int tcs_rx_verdict(uint8_t mt_wire, uint8_t self,
 #define TCS_CMD_P2_AUTO       15   /* 泵2 回到自动（跟随 TEC2）*/
 #define TCS_CMD_P2_ON         16   /* 泵2 强制开 */
 #define TCS_CMD_P2_OFF        17   /* 泵2 强制关（TEC2 在运行则告警，不拦 TEC）*/
+/* WP-ZONE（2026-12-09，老师新要求）：分区体温（模拟值）与分区阀（模拟的开关）。
+ * 命令码只增不改；载荷仍是 1 字节。协议版本随本段递增到 4（0x20 线长变了）。
+ * 20..23 / 24..27：分区 1..4 的模拟体温减 / 加 0.1°C（到范围端点回 CLAMP，值不再变）；
+ *                 改的是主控内存里的模拟量——自动模式按它开关冷热阀，所以它会让泵 / TEC 真的动作。
+ * 28..35：分区阀开 / 关**切换**（toggle）。28..31 = 泵1（冷源那一路）的分区 1..4，32..35 = 泵2 的分区 1..4。
+ *                 屏端以主控回读为准：点一下之后等快照里这一位翻转，不抢先高亮。
+ * 36：四个模拟体温恢复默认 36.5°C。
+ * 自动模式与安全态（急停 / 超温锁存）下 28..35 一律回 BUSY（自动模式下阀归分区规则；急停 / 超温时阀被
+ * 规则强制全关）；手动模式下、非急停 / 超温的安全态里照常接受；20..27 / 36 任何时候都接受。 */
+#define TCS_CMD_ZONE1_DOWN    20
+#define TCS_CMD_ZONE2_DOWN    21
+#define TCS_CMD_ZONE3_DOWN    22
+#define TCS_CMD_ZONE4_DOWN    23
+#define TCS_CMD_ZONE1_UP      24
+#define TCS_CMD_ZONE2_UP      25
+#define TCS_CMD_ZONE3_UP      26
+#define TCS_CMD_ZONE4_UP      27
+#define TCS_CMD_V1_TOGGLE     28   /* 泵1 分区1 阀切换 */
+#define TCS_CMD_V2_TOGGLE     29   /* 泵1 分区2 */
+#define TCS_CMD_V3_TOGGLE     30   /* 泵1 分区3 */
+#define TCS_CMD_V4_TOGGLE     31   /* 泵1 分区4 */
+#define TCS_CMD_V5_TOGGLE     32   /* 泵2 分区1 */
+#define TCS_CMD_V6_TOGGLE     33   /* 泵2 分区2 */
+#define TCS_CMD_V7_TOGGLE     34   /* 泵2 分区3 */
+#define TCS_CMD_V8_TOGGLE     35   /* 泵2 分区4 */
+#define TCS_CMD_ZONE_RESET    36   /* 模拟体温恢复默认 */
+
+/* WP-ZONE 命令码的合成 / 判别（屏端组命令、主控分发，两边同一份算式）。
+ * zone = 0..3；pump = 1 / 2；up = 0 减 / 1 加。*/
+static inline uint8_t tcs_cmd_zone_step(int zone, int up)
+{
+    return (uint8_t)((up ? TCS_CMD_ZONE1_UP : TCS_CMD_ZONE1_DOWN) + (zone & 3));
+}
+static inline uint8_t tcs_cmd_valve_toggle(int pump, int zone)
+{
+    return (uint8_t)(TCS_CMD_V1_TOGGLE + ((pump == 2) ? 4 : 0) + (zone & 3));
+}
+/* 0x15 的命令号是不是 WP-ZONE 这一段（20..36）：主控分发用 */
+static inline uint8_t tcs_cmd_is_zone(uint8_t cmd)
+{
+    return (uint8_t)(cmd >= TCS_CMD_ZONE1_DOWN && cmd <= TCS_CMD_ZONE_RESET);
+}
 
 /* TCS_ACK status */
 #define TCS_ACK_OK             0
@@ -530,9 +577,37 @@ typedef struct {
     uint8_t  tec_act;    /* 模块回显：bit0=tec1 bit1=tec2（模块上次回读的 TCSW；模块离线期是旧值）*/
     uint8_t  tec_known;  /* 开关状态是否可信：bit0=tec1 bit1=tec2。1 = 模块在线；0 = 未知（离线）——
                             界面必须显示"未知"，不得显示"已关"（P1-09）*/
+    /* ---- WP-ZONE（2026-12-09，老师新要求）：末尾再追加 18B。TCS_PROTO_VER 4 ----
+     * 四个分区体温（腋下 / 前胸 / 后背 / 手臂）现在是**模拟值**：主控内存里的一份，屏 / 网页 / 控制台
+     * 用 0x15 命令 20..27 / 36 改，三端读写同一份数据。上电一律 36.5°C，范围 30.0..42.0。
+     * 自动模式按"分区实际体温 对 分区目标温度"开关下面的阀：某区实际 > 目标 + 1.5 → 该区冷阀开、热阀关；
+     * 实际 < 目标 − 1.0 → 热阀开、冷阀关；中间保持。目标温度是参数 0x0B..0x0E。*/
+    float    zone[4];    /* 分区 1..4 的体温（°C，模拟值）*/
+    uint8_t  valve;      /* 分区阀（模拟的开关，没有实物）：bit0-3 = 泵1 的分区 1..4，bit4-7 = 泵2 的分区 1..4；1 = 开 */
+    uint8_t  zflags;     /* 分区标志：bit0 = 1 分区体温是模拟值（TCS_ZFLAG_SIM）；其余保留，发 0 */
 } tcs_snap_pl_t;
 
-#define TCS_SNAP_PL_LEN   52   /* 1+4+4+20+4+2+1+2+1+1 + 1+2+2+2+2 + 1+1+1 */
+#define TCS_SNAP_PL_LEN   70   /* 1+4+4+20+4+2+1+2+1+1 + 1+2+2+2+2 + 1+1+1 + 16+1+1 */
+
+/* WP-ZONE：阀字节 / 分区标志的取用（纯函数，两端同编译）*/
+#define TCS_ZFLAG_SIM     0x01u   /* 分区体温是模拟值 */
+/* 某一路泵（1 / 2）某个分区（0..3）的阀开着没有：返回 0 / 1 */
+static inline uint8_t tcs_valve_get(uint8_t valve, int pump, int zone)
+{
+    return (uint8_t)((valve >> (((pump == 2) ? 4 : 0) + (zone & 3))) & 1u);
+}
+/* 把某一路泵某个分区的阀置成 on（0 / 1），其余位不动 */
+static inline uint8_t tcs_valve_set(uint8_t valve, int pump, int zone, uint8_t on)
+{
+    uint8_t bit = (uint8_t)(1u << (((pump == 2) ? 4 : 0) + (zone & 3)));
+    return (uint8_t)(on ? (valve | bit) : (valve & (uint8_t)~bit));
+}
+/* 某一路泵（1 / 2）是否至少有一个阀开着 */
+static inline uint8_t tcs_valve_any(uint8_t valve, int pump)
+{
+    return (uint8_t)((pump == 2) ? ((valve >> 4) & 0x0Fu) : (valve & 0x0Fu));
+}
+/* 屏端镜像用的逻辑位：bit0-3 泵1、bit4-7 泵2，与线上字节同构（tcs_valve_get 直接吃镜像）*/
 
 /* 某一路的 TEC 开关状态是否可信（0x20.tec_known：bit0=tec1 bit1=tec2）。ch = 1 / 2 */
 static inline uint8_t tcs_tec_known_ch(uint8_t tec_known, int ch)
@@ -587,6 +662,9 @@ static inline uint16_t tcs_elec_pack_i(float amp)
 #define TCS_D_ELEC     (1u << 9)   /* 8B：tec1_v(i16) tec1_i(u16) tec2_v(i16) tec2_i(u16) */
 /* WP-PUMP（2026-12-07）：mask bit10，1B，位定义同 0x20.pump。字段排在 bit9 的 8 字节之后 */
 #define TCS_D_PUMP     (1u << 10)
+/* WP-ZONE（2026-12-09）：mask bit11 / bit12，字段排在 bit10 的 1 字节之后 */
+#define TCS_D_ZONE     (1u << 11)   /* 16B：分区 1..4 体温 float×4 */
+#define TCS_D_VALVE    (1u << 12)   /* 2B：valve（位定义同 0x20.valve）+ zflags */
 
 /* 泵控制模式码（与 esp32 pump_policy.h 的 PUMP_MODE_* 同构；屏端 / 主控共用唯一源）*/
 #define TCS_PUMP_MODE_AUTO  0u
@@ -641,6 +719,9 @@ typedef struct {             /* 全量源值；编码按 mask 摘取，解码只
     uint8_t  pump;       /* WP-PUMP：泵状态打包字节（tcs_pump_byte）*/
     int16_t  tec1_v, tec2_v;
     uint16_t tec1_i, tec2_i;
+    /* WP-ZONE：分区体温（16B）与阀状态 + 分区标志（2B）*/
+    float    zone[4];
+    uint8_t  valve, zflags;
 } tcs_delta_src_t;
 
 static inline size_t tcs_pl_snapshot(uint8_t *out, size_t cap, const tcs_snap_pl_t *s)
@@ -671,6 +752,10 @@ static inline size_t tcs_pl_snapshot(uint8_t *out, size_t cap, const tcs_snap_pl
     out[o++] = s->tec_cmd;
     out[o++] = s->tec_act;
     out[o++] = s->tec_known;
+    /* WP-ZONE（末尾追加）*/
+    for (int i = 0; i < 4; i++) { tcs_put_u32(&out[o], tcs_f2b(s->zone[i])); o += 4; }
+    out[o++] = s->valve;
+    out[o++] = s->zflags;
     return o;                              /* == TCS_SNAP_PL_LEN */
 }
 
@@ -702,6 +787,10 @@ static inline int tcs_scan_snapshot(const uint8_t *pl, size_t len, tcs_snap_pl_t
     s->tec_cmd = pl[o++];
     s->tec_act = pl[o++];
     s->tec_known = pl[o++];
+    /* WP-ZONE（末尾追加；长度不够在函数开头就已拒绝）*/
+    for (int i = 0; i < 4; i++) { s->zone[i] = tcs_b2f(tcs_get_u32(&pl[o])); o += 4; }
+    s->valve  = pl[o++];
+    s->zflags = pl[o++];
     return 0;
 }
 
@@ -720,6 +809,8 @@ static inline size_t tcs_pl_delta(uint8_t *out, size_t cap, uint16_t mask,
     if (mask & TCS_D_TEC_DIR) need += 1;
     if (mask & TCS_D_ELEC)    need += 8;
     if (mask & TCS_D_PUMP)    need += 1;
+    if (mask & TCS_D_ZONE)    need += 16;
+    if (mask & TCS_D_VALVE)   need += 2;
     if (cap < need) return 0;
     size_t o = 0;
     tcs_put_u16(&out[o], mask); o += 2;
@@ -741,6 +832,11 @@ static inline size_t tcs_pl_delta(uint8_t *out, size_t cap, uint16_t mask,
     }
     /* WP-PUMP：mask 位序在 bit9 之后，字段也排在最后 */
     if (mask & TCS_D_PUMP)    { out[o++] = d->pump; }
+    /* WP-ZONE：mask 位序在 bit10 之后，字段排在更后 */
+    if (mask & TCS_D_ZONE) {
+        for (int i = 0; i < 4; i++) { tcs_put_u32(&out[o], tcs_f2b(d->zone[i])); o += 4; }
+    }
+    if (mask & TCS_D_VALVE)   { out[o++] = d->valve; out[o++] = d->zflags; }
     return o;
 }
 
@@ -768,6 +864,12 @@ static inline int tcs_scan_delta(const uint8_t *pl, size_t len, tcs_delta_src_t 
     }
     /* WP-PUMP：bit10 的 1 字节排在最后 */
     if (mask & TCS_D_PUMP)    { if (len < o+1) return -1; d->pump = pl[o++]; }
+    /* WP-ZONE：bit11 的 16 字节、bit12 的 2 字节排在更后 */
+    if (mask & TCS_D_ZONE) {
+        if (len < o+16) return -1;
+        for (int i = 0; i < 4; i++) { d->zone[i] = tcs_b2f(tcs_get_u32(&pl[o])); o += 4; }
+    }
+    if (mask & TCS_D_VALVE)   { if (len < o+2) return -1; d->valve = pl[o++]; d->zflags = pl[o++]; }
     *mask_out = mask;
     return 0;
 }

@@ -28,11 +28,11 @@ import sys
 # ---- H743：PROD 档不该有的符号（arm-none-eabi-nm 全表里按"全名相等"查）----
 # 清单只放"一定会有符号"的东西：会被内联的小函数、没有调用者而被链接器丢弃的函数不在此列。
 H743_SYMBOLS = {
-    "走查命令 g_ui_cmd（M03-F-12）": ["g_ui_cmd"],
+    "走查命令 g_ui_cmd（M03-F-12）": ["g_ui_cmd", "g_ui_inj_on", "g_ui_inj_ptr"],   # 后两个：WP-ZONE 冻结输入钩子
     "诊断页 tui_diag（M03-F-12）": ["tui_diag_build", "g_diag_stat"],
-    "走查钩子函数": ["tui_step_param", "tui_sel_next", "tui_slider_center"],
+    "走查钩子函数": ["tui_step_param", "tui_sel_next", "tui_tune_set_extreme"],     # WP-ZONE：tui_slider_center 随滑条删除
     "G4 测试钩子变量": ["g_lvgl_freeze", "g_lvgl_drain", "g_tap_inject", "g_tap_drop",
-                        "g_estop_calls", "g_estop_dbg"],
+                        "g_estop_calls", "g_estop_dbg", "g_ui_rects", "g_ui_rect_n"],   # 后两个：WP-ZONE 控件坐标登记
     "屏链波形采集": ["link_wave_capture", "link_tx_wave_capture", "g_wave_ts", "g_wave_n",
                      "g_wave_lvl0", "g_wave_span", "g_txwave_n"],
     "接收字节环（rxraw 用）": ["g_dbg_rx_ring", "g_dbg_rx_pos"],

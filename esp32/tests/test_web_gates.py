@@ -301,25 +301,61 @@ check("link_loss_guard.h" in read(ESP, W, "websocket.c"),
 check(u"急停只能在屏上确认" in read(ESP, W, "websocket.c"),
       "the refusal message says the estop can only be confirmed on the screen")
 
-# ---------------------------------------------------------------- WP-PUMP：网页命令白名单 1..10 + 12..17
-# 泵三态（12..17）进白名单；11（屏侧观测超温的停机请求）继续只给屏链路；18/19（风扇显式开关）
-# 属于另一项被搁置的裁决，未裁决前前端不得出现。白名单收紧/放宽都要过这道门。
-print("[gate] WP-PUMP web cmd whitelist: 1..10 plus pump tri-state 12..17; 11 stays screen-only; no 18/19")
+# ---------------------------------------------------------------- WP-PUMP / WP-ZONE：网页命令白名单 1..10 + 12..17 + 20..36
+# 泵三态（12..17）与分区体温 / 阀（20..36）进白名单；11（屏侧观测超温的停机请求）继续只给屏链路；
+# 18/19（风扇显式开关）属于另一项被搁置的裁决，未裁决前前端不得出现。白名单收紧 / 放宽都要过这道门。
+print("[gate] web cmd whitelist: 1..10 plus pump tri-state 12..17 plus zone 20..36; 11 / 18 / 19 stay out")
 _cmd = function_body(ws, "static void handle_cmd(")
 check(_cmd != "", "handle_cmd found in websocket.c")
-check("json_int_range(c, 1.0, 10.0, &cv)" in _cmd and "json_int_range(c, 12.0, 17.0, &cv)" in _cmd,
-      "handle_cmd admits exactly 1..10 and 12..17 (pump tri-state); 11 falls through both ranges")
-check("json_int_range(c, 11" not in _cmd,
-      "no json_int_range admits 11 (screen-only overtemp stop)")
-check(u"1..10 或 12..17" in read(ESP, W, "websocket.c"),
-      "the bad_cmd message states both admitted ranges (1..10 or 12..17)")
+check("json_int_range(c, 1.0, 10.0, &cv)" in _cmd and "json_int_range(c, 12.0, 17.0, &cv)" in _cmd
+      and "json_int_range(c, 20.0, 36.0, &cv)" in _cmd,
+      "handle_cmd admits exactly 1..10, 12..17 and 20..36; 11 / 18 / 19 fall through every range")
+check("json_int_range(c, 11" not in _cmd and "json_int_range(c, 18" not in _cmd and "json_int_range(c, 19" not in _cmd,
+      "no json_int_range admits 11 (screen-only overtemp stop) or 18/19 (fan switches, undecided)")
+check(u"1..10、12..17 或 20..36" in read(ESP, W, "websocket.c"),
+      "the bad_cmd message states all three admitted ranges (1..10、12..17 或 20..36)")
 check("TCS_CMD_P1_AUTO" in _cmd and "TCS_CMD_P2_OFF" in _cmd,
       "pump log branch is keyed on the protocol constants, not bare literals")
+check("TCS_CMD_ZONE_RESET" in _cmd,
+      "the zone-reset log branch is keyed on the protocol constant")
 check("web_log_addf" in _cmd,
       "accepted commands (incl. pumps) leave a web_cmd event log entry")
+# 花括号配平：handle_cmd 的函数体必须一路到 push_ack 为止。2026-12-10 改白名单时补丁多留了一个 "}"，
+# 函数在 ESP_LOGI 之前就结束了——主机编译不到 websocket.c，是 ESP32 从零构建才报出来的；这道门把它提前。
+check("push_ack((int)cv, rv, (uint32_t)ref, fd);" in _cmd and 'ESP_LOGI(TAG, "ws cmd=' in _cmd,
+      "handle_cmd still runs to its own push_ack / log line (braces balance after the last edit)")
+_ok = list(range(1, 11)) + list(range(12, 18)) + list(range(20, 37))
 _datac = re.findall(r'data-c="(\d+)"', read(ESP, W, "web_files", "index.html"))
-check(_datac != [] and all(int(x) in list(range(1, 11)) + list(range(12, 18)) for x in _datac),
-      "index.html data-c commands stay within 1..10 + 12..17 (no 11, no 18/19)")
+check(_datac != [] and all(int(x) in _ok for x in _datac),
+      "index.html data-c commands stay within 1..10 + 12..17 + 20..36 (no 11, no 18/19)")
+
+# ---------------------------------------------------------------- WP-ZONE：网页端的分区面板与改名（2026-12-10，老师新要求）
+# 分区体温 / 阀只在目标板上由 gather() 取（主机单测测不到 websocket.c）；水箱 / 水泵的名字跟各自 TEC 的方向走，
+# 网页上不许再出现"贴身 / 环境"的旧叫法；控制状态多了一个 4（制冷 + 制热）。
+print("[gate] WP-ZONE: zone panel wired, names follow the TEC direction, state 4 has a label")
+_gather = function_body(ws, "static void gather(")
+check("control_zone_view(&zv);" in _gather and "s->zone[i] = zv.temp_c[i];" in _gather
+      and "s->valve  = zv.valve;" in _gather and "s->zflags = zv.zflags;" in _gather,
+      "gather() takes zone temps / valves / flags from control_zone_view (the same snapshot the screen gets)")
+_html = read(ESP, W, "web_files", "index.html")
+_js = read(ESP, W, "web_files", "app.js")
+_wsc = read(ESP, W, "web_status.c")
+for _name, _src in (("index.html", _html), ("app.js", _js), ("websocket.c", ws), ("web_status.c", _wsc)):
+    _old = [o for o in (u"贴身水箱", u"环境水箱", u"贴身 TEC", u"环境 TEC", u"贴身水泵", u"环境水泵") if o in _src]
+    check(not _old, "%s carries no old tank/pump names (WP-ZONE rename)%s" % (_name, (": " + " / ".join(_old)) if _old else ""))
+for _needle in ('id="zones"', 'id="btn-zone-reset" data-c="36"', 'data-c="12"', 'data-c="17"',
+                'id="name-tc1"', 'id="name-tc2"', 'id="name-pump1"', 'id="name-pump2"'):
+    check(_needle in _html, "index.html has %s (zone panel / dynamic names)" % _needle)
+check("function buildZones(" in _js and "function renderZones(" in _js and "function rememberTanks(" in _js
+      and "function renderNames(" in _js, "app.js builds and renders the zone panel; tank names follow tec_dir")
+check("'腋下', '前胸', '后背', '手臂'" in _js and "[0x0B, 0x0C, 0x0D, 0x0E]" in _js,
+      "zone names and target parameter ids match param_registry.c (0x0B..0x0E)")
+check(re.search(r"const STATE = \['待机', '制冷', '制热', '安全态', '[^']+'\]", _js) is not None,
+      "the device page has a label for state 4 (cooling + heating at the same time)")
+check("if (d1 === 1 || d1 === 2) tankDir[0] = d1;" in _js and "const tankDir = [1, 2];" in _js,
+      "the web remembers the last real direction and boots left-cold / right-hot (same rule as web_tank_prefix)")
+check("if (d == 1u || d == 2u) s_tank_dir[ch - 1] = d;" in _wsc and "if (d == 0u) d = (ch == 1) ? 1u : 2u;" in _wsc,
+      "web_tank_prefix uses the same rule (only real directions update; default left-cold / right-hot)")
 
 print("===================")
 if FAIL == 0:

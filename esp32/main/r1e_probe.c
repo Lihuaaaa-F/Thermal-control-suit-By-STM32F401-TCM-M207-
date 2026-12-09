@@ -4,7 +4,9 @@
  * 自驱序列（stage 存 NVS "r1e/stage"，done 存 "r1e/done"）：
  *   stage 0..18：验证上轮参数保持 → 写下一组 → p save → 软复位
  *               （E-18 前 20 次上电循环 + R1a NVS 写往返；NVS 统计入账）
- *   stage 19：  最终验证 → E-21 滞回四向量 ±0.001 真机注入（37.701→COOL /
+ *   stage 19：  最终验证 → E-21 分区规则三向量（WP-ZONE 2026-12-10 起自动模式不再读体温：
+ *               分区 1 摆到 38.1→COOL / 35.4→HEAT / 阀全关→IDLE；真 control + 真 M207 下发；
+ *               原先是体温滞回四向量 ±0.001 注入 37.701→COOL /
  *               37.299→IDLE / 36.299→HEAT / 36.701→IDLE，tmp117 sim + 真 control
  *               + 真 M207 下发）→ E-22 失联 SAFE→ack 才回闭环 → 置 stage=20 →
  *               spawn hog 饿死核 1 → TASK_WDT 3s 复位（E-20）
@@ -70,13 +72,11 @@ static int expect_state(ctrl_state_t want, const char *tag)
 
 static void run_e21_e22(int *e21, int *e22)
 {
-    ESP_LOGI(TAG, "[E21] === hysteresis 4 vectors (±0.001) ===");
-    tmp117_sim_set(37.0f);                /* sim 源健康（E-22 前提）*/
+    ESP_LOGI(TAG, "[E21] === zone rule 3 vectors（WP-ZONE：自动模式按分区模拟体温）===");
+    tmp117_sim_set(37.0f);                /* sim 源健康（自动出力的联锁前提：有有效体温样本；E-22 前提）*/
     uint32_t w = 0;
     while (!m207_online() && w < 8000) { vTaskDelay(pdMS_TO_TICKS(100)); w += 100; }
     (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_CONSOLE);
-    /* E-18 循环期 boot 瞬态（absent 传感器 1s 内 LOST）会残留 ALM_BODY_SENSOR+
-     * LOST_ALARM——先恢复数据流再 ack，LOST→ARMED 需 acked&&10 healthy */
     /* 退出条件=报警清零且 control 已出 SAFE（post_armed() 在 LOST_ALARM 也为真，
      * 不能只看它；LOST→ARMED 另需 acked&&10 healthy ≈1s，在窗内自然完成）*/
     for (int i = 0; i < 50 && (control_state() == CTRL_SAFE ||
@@ -89,14 +89,20 @@ static void run_e21_e22(int *e21, int *e22)
              (unsigned long)w);
     if (!control_service_armed()) { ESP_LOGE(TAG, "[E21] not armed — abort"); return; }
 
-    tmp117_sim_set(37.7f + 0.001f);       /* ① >37.7 → COOL（真下发 15.0+TCSW=1）*/
-    *e21 += expect_state(CTRL_COOL, "37.701 -> COOL");
-    tmp117_sim_set(37.3f - 0.001f);       /* ② <37.3 退制冷 */
-    *e21 += expect_state(CTRL_IDLE, "37.299 -> exit COOL");
-    tmp117_sim_set(36.3f - 0.001f);       /* ③ <36.3 → HEAT（45.0）*/
-    *e21 += expect_state(CTRL_HEAT, "36.299 -> HEAT");
-    tmp117_sim_set(36.7f + 0.001f);       /* ④ >36.7 退制热 */
-    *e21 += expect_state(CTRL_IDLE, "36.701 -> exit HEAT");
+    control_zone_reset();                 /* 四区回 36.5（阀不动；上电后阀全关）*/
+    /* ① 分区 1 加 16 步到 38.1（> 36.5 + 1.5）→ 冷阀开 → COOL（真下发 15.0 + TCSW=1）*/
+    for (int i = 0; i < 16; i++) (void)control_zone_step(0, 1);
+    *e21 += expect_state(CTRL_COOL, "zone1 38.1 -> COOL");
+    /* ② 分区 1 减 27 步到 35.4（< 36.5 − 1.0）→ 冷阀关、热阀开 → HEAT（45.0）*/
+    for (int i = 0; i < 27; i++) (void)control_zone_step(0, 0);
+    *e21 += expect_state(CTRL_HEAT, "zone1 35.4 -> HEAT");
+    /* ③ 回手动把热阀关掉（自动模式下阀归规则，手动切换会被拒），分区回默认，再切回自动 → 两路都关 → IDLE */
+    (void)param_set(PARAM_ID_MODE, 0.0f, PARAM_SRC_CONSOLE);
+    vTaskDelay(pdMS_TO_TICKS(300));       /* 让控制任务跑过"退回手动"那一拍 */
+    control_zone_reset();
+    (void)control_zone_valve_toggle(2, 0);
+    (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_CONSOLE);
+    *e21 += expect_state(CTRL_IDLE, "valves closed -> IDLE");
 
     ESP_LOGI(TAG, "[E22] === sensor loss -> SAFE -> ack-to-return ===");
     tmp117_sim_disable();                 /* 假源关 → 真 I2C NACK ×10 → LOST */
@@ -203,8 +209,8 @@ void r1e_probe_run(void)
     /* stage 19 落地：进 E-21/E-22 → E-20 */
     int e21 = 0, e22 = 0;
     run_e21_e22(&e21, &e22);
-    ESP_LOGI(TAG, "[E21] RESULT %s (%d/4 vectors)", e21 == 4 ? "PASS" : "FAIL", e21);
-    if (e22 == 0 || e21 != 4) {
+    ESP_LOGI(TAG, "[E21] RESULT %s (%d/3 vectors)", e21 == 3 ? "PASS" : "FAIL", e21);
+    if (e22 == 0 || e21 != 3) {
         ESP_LOGE(TAG, "[E21/22] FAIL — 跳过 E-20（保现场），probe 停");
         nvs_set_u8(s_nvs, "done", 1);
         nvs_commit(s_nvs);

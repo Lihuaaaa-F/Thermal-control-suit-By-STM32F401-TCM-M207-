@@ -165,11 +165,35 @@ else
     echo "[font_audit] SKIP: python not found"; FAIL=1
 fi
 
+# WP-ZONE（2026-12-09）显示安全第 ② 道：文字宽度预算门禁。按字库的真实步进算出每一处上屏文字
+# 在最长内容下的宽度，与它所在容器的可用宽度比——上屏字符串改动、字库改动、版面改动都要过这一道。
+if [ -n "$PYBIN" ]; then
+    if "$PYBIN" tools/text_budget.py; then :; else FAIL=1; fi
+    # 门禁自己的判别性：把一处改到放不下 / 表过期 / 没登记 / 清单少一句，四种都必须变红
+    if "$PYBIN" tools/text_budget.py --self-test; then :; else FAIL=1; fi
+else
+    echo "[text_budget] SKIP: python not found"; FAIL=1
+fi
+
 # R1 M14-F-05：网页静态资源与 .gz 同步门禁（改源未重压 → 浏览器拿旧版）
 if [ -n "$PYBIN" ]; then
     if "$PYBIN" tools/web_gz_check.py; then :; else FAIL=1; fi
 else
     echo "[web_gz] SKIP: python not found"; FAIL=1
+fi
+
+# WP-ZONE（2026-12-10）：网页分区面板的浏览器门禁。脚本自起 web_mock（18128）+ 无头 Chrome（CDP），结构上连不到
+# 真机；在 390×844 手机视口里逐项查版式 / 分区面板 / 改名 / 安全态可点性与桌面版式（约 40 秒）。
+# 输出写 build/web_zone/，不动 docs/evidence 里已提交的证据（要刷新证据就手动跑：python ../esp32/tools/web_zone_check.py）。
+# 缺 Chrome / websocket-client 时脚本自己打印 SKIP（退出码 3）：这里照实判红，不静默放行；
+# 没有浏览器的机器要跳过就显式设 TCS_WEB_ZONE_CHECK=0。
+if [ "${TCS_WEB_ZONE_CHECK:-1}" = "0" ]; then
+    echo "[web_zone_check] SKIP: TCS_WEB_ZONE_CHECK=0（显式关闭）"
+elif [ -n "$PYBIN" ]; then
+    mkdir -p build/web_zone
+    if "$PYBIN" ../esp32/tools/web_zone_check.py --out build/web_zone; then :; else FAIL=1; fi
+else
+    echo "[web_zone_check] SKIP: python not found"; FAIL=1
 fi
 
 # RTT printf 调用点总数对账（W5 立；W4.2 vendor 口径 13→；W1a +3 日志点后=16）
@@ -581,6 +605,9 @@ run ui_mismatch tests/test_ui_mismatch.c     App/lvgl_ui/ui_model.c
 # TEC 运行时强关泵的红色横幅——判定都在 ui_model.c，画在 tui_p0.c / tui_p4_mode.c。
 # 判别性：mutation_ui_model.py 的 P 系列逐个改坏，本用例必须变红。
 run ui_pump     tests/test_ui_pump.c         App/lvgl_ui/ui_model.c
+# WP-ZONE（2026-12-09 老师新要求）：水箱 / 水泵跟 TEC 方向改名、分区状态与阀键规则、阀状态块、等回读——
+# 判定都在 ui_model.c，画在 tui_p0 / tui_p2 / tui_p4_mode。判别性：mutation_ui_model.py 的 Z 系列。
+run ui_zone     tests/test_ui_zone.c         App/lvgl_ui/ui_model.c
 if [ -n "$PYBIN" ] && "$PYBIN" tools/proto_ref.py selftest; then :; else echo "[proto_ref_selftest] FAIL"; FAIL=1; fi
 
 

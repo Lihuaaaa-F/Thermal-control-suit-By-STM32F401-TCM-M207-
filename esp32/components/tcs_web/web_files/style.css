@@ -50,13 +50,40 @@ button { cursor: pointer; touch-action: manipulation; }
 .pump-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .pump-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .pump-state { text-align: right; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* WP-ZONE（2026-12-10，老师新要求）：分区面板。一行一个分区——名字 | 分区体温 − ＋ | 目标 − 值 ＋，
+   窄屏时两个阀另起一行，≥ 660px 时并到同一行。颜色只表示状态：阀开 = 实心高亮（冷阀蓝、热阀琥珀），
+   关 = 描边；每个状态同时有 ● / ○ 字符，不靠颜色单独区分。分区体温的 − / ＋ 在安全态下也能点
+   （改的是模拟值，主控照常接受），所以不进 body.locked 的变灰名单。*/
+.zone-list { display: flex; flex-direction: column; }
+.zone-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "name temp" "name tgt" "name valve"; gap: 6px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--bd); }
+.zone-row:first-child { padding-top: 0; border-top: 0; }
+.zone-row:last-child { padding-bottom: 0; }
+.zone-name { grid-area: name; align-self: start; display: flex; align-items: center; height: 44px; font-size: 15px; font-weight: 600; }
+.zone-temp { grid-area: temp; display: flex; align-items: center; gap: 4px; }
+.zone-temp .zbig { min-width: 52px; font-size: 24px; line-height: 1.15; font-weight: 600; color: var(--hero); text-align: right; font-variant-numeric: tabular-nums; }
+.zone-temp .zbig[data-s="na"], .stale .zone-temp .zbig { color: #6B7280; }
+.zone-temp .step, .ztarget .step { width: 40px; height: 44px; font-size: 20px; }   /* 触控目标 ≥ 44px（与 .step / .seg button 同一口径）*/
+.zone-valves { grid-area: valve; display: flex; gap: 8px; }
+.valve { flex: 1; min-height: 44px; padding: 0 10px; border: 1px solid var(--bd); border-radius: 10px; background: var(--white); color: var(--tx2); font-size: 14px; white-space: nowrap; }
+.valve[aria-pressed="true"] { border-color: var(--blue); background: var(--press); color: var(--blue); font-weight: 600; }
+.valve[data-pump="2"][aria-pressed="true"] { border-color: var(--warn-tx); background: var(--warn-bg); color: var(--warn-tx); }
+.ztarget { grid-area: tgt; display: flex; align-items: center; gap: 4px; }
+.ztarget .ztgt { min-width: 44px; font-size: 16px; font-weight: 600; color: var(--hero); text-align: center; font-variant-numeric: tabular-nums; }
+@media (min-width: 660px) {
+  .zone-row { grid-template-columns: 56px minmax(0, 1fr) auto auto; grid-template-areas: "name temp valve tgt"; }
+  .valve { flex: none; min-width: 88px; }
+}
 @media (max-width: 380px) {
   .tec-name { font-size: 13px; }
   .tec-dir button, .pump-mode button { font-size: 12px; padding: 0 4px; }
   .tec-pwr, .pump-state { font-size: 12px; }
+  .zone-name { font-size: 14px; }
+  .zone-temp .zbig { min-width: 46px; font-size: 22px; }
+  .valve { padding: 0 6px; }
 }
 body.locked .sw, body.locked .tec-dir button, body.locked .pump-mode button,
-body.locked .step, body.locked .num,
+body.locked .prow .step, body.locked .zone-row .valve, body.locked .ztarget .step, body.locked #btn-zone-reset,
+body.locked .num,
 body.locked .prow input[type=range], body.locked .prow .seg button,
 body.locked #btn-save, body.locked #btn-defaults { opacity: .45; }
 .num:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--press); outline: none; }

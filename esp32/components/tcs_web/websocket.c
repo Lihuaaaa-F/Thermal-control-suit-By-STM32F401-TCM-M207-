@@ -227,6 +227,15 @@ static void gather(web_status_t *s)
     s->pump1_mode = st.pump1_mode;
     s->pump2_mode = st.pump2_mode;
     s->pump_warn  = st.pump_warn;
+    /* WP-ZONE：分区体温（模拟值）/ 阀 / 标志。control_zone_view 自带锁，一次取走一份一致的副本
+     *（与屏端快照 tcs_snap.c 同源）：页面上四个分区显示的就是这一份。*/
+    {
+        zone_view_t zv;
+        control_zone_view(&zv);
+        for (int i = 0; i < 4; i++) s->zone[i] = zv.temp_c[i];
+        s->valve  = zv.valve;
+        s->zflags = zv.zflags;
+    }
     s->mode    = st.mode;
     s->state   = (uint8_t)control_state();
     s->alarm   = st.alarm_bits;
@@ -478,7 +487,7 @@ static void log_push(void)
 static void ws_push_task(void *arg)
 {
     (void)arg;
-    static char buf[768];              /* st 最坏约 510B（WP-PUMP 加 5 个泵字段后）；任务栈 4096 放不下，改 static */
+    static char buf[768];              /* st 最坏 585B（WP-PUMP 加 5 个泵字段、WP-ZONE 加 zone/valve/zflags 之后的主机实测，见 test_web_status.c 的 J3）；任务栈 4096 放不下，改 static */
     web_status_t prev, cur, last_pushed;
     uint8_t have_prev = 0, have_pushed = 0;
     uint32_t last_push_ms = 0;
@@ -554,7 +563,7 @@ static void ws_welcome(int fd)
      * 一条"网页已连接"出现三遍）。在线的老客户端本来就已收到旧游标处，不会漏。
      * 与推送任务最多重叠 100ms 内的一小段增量：宁可重复一条，不可漏掉一条。*/
     s_log_sent = web_log_total();
-    {   /* 立刻给一帧状态，页面不必等下一个推送节拍 */
+        {   /* 立刻给一帧状态，页面不必等下一个推送节拍（buf 768 与推送任务同一个上限：st 最坏 585B）*/
         char buf[768];
         size_t n = ws_status_json(buf, sizeof buf);
         send_now(fd, buf, n);
@@ -652,11 +661,14 @@ static void handle_cmd(const cJSON *root, int fd)
     const cJSON *c = cJSON_GetObjectItem(root, "c");
     const cJSON *r = cJSON_GetObjectItem(root, "ref");
     long cv = 0, ref = 0;
-    /* 网页放行 1..10 和 12..17（WP-PUMP：12..17 是双水泵三态）。11 是屏侧观测到超温后的停机请求，
-     * 属于屏链路的内部协议，不是给使用者点的——原先没有白名单，网页发 c=11 会锁 OVERTEMP 且不留日志。*/
+    /* 网页放行 1..10、12..17 和 20..36。11 是屏侧观测到超温后的停机请求，属于屏链路的内部协议，
+     * 不是给使用者点的——原先没有白名单，网页发 c=11 会锁 OVERTEMP 且不留日志。12..17 是双水泵三态
+     *（WP-PUMP）；20..36 是分区体温加减 / 分区阀切换 / 模拟体温恢复默认（WP-ZONE，2026-12-10），
+     * 与屏链路走同一份语义（control_apply_cmd_src）。18 / 19（风扇显式开关）留给以后的裁决，网页不放。*/
     if (json_int_range(c, 1.0, 10.0, &cv) != 0 &&
-        json_int_range(c, 12.0, 17.0, &cv) != 0) {
-        ws_send_str("{\"t\":\"err\",\"code\":\"bad_cmd\",\"msg\":\"cmd 需要是 1..10 或 12..17 的整数 c\"}", fd);
+        json_int_range(c, 12.0, 17.0, &cv) != 0 &&
+        json_int_range(c, 20.0, 36.0, &cv) != 0) {
+        ws_send_str("{\"t\":\"err\",\"code\":\"bad_cmd\",\"msg\":\"cmd 需要是 1..10、12..17 或 20..36 的整数 c\"}", fd);
         return;
     }
     (void)json_int_range(r, 0.0, 4294967295.0, &ref);
@@ -685,13 +697,23 @@ static void handle_cmd(const cJSON *root, int fd)
                          ? "网页：急停" : "网页：确认恢复");
         }
         /* WP-PUMP：泵命令受理成功才记一条（与急停/确认同款"网页：…"前缀）。拒绝（-2，安全态两泵
-         * 强制运行）不记：安全的拒绝动作本身没有留档价值，泵的实际输出沿由 diff_log 如实记录。*/
+         * 强制运行）不记：安全的拒绝动作本身没有留档价值，泵的实际输出沿由 diff_log 如实记录。
+         * WP-ZONE：泵随水箱叫冷水泵 / 热水泵（web_tank_prefix）；"回自动"现在指"TEC 在运行或这一路
+         * 有阀开着时转"。*/
         else if (rv == 0 && cv >= TCS_CMD_P1_AUTO && cv <= TCS_CMD_P2_OFF) {
             static const char *const k_pump_what[6] = {
-                "泵1 回自动（跟随贴身 TEC）", "泵1 强制开", "泵1 强制关",
-                "泵2 回自动（跟随环境 TEC）", "泵2 强制开", "泵2 强制关",
+                "回自动（TEC 在运行或有阀开着）", "强制开", "强制关",
+                "回自动（TEC 在运行或有阀开着）", "强制开", "强制关",
             };
-            web_log_addf(now_ms(), 'i', "web_cmd", "网页：%s", k_pump_what[cv - TCS_CMD_P1_AUTO]);
+            web_log_addf(now_ms(), 'i', "web_cmd", "网页：%s泵 %s",
+                         web_tank_prefix(tcs_tec_dir_pack(control_tec_dir(1), control_tec_dir(2)),
+                                         (cv <= TCS_CMD_P1_OFF) ? 1 : 2),
+                         k_pump_what[cv - TCS_CMD_P1_AUTO]);
+        }
+        /* WP-ZONE：网页把四个分区的模拟体温恢复默认（命令 36）留一条痕；分区体温的加减与阀的切换
+         * 不在这里记——与 TEC / 风扇命令同一口径（不记意图，只记实际输出的沿，阀的沿由 diff_log 记）。*/
+        else if (rv == 0 && cv == TCS_CMD_ZONE_RESET) {
+            web_log_addf(now_ms(), 'i', "web_cmd", "网页：分区体温恢复默认");
         }
     }
     ESP_LOGI(TAG, "ws cmd=%ld rv=%d -> state=%d alarm=0x%04X",

@@ -58,3 +58,19 @@ rm esp32/tests/exp_elec_sched.c                                 # 用完删掉�
 
 没有单独的证据文件：判别力在用例与变异里（`esp32/tests/test_zone_sim.c`、`test_control_esp32.c`、`test_control_manual.c`、`test_pump_pure.c`；
 `mutation_zone_sim.py` Z35–Z40、`mutation_control.py` ZC 系列、`mutation_pump_policy.py` P01–P08），输出在上面那 10 个 `mutation_*.txt` 里。
+
+## r2（2026-12-10 深夜：用户裁定、曲线图例按贴身 / 环境分、固件 1.6.0）
+
+上面那些文件是 `fix3-r1`（1.5.0）那一轮的，没有改动。这一轮的新证据都在子目录 `r2/`：
+
+| 文件 | 是什么 |
+|---|---|
+| `r2/screen_run_all.txt` | 提交 `5e25308` 之后屏端整套 `run_all` 的输出（ALL GREEN；里面也跑了主控套件与浏览器门禁） |
+| `r2/mutation_ui_model.txt` | 屏端 `mutation_ui_model.py` 的完整输出（表里加了 T15 / T16：128 个全抓） |
+| `r2/web_zone/` | 网页真浏览器检查（55 / 55）的结果与 5 张截图；`zone_web_mobile_legend.png` 是自动模式制冷相位下的曲线图例（两张卡都叫冷水箱、图例是贴身水箱 / 环境水箱） |
+| `r2/web_replay/` | 真机转储回放（71 PASS / 0 FAIL）的结果与 8 张截图；页面是 1.6.0 的，转储还是 WP_UCON 那份 |
+| `r2/final_h743_matrix.txt`、`r2/final_esp32_matrix.txt` | 七档从零构建（提交 `d9dc5f5`）的输出 |
+| `r2/artifacts.txt` | 七档产物的哈希与版本串（没烧） |
+
+主控 9 个变异脚本这一轮没有重跑（它们的源文件自 `820a223` 起没改），上面那 9 份 `mutation_*.txt` 仍然有效。
+真机的证据还没有：这一轮 ESP32 的 USB 没接上，两端都没烧（见 `docs/results/WP_FIX3_结果.md` §11.4）。

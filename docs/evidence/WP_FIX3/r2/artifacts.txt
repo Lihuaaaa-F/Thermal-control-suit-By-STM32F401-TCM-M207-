@@ -1,0 +1,8 @@
+built from commit d9dc5f520 (screen version string); 5e25308 only touches esp32/tools/web_zone_check.py
+PROD   tcs_main.bin md5 0e7935ffdbb45b9de2175c0bed51463f  size 737348  elf git=d9dc5f520
+BENCH  tcs_main.bin md5 859f2e438e732b219bc19b664c5eee45  size 756268  elf git=d9dc5f520
+SIM    tcs_main.bin md5 03bab6c37cf02be687d4aacf35f3196b  size 756268  elf git=d9dc5f520
+SIMWG  tcs_main.bin md5 7f23b910770a17d19b1806aa1e63f781  size 795412  elf git=d9dc5f520
+esp32 default  tcs_wireless.bin sha256 84887ccd97effff817d4a265a4a4470bae5f9a2fe40c7e53f7bd546e141881fe  size 1078688  version strings=1.6.0
+esp32 diag     tcs_wireless.bin sha256 368b3fea65e029919ac8f7385e2a17e5cbc91c5837a59fc2e0c3c68b059c4586  size 1210176  version strings=1.6.0
+esp32 site     tcs_wireless.bin sha256 8cf4d7a0ba8c62ac7021b124f6e1ea3da43f44f85a59ea722ba1b5d5c7067c05  size 1194640  version strings=1.6.0

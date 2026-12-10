@@ -397,7 +397,7 @@ def main():
         with open(os.path.join(out, "zone_web_check.json"), "w", encoding="utf-8") as f:
             json.dump({"results": results, "errors": errors, "mock_port": mock_port}, f, ensure_ascii=False, indent=1)
         print("[zone_web] %s → %s（zone_web_mobile_top.png / zone_web_mobile_zones.png / zone_web_mobile_zones_active.png / "
-              "zone_web_desktop.png / zone_web_check.json）" % ("ALL PASS" if ok else "HAS FAIL", out))
+              "zone_web_mobile_legend.png / zone_web_desktop.png / zone_web_check.json）" % ("ALL PASS" if ok else "HAS FAIL", out))
         rc = 0 if ok else 1
     finally:
         dbg.terminate()

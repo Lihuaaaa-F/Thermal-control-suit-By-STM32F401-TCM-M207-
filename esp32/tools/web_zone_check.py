@@ -201,6 +201,17 @@ async () => {
   q('#pump-mode-1 button[data-c="12"]').click(); await sleep(1200);
   T('S6 泵"回自动"= 交还给规则（安全态的规则是强制运行）：1 号泵重新被强制开', st().pump1 === 1 && st().pump1_mode === 0, st().pump1 + ' ' + st().pump1_mode);
 
+  // ---- C 曲线图例（2026-12-10 深夜，用户定：两条水温线按贴身水箱 / 环境水箱固定命名，不跟 TEC 方向改）----
+  document.querySelector('.legend').scrollIntoView({ block: 'center' }); await sleep(300);
+  {
+    const lg = qa('.legend .lg'), box = q('.legend').getBoundingClientRect();
+    const inside = (b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight; };
+    T('C1 曲线图例三个按钮固定是 贴身水箱 / 环境水箱 / 体温；窄屏（390px）下放得下、不出横条',
+      lg.map((b) => b.textContent).join('/') === '贴身水箱/环境水箱/体温' && lg.every(inside)
+      && document.documentElement.scrollWidth <= window.innerWidth,
+      lg.map((b) => b.textContent + ' ' + Math.round(b.getBoundingClientRect().width) + 'px').join(', ') + '；图例行高 ' + Math.round(box.height));
+  }
+
   T('X1 页面没有 NaN / undefined', !/NaN|undefined/.test(document.body.innerText));
   T('X2 检查期间页面没有脚本异常', seen.length === 0, seen.join('; '));
   return R;
@@ -370,6 +381,12 @@ def main():
         evaluate("document.querySelector('.zone-list').scrollIntoView({block: 'start'}); window.scrollBy(0, -120); 1")
         time.sleep(0.4)
         shot("zone_web_mobile_zones_active.png")
+        # 曲线图例（2026-12-10 深夜）：此刻是自动模式制冷相位——两张卡都叫冷水箱，图例仍是 贴身水箱 / 环境水箱。拍一张留证
+        evaluate("document.querySelector('.legend').scrollIntoView({block: 'center'}); 1")
+        time.sleep(0.4)
+        shot("zone_web_mobile_legend.png")
+        evaluate("window.scrollTo(0, 0); 1")
+        time.sleep(0.3)
         _part_b = "(" + TEST_JS[:TEST_JS.index("  // ---- L 版式")] + TEST_JS[_k:] + ")()"   # 后半段：同一段开头（辅助函数）+ 剩下的检查
         results += evaluate(_part_b, True)
         ws.close()

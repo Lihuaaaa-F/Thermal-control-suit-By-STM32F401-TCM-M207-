@@ -59,9 +59,9 @@ async () => {
   T('L4 窄屏下分区行是两列（阀另起一行）', qa('.zone-row').every((r) => getComputedStyle(r).gridTemplateColumns.split(' ').length === 2));
 
   // ---- N 名字（开机默认；Z 段之后还会按最后一次真实方向再看一次）----
-  T('N0 开机默认左冷右热：冷水箱 / 热水箱、冷水泵 / 热水泵、图例', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
+  T('N0 开机默认左冷右热：冷水箱 / 热水箱、冷水泵 / 热水泵；曲线图例按物理水箱固定叫贴身水箱 / 环境水箱', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
     && txt('[data-testid="name-tec1"]') === '冷水箱 TEC' && txt('[data-testid="name-pump1"]') === '冷水泵' && txt('[data-testid="name-pump2"]') === '热水泵'
-    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '热水箱');
+    && txt('[data-testid="legend-tc1"]') === '贴身水箱' && txt('[data-testid="legend-tc2"]') === '环境水箱');
 
   // ---- Z 分区面板 ----
   T('Z0 四个分区：腋下 / 前胸 / 后背 / 手臂，体温 36.5、目标 36.5', qa('.zone-row').map((r) => r.querySelector('.zone-name').textContent).join() === '腋下,前胸,后背,手臂'
@@ -88,9 +88,10 @@ async () => {
   T('Z3 自动模式下阀按钮禁用', qa('.valve').every((b) => b.disabled));
   // 2026-12-10：自动模式设定是主控的安全常量（15 / 45），不看参数；点风扇只提示、不发命令
   // 2026-12-10 晚（两路 TEC 同向）：制冷相位两块都叫冷水箱、都是 15.0；制热相位两块都叫热水箱、都是 45.0
-  T('Z3 自动模式：两路都在制冷 → 两块都叫冷水箱（图例同），设定都是主控的安全常量 15.0',
+  // 曲线图例不跟方向改（2026-12-10 晚，用户定）：两条线按物理水箱固定叫贴身水箱 / 环境水箱
+  T('Z3 自动模式：两路都在制冷 → 两块都叫冷水箱（曲线图例不跟方向改：贴身水箱 / 环境水箱），设定都是主控的安全常量 15.0',
     txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '冷水箱' && txt('[data-testid="name-tec2"]') === '冷水箱 TEC'
-    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '冷水箱'
+    && txt('[data-testid="legend-tc1"]') === '贴身水箱' && txt('[data-testid="legend-tc2"]') === '环境水箱'
     && /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 15\.0/.test(txt('[data-testid="sub-tc2"]')),
     [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="sub-tc1"]'), txt('[data-testid="sub-tc2"]')].join(' / '));
   T('Z3 自动模式下泵与阀按两路的角色叫（两块水箱同名之后不能都随水箱叫）：1 号冷水泵、2 号热水泵',
@@ -136,10 +137,10 @@ async () => {
   // ---- N 名字：手动模式跟各自 TEC 的方向走；自动模式跟相位走（两路同向，2026-12-10 晚）----
   T('N0 自动制冷相位之后回到手动：两路都真的制冷过 → 都叫冷水箱 / 冷水泵（各自方向的记忆）', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '冷水箱'
     && txt('[data-testid="name-tec1"]') === '冷水箱 TEC' && txt('[data-testid="name-pump1"]') === '冷水泵' && txt('[data-testid="name-pump2"]') === '冷水泵'
-    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '冷水箱');
+    && txt('[data-testid="legend-tc1"]') === '贴身水箱' && txt('[data-testid="legend-tc2"]') === '环境水箱');
   window.TCS.send({ t: 'set', id: 9, v: 2 }, 'TEC1 手动输出'); await sleep(800);
   T('N1 TEC1 设成制热：这一路改叫热水箱 / 热水泵 / 热水阀（TEC2 没动，仍是冷水箱）', txt('[data-testid="name-tc1"]') === '热水箱' && txt('[data-testid="name-tec1"]') === '热水箱 TEC'
-    && txt('[data-testid="name-pump1"]') === '热水泵' && txt('[data-testid="legend-tc1"]') === '热水箱' && txt('[data-testid="zone-1-valve1"]') === '● 热水阀'
+    && txt('[data-testid="name-pump1"]') === '热水泵' && txt('[data-testid="legend-tc1"]') === '贴身水箱' && txt('[data-testid="zone-1-valve1"]') === '● 热水阀'
     && txt('[data-testid="name-tc2"]') === '冷水箱' && txt('[data-testid="name-pump2"]') === '冷水泵',
     [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-pump1"]'), txt('[data-testid="zone-1-valve1"]'), txt('[data-testid="name-tc2"]')].join(' | '));
   window.TCS.send({ t: 'set', id: 9, v: 0 }, 'TEC1 手动输出'); await sleep(800);

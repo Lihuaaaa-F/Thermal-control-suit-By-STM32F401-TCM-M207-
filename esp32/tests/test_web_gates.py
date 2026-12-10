@@ -340,9 +340,35 @@ check("control_zone_view(&zv);" in _gather and "s->zone[i] = zv.temp_c[i];" in _
 _html = read(ESP, W, "web_files", "index.html")
 _js = read(ESP, W, "web_files", "app.js")
 _wsc = read(ESP, W, "web_status.c")
-for _name, _src in (("index.html", _html), ("app.js", _js), ("websocket.c", ws), ("web_status.c", _wsc)):
-    _old = [o for o in (u"贴身水箱", u"环境水箱", u"贴身 TEC", u"环境 TEC", u"贴身水泵", u"环境水泵") if o in _src]
+# 2026-12-10 深夜（用户："曲线中还是按照贴身水箱和环境水箱来分曲线就不会有命名问题"）：改名只对曲线图例放开——
+# index.html 的两个图例按钮、app.js 的 series 那一行。这两处必须正好带着两个名字、顺序不能反（tc1 = 贴身、tc2 = 环境）；
+# 除此之外（泵、TEC 行、注释都算）旧叫法照旧不许出现。固件里的名字不放开。
+_old_names = (u"贴身水箱", u"环境水箱", u"贴身 TEC", u"环境 TEC", u"贴身水泵", u"环境水泵")
+for _name, _src in (("websocket.c", ws), ("web_status.c", _wsc)):
+    _old = [o for o in _old_names if o in _src]
     check(not _old, "%s carries no old tank/pump names (WP-ZONE rename)%s" % (_name, (": " + " / ".join(_old)) if _old else ""))
+
+def _split_legend(src, marks):
+    """按行拆成（图例行, 其余各行）"""
+    hit = [l for l in src.split("\n") if any(m in l for m in marks)]
+    rest = "".join(l + "\n" for l in src.split("\n") if not any(m in l for m in marks))
+    return hit, rest
+
+
+_leg_h, _rest_h = _split_legend(_html, ('id="lg-tc1"', 'id="lg-tc2"'))
+_leg_j, _rest_j = _split_legend(_js, ("series: [",))
+check(len(_leg_h) == 2 and any('id="lg-tc1"' in l and u"贴身水箱" in l and u"环境水箱" not in l for l in _leg_h)
+      and any('id="lg-tc2"' in l and u"环境水箱" in l and u"贴身水箱" not in l for l in _leg_h),
+      "index.html curve legend buttons are fixed: legend-tc1 = 贴身水箱, legend-tc2 = 环境水箱")
+check(len(_leg_j) == 1 and u"'贴身水箱'" in _leg_j[0] and u"'环境水箱'" in _leg_j[0]
+      and _leg_j[0].find(u"贴身水箱") < _leg_j[0].find(u"环境水箱"),
+      "app.js chart series names are fixed: tc1 = 贴身水箱, tc2 = 环境水箱")
+check("txt($('lg-tc1')" not in _js and "txt($('lg-tc2')" not in _js,
+      "app.js never renames the curve legend buttons (renderNames leaves them alone)")
+for _name, _src in (("index.html", _rest_h), ("app.js", _rest_j)):
+    _old = [o for o in _old_names if o in _src]
+    check(not _old, "%s carries no old tank/pump names outside the curve legend (WP-ZONE rename)%s"
+          % (_name, (": " + " / ".join(_old)) if _old else ""))
 for _needle in ('id="zones"', 'id="btn-zone-reset" data-c="36"', 'data-c="12"', 'data-c="17"',
                 'id="name-tc1"', 'id="name-tc2"', 'id="name-pump1"', 'id="name-pump2"'):
     check(_needle in _html, "index.html has %s (zone panel / dynamic names)" % _needle)

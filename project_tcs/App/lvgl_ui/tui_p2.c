@@ -6,7 +6,8 @@
  * 横轴右端是"现在"，所以 n 个样本要贴着右端放（下标 60-n .. 59），左边留空。
  * 2026-11-24 真机：旧实现把"最后 n 个下标"当成有效点，数据没攒满 30 分钟时
  * 画出来的全是数组尾部的 0（整条线趴在 0°C 那条线上）。
- * 链路不在的格子是 NaN（见 tcs_hist_tick）：这一格不画，折线在这里断开。 */
+ * 链路不在的格子是 NaN（见 tcs_hist_tick）：这一格不画，折线在这里断开。
+ * 图例（2026-12-10 晚，用户定）：两条线按物理水箱分、名字固定——贴身水箱（TC1）/ 环境水箱（TC2），不跟 TEC 方向改名。 */
 #include "tui.h"
 #include "ui_common.h"
 #include "control.h"          /* tcs_hist_*：曲线数据源；ALM_OVERTEMP_HARD_C：硬切断阈值 */
@@ -26,7 +27,6 @@
 #define THRESH_C ((int)ALM_OVERTEMP_HARD_C)   /* 图上那条线就是固件的硬切断阈值，不另立口径 */
 
 static lv_obj_t *s_chart, *s_over, *s_v1, *s_v2, *s_now, *s_v3;
-static lv_obj_t *s_n1, *s_n2;        /* WP-ZONE：图例里的水箱名（冷水箱 / 热水箱，跟 TEC 方向走）*/
 static lv_obj_t *s_body;             /* 图表区容器：有横幅时整体下移（tui_p2_set_banner_room）*/
 static lv_chart_series_t *s_ser1, *s_ser2, *s_ser3;   /* ser3 = 体温（m1 模式页，2026-11-26）*/
 static float s_h1[HIST_N], s_h2[HIST_N], s_hb[HIST_N];   /* tcs_hist_snapshot(_body) 的线性序（旧→新，前 n 个有效）*/
@@ -98,9 +98,11 @@ void tui_p2_build(lv_obj_t *scr)
     lv_obj_set_style_bg_opa(s_body, LV_OPA_TRANSP, 0);
     lv_obj_t *body = s_body;
     ui_card(body, CARD_X, CARD_Y, CARD_W, CARD_H, TKS_CARD, TKS_BORDER);
-    /* WP-ZONE：水箱改叫冷水箱 / 热水箱（名字跟 TEC 方向走，每拍在 update 里改；两个字一样宽，值不跳）*/
-    legend(body, PLOT_X, TKS_BLUE, "冷水箱", &s_n1, &s_v1);
-    legend(body, PLOT_X + 300, TKS_TX2, "热水箱", &s_n2, &s_v2);
+    /* 两条水温线按物理水箱分，名字固定（ui_curve_tank_name）：第一条 = 贴身水箱（TC1 / TEC1 那一路），第二条 = 环境水箱
+     * （TC2 / TEC2）。2026-12-10 晚之前跟 TEC 方向叫冷水箱 / 热水箱、每拍改名；自动模式两路同向之后两条线会同名，
+     * 用户定：曲线按贴身 / 环境分。值标签的位置按建页时的名字定，名字不再改，值不跳。*/
+    legend(body, PLOT_X, TKS_BLUE, ui_curve_tank_name(0), NULL, &s_v1);
+    legend(body, PLOT_X + 300, TKS_TX2, ui_curve_tank_name(1), NULL, &s_v2);
     legend(body, PLOT_X + 600, TKS_YELLOW, "体温", NULL, &s_v3);   /* m1（模式页）：体温卡点进来也有曲线 */
 
     /* 纵轴刻度：0 / 10 / 20 / 30 / 40 / 50（U3）*/
@@ -175,8 +177,6 @@ int tui_p2_update(void)
     tui_input(&in, &lv);
     char b[24];
     int ok = (lv->module == UI_SRC_OK);
-    ui_lab_set(s_n1, ui_tank_name(in->tank_hot, 0));       /* WP-ZONE：图例改名（同文不重设）*/
-    ui_lab_set(s_n2, ui_tank_name(in->tank_hot, 1));
     if (ok) {
         snprintf(b, sizeof b, "%.1f", (double)in->tc1_act);
         ui_lab_set(s_v1, b);

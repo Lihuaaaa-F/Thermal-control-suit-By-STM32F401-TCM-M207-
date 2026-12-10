@@ -359,6 +359,7 @@ def build_rows(mc):
 
     # ---- 文字来源（都从 ui_model.c 解析）----
     TANK = sorted(set(func_body_lits(model, "ui_tank_name")))
+    CURVE = sorted(set(func_body_lits(model, "ui_curve_tank_name")))   # 曲线图例：贴身水箱 / 环境水箱（固定，2026-12-10 晚）
     PUMP = sorted(set(func_body_lits(model, "ui_pump_name")))
     ZONE = [s for s in func_body_lits(model, "ui_zone_name") if s]
     DIR = sorted(set(func_body_lits(model, "ui_mode_dir_text")))
@@ -501,12 +502,14 @@ def build_rows(mc):
 
     # ============ 曲线页 tui_p2.c ============
     if len(set(tw("24", s) for s in TANK)) != 1:
-        raise SystemExit("两个水箱名在 24px 字库里不等宽——图例改名后数值会跳")
-    add("tui_p2.c", "legend", "#0", None, LITS, 300 - 20 - 20 - 24, note="图例名：下一个图例在 +300")
-    for tgt in ("s_n1", "s_n2"):
-        add("tui_p2.c", "ui_lab_set", None, tgt, TANK, 300 - 20 - 20 - 24, font="24", note="图例改名（就地刷新）")
+        raise SystemExit("两个水箱名在 24px 字库里不等宽——改名时版面会跳")
+    # 2026-12-10 晚（用户定）：曲线图例按物理水箱分、名字固定（ui_curve_tank_name），不再每拍跟 TEC 方向改名
+    if len(set(tw("24", s) for s in CURVE)) != 1:
+        raise SystemExit("曲线图例的两个名字在 24px 字库里不等宽——第二条线的当前值与第一条对不齐")
+    add("tui_p2.c", "legend", "#0", None, CURVE + ["体温"], 300 - 20 - 20 - 24,
+        note="图例名：前两条固定叫贴身水箱 / 环境水箱（ui_curve_tank_name），第三条「体温」；下一个图例在 +300")
     for tgt in ("s_v1", "s_v2", "s_v3"):
-        add("tui_p2.c", "ui_lab_set", None, tgt, TEMP, 300 - (20 + tw("24", TANK[0]) + 8) - 24, font="20",
+        add("tui_p2.c", "ui_lab_set", None, tgt, TEMP, 300 - (20 + max(tw("24", s) for s in CURVE) + 8) - 24, font="20",
             note="图例当前值：到下一个图例留 24")
     add("tui_p2.c", "ui_aux20", "t", None, [num("20", "%d", 2)], AUTO, note="纵轴刻度：右对齐到 PLOT_X − 12")
     thresh = M("ALM_OVERTEMP_HARD_C")               # App/tcs/control.h：固件的硬切断阈值

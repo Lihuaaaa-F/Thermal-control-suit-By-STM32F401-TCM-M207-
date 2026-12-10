@@ -797,6 +797,10 @@ int main(void)
             CHECK(mem == 0x01u && amem == 0x00u && ui_tank_hot_show(mem, 1u, amem) == 0x00u,
                   "G 手动时反着用不带入自动：再切自动仍停在最后一个相位（冷水箱）");
         }
+        /* 曲线图例按物理水箱分，名字固定（2026-12-10 晚，用户："曲线中还是按照贴身水箱和环境水箱来分曲线"）：
+         * 自动模式两路同向时两张卡都叫冷水箱，图例不能再跟着方向改名 */
+        STREQ(ui_curve_tank_name(0), "贴身水箱", "G 曲线图例：第一条线 = 贴身水箱（固定，不跟 TEC 方向改名）");
+        STREQ(ui_curve_tank_name(1), "环境水箱", "G 曲线图例：第二条线 = 环境水箱（固定）");
     }
 
     printf("test_ui_model: PASS=%d FAIL=%d\n", g_pass, g_fail);

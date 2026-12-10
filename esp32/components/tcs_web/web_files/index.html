@@ -32,7 +32,8 @@
 
   <!-- 1 overview: value cards / actuator switches / alarms / chart -->
   <!-- WP-ZONE（2026-12-10，老师新要求）：水箱的名字跟各自 TEC 的方向走（制冷 = 冷水箱、制热 = 热水箱），
-       由 app.js 的 renderNames 按 st.tec_dir 刷新；这里写的是开机默认"左冷右热"。泵、TEC 行与曲线图例同理。 -->
+       由 app.js 的 renderNames 按 st.tec_dir 刷新；这里写的是开机默认"左冷右热"。泵与 TEC 行同理。
+       曲线图例例外（2026-12-10 晚，用户定）：按物理水箱固定叫名字，不跟方向改名（见 .legend）。 -->
   <section class="view" id="view-overview">
     <div class="cards">
       <div class="card vcard" id="card-tc1" role="button" tabindex="0" aria-label="冷水箱，查看温度曲线" data-testid="card-tc1">
@@ -133,9 +134,11 @@
           <button data-testid="range-30" data-win="1800000" aria-pressed="false">30 分钟</button>
         </div>
       </div>
+      <!-- 曲线图例按物理水箱分、名字固定（2026-12-10 晚，用户定：曲线按贴身那一只 / 环境那一只分，就不会有命名问题）：
+           tc1 = 贴身那一只（TEC1 那一路）、tc2 = 环境那一只（TEC2 那一路）。app.js 不改这两条的文字。 -->
       <div class="legend">
-        <button class="lg" id="lg-tc1" data-testid="legend-tc1" data-series="tc1" aria-pressed="true">冷水箱</button>
-        <button class="lg" id="lg-tc2" data-testid="legend-tc2" data-series="tc2" aria-pressed="true">热水箱</button>
+        <button class="lg" id="lg-tc1" data-testid="legend-tc1" data-series="tc1" aria-pressed="true">贴身水箱</button>
+        <button class="lg" id="lg-tc2" data-testid="legend-tc2" data-series="tc2" aria-pressed="true">环境水箱</button>
         <button class="lg" data-testid="legend-body" data-series="body" aria-pressed="true">体温</button>
       </div>
       <canvas id="chart" data-testid="chart" role="img" aria-label="温度曲线"></canvas>

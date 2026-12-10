@@ -18,7 +18,7 @@
 #define TCS_VERSION_H
 
 #define TCS_VER_MAJOR   1
-#define TCS_VER_MINOR   5
+#define TCS_VER_MINOR   6
 #define TCS_VER_PATCH   0
 #define TCS_VER_SUFFIX  ""
 /* 以下两个是推导量，不要手改 */

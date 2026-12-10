@@ -347,6 +347,10 @@ uint8_t     ui_tank_auto_tick(uint8_t auto_hot, uint8_t auto_mode, ui_tec_dir_t 
 uint8_t     ui_tank_hot_show(uint8_t hot, uint8_t auto_mode, uint8_t auto_hot);
 const char *ui_tank_name(uint8_t hot, int ch);       /* "冷水箱" / "热水箱" */
 const char *ui_pump_name(uint8_t hot, int ch);       /* "冷水泵" / "热水泵" */
+/* 曲线图例的两条水温线按物理水箱分、名字固定（2026-12-10 晚，用户要求；不跟 TEC 方向改名——自动模式两路同向时
+ * 两张卡都叫冷水箱，图例再跟着改就有两条同名）。下标 0 = 贴身水箱（TC1 / TEC1 那一路），1 = 环境水箱（TC2 / TEC2）。
+ * 只用在曲线页（tui_p2）；卡片、模式页、泵阀仍按上面的规则叫冷水箱 / 热水箱。网页 app.js 的曲线图例同一条规则。*/
+const char *ui_curve_tank_name(int ch);              /* "贴身水箱" / "环境水箱" */
 
 /* 主页每张水箱卡的"设定"（2026-12-10，用户要求"调参数应该直接改变 M207 对应的参数"）：
  * 这一层水箱当前的目标温度——主控写进 M207 设定温度的那个值。按这一块**显示的名字**取：

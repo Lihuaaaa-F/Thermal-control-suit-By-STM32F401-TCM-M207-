@@ -83,15 +83,18 @@
     reg: new Map(),
     pending: new Map(),
     logs: [], logFrom: 0, logTo: 0, logPause: false,
-    // 曲线的两条水箱线：名字跟各自 TEC 的方向走（renderNames 刷新 series[].name）；CSV 表头固定用 tc1 / tc2
-    series: ['冷水箱', '热水箱', '体温'].map((name, i) => ({ id: ['tc1', 'tc2', 'body'][i], name: name, points: [] }))
+    // 曲线的两条水箱线按物理水箱分、名字固定（2026-12-10 晚，用户定：曲线按贴身那一只 / 环境那一只分，就不会有命名问题）：
+    // tc1 = 贴身那一只（TEC1 那一路），tc2 = 环境那一只（TEC2 那一路）。不跟 TEC 方向改名——自动模式两路同向时
+    // 两张水箱卡都叫冷水箱，图例再跟着改就有两条同名。CSV 表头仍固定用 tc1 / tc2
+    series: ['贴身水箱', '环境水箱', '体温'].map((name, i) => ({ id: ['tc1', 'tc2', 'body'][i], name: name, points: [] }))
   };
   const rows = new Map();
 
   /* ====== WP-ZONE（2026-12-10，老师新要求）：水箱的名字跟各自 TEC 的方向走 ======
    * 制冷 = 冷水箱、制热 = 热水箱；方向是暂停 / 未知时沿用页面上一次见到的方向；页面打开后还没出现过方向时
    * 按"左冷右热"（TEC1 冷水箱、TEC2 热水箱）。与主控日志（web_status.c 的 web_tank_prefix）和屏幕
-   * （ui_tank_remember）是同一条规则。泵、阀随它那一路的水箱叫：冷水泵 / 冷水阀。*/
+   * （ui_tank_remember）是同一条规则。泵、阀随它那一路的水箱叫：冷水泵 / 冷水阀。
+   * 只有卡片、TEC 行、泵阀用这份名字；曲线图例（lg-tc1 / lg-tc2 与 series[].name）不在这里，按物理水箱固定（见 series）。*/
   const tankDir = [1, 2];                                   // [TEC1, TEC2]：1 制冷 / 2 制热（手动方向的记忆）
   let autoNames = false;                                    // 自动模式：水箱按相位叫（下面那份记忆），泵阀按角色叫
   let autoDir = 0;                                          // 自动模式的相位记忆：0 还没出现过 / 1 两块都在制冷 / 2 都在制热
@@ -140,10 +143,9 @@
     txt($('name-tc1'), n1 + '箱'); txt($('name-tc2'), n2 + '箱');
     txt($('name-tec1'), n1 + '箱 TEC'); txt($('name-tec2'), n2 + '箱 TEC');
     txt($('name-pump1'), p1 + '泵'); txt($('name-pump2'), p2 + '泵');
-    txt($('lg-tc1'), n1 + '箱'); txt($('lg-tc2'), n2 + '箱');
+    // 曲线图例（lg-tc1 / lg-tc2、series[].name）不在这里改：按物理水箱固定（见 store.series）
     $('card-tc1').setAttribute('aria-label', n1 + '箱，查看温度曲线');
     $('card-tc2').setAttribute('aria-label', n2 + '箱，查看温度曲线');
-    store.series[0].name = n1 + '箱'; store.series[1].name = n2 + '箱';
   }
   // WP-ZONE 命令 20..36 的名字（阀随它那一路的泵叫冷水阀 / 热水阀）：用在"设备未确认 …"一类的提示里
   const zoneCmdName = (c) => (c >= 20 && c <= 27) ? '分区' + ((c - 20) % 4 + 1) + ' 体温' + (c < 24 ? ' −0.1' : ' +0.1')

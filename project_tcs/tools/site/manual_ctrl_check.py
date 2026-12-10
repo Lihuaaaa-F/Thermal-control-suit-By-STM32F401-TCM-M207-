@@ -429,7 +429,7 @@ def run():
     st = list(mb.pr_read("b8", A["g_tcs"] + 12, 9))
     chk(st[8] == 1 and st[3] == 0, "S0 屏端镜像：主控在线、手动模式", "mode=%d esp_link_ok=%d fan_on=%d" % (st[3], st[8], st[2]))
     fw = mb.pr_read("b32", A["g_tcs"] + 24, 1)[0]
-    chk(fw == 0x00010500, "S0 屏端固件 1.5.0", "fw_ver=0x%08X" % fw)
+    chk(fw == 0x00010600, "S0 屏端固件 1.6.0", "fw_ver=0x%08X" % fw)
     odr = mb.pr_read("b32", GPIOB_ODR, 1)[0]
     print("  [INFO] 屏端 PB14（v1 风扇脚，台架档本地闭环在驱动它）现在是 %s——台架档下主控报的风扇开关不代表风扇实物"
           % ("低（开）" if not (odr >> 14) & 1 else "高（关）"))

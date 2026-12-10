@@ -453,6 +453,12 @@ MUTATIONS = [
     ("T14 相位记忆：自动模式也不记（永远停在开机的左冷右热）",
      "    return ui_tank_auto_remember(auto_hot, dir1, dir2);",
      "    return (uint8_t)(auto_hot & 0x03u);"),
+    ("T15 曲线图例：贴身 / 环境两条线写反",
+     "    return ch ? \"环境水箱\" : \"贴身水箱\";",
+     "    return ch ? \"贴身水箱\" : \"环境水箱\";"),
+    ("T16 曲线图例：又改回跟 TEC 方向叫冷水箱 / 热水箱（自动模式两路同向时两条线同名）",
+     "    return ch ? \"环境水箱\" : \"贴身水箱\";",
+     "    return ch ? \"热水箱\" : \"冷水箱\";"),
 ]
 
 

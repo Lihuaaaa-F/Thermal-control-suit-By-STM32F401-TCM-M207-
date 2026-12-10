@@ -58,6 +58,8 @@ REGISTRY = [
     ("ui_svc",      "asserts", "tests_ui_svc.exe",        PASS_N),
     ("ui_mismatch", "asserts", "tests_ui_mismatch.exe",   PASS_N),
     ("ui_pump",     "asserts", "tests_ui_pump.exe",       PASS_N),
+    ("ui_zone",     "asserts", "tests_ui_zone.exe",       PASS_N),   # 2026-12-10 补登记：WP-ZONE 加了用例与基线行，漏了这一行
+                                                                   # （基线里有、登记表里没有 = 这道门一直没看着它；--update 还会把那一行删掉）
     ("prodlink",    "asserts", "tests_prodlink.exe",      PASS_N),
     ("linkfollow_prod", "asserts", "tests_linkfollow_prod_exe.exe", PASS_N),
     ("auditring_prod",  "asserts", "tests_auditring_prod_exe.exe",  PASS_N),

@@ -68,10 +68,38 @@ TEST_HOOKS = {"g_tap_inject", "g_tap_drop", "g_lvgl_freeze", "g_lvgl_drain", "g_
               "g_estop_dbg", "g_ui_cmd", "g_dbg_rx_ring", "g_dbg_rx_pos", "g_wave_ts"}
 
 
+# 探针偶发打不开（2026-12-10 真机，连续几百次调用里出现过一次）：
+#   "Error handling CMSIS-DAP command Info. Command ID in response (0x6) does not match sent command ID"
+# 停一两秒再调就好——多半是上一次调用关串口之后晚到的应答字节把这次的事务顶歪了。
+# 只重试"打开探针 / 握手"这一类错（读写本身出错、地址越界照旧立刻抛）；写是幂等的（同一批字节再写一次），
+# 读没有副作用，所以两类都可以原样重试。
+# 坏状态有时会持续好几秒（2026-12-10 实测一次十来秒）：间隔逐次拉长；期间屏可能被停在停机态，主控满 3 秒收不到
+# 屏的帧会按"断链 = 急停"落锁存——所以真机脚本在探针出错之后要重新核对主控状态，别把锁存当成被测行为。
+_PROBE_HANDSHAKE_ERRS = ("does not match sent command ID", "Failed to open probe")
+_PROBE_TRIES = 6
+_PROBE_WAIT_S = (1.0, 2.0, 3.0, 4.0, 6.0)
+PROBE_RETRIED = 0        # 本进程里"探针握手失败、等一下重试成功"的累计次数；真机脚本拿它判断要不要重新核对主控状态
+
+
+def _run_probe(args):
+    global PROBE_RETRIED
+    for i in range(_PROBE_TRIES):
+        try:
+            return subprocess.run(args, check=True, capture_output=True, text=True, timeout=120).stdout
+        except subprocess.CalledProcessError as e:
+            err = (e.stderr or "") + (e.stdout or "")
+            if i == _PROBE_TRIES - 1 or not any(s in err for s in _PROBE_HANDSHAKE_ERRS):
+                raise
+            wait = _PROBE_WAIT_S[min(i, len(_PROBE_WAIT_S) - 1)]
+            PROBE_RETRIED += 1
+            print("[mb_console] 探针第 %d 次没握上手（CMSIS-DAP 应答错位），%.0f 秒后重试"
+                  % (i + 1, wait), file=sys.stderr, flush=True)
+            time.sleep(wait)
+
+
 def pr_read(width: str, addr: int, n: int) -> list:
-    out = subprocess.run(["probe-rs", "read", "--chip", CHIP, "--probe", PROBE,
-                          width, hex(addr), str(n)], capture_output=True,
-                         text=True, check=True, timeout=120).stdout
+    out = _run_probe(["probe-rs", "read", "--chip", CHIP, "--probe", PROBE,
+                      width, hex(addr), str(n)])
     w = []
     for line in out.splitlines():
         if ':' in line:
@@ -86,7 +114,7 @@ def pr_write(addr: int, data: bytes):
         _fw_checked = True
     args = ["probe-rs", "write", "--chip", CHIP, "--probe", PROBE,
             "b8", hex(addr)] + [str(b) for b in data]
-    subprocess.run(args, check=True, capture_output=True, timeout=120)
+    _run_probe(args)
 
 
 # ---- 板上固件身份核对（2026-11-24 加，S 线）----

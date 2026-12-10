@@ -58,6 +58,12 @@ typedef enum {
 #define PARAM_ID_ZONE1_TGT      0x0B
 #define PARAM_ID_ZONE_TGT(z)    (PARAM_ID_ZONE1_TGT + (z))     /* z = 0..3 */
 #define PARAM_ID_ZONE_TGT_N     4
+/* ===== 2026-12-10（用户要求）：手动模式两路 TEC 的目标温度 =====
+ * 制冷 / 制热各一个，写进 M207 的设定温度（TCADJTEMP）——模块自己的 PID 按它控温（control_manual.c）。
+ * 调参页第 2 页改它：TEC 正在运行就当拍改写模块的设定。
+ * 制冷 1.0..20.0（默认 1.0）、制热 30.0..45.0（默认 45.0），持久化。自动模式不用这两个（仍是安全常量）。*/
+#define PARAM_ID_COOL_TGT       0x0F
+#define PARAM_ID_HEAT_TGT       0x10
 #define PARAM_ID_M207_BASE      0x100  /* M207 底层参数段（文档到后启用，WP9）*/
 
 /* m1（模式页）：内核自己把 0x09 / 0x0A 清回暂停时用的来源标记（内核只会写 0）。

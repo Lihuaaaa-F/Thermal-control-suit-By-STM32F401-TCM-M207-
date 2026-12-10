@@ -378,6 +378,22 @@ int main(void)
         CHECK(control_pump_set(1, TCS_PUMP_MODE_ON) == -1, "WP-PUMP without the link hook: -1 (nothing is sent)");
     }
 
+    /* ====== WP-UCON（2026-12-10）：台架 / 仿真档里风扇切换是本地的，不发帧 ======
+     * 交付档走链路（cmd 5，tests/test_prod_link_only.c 盯着）。写在这里是为了把两档的差别钉住：
+     * 台架档上用注入点击点风扇键，验不到"屏 → 主控"这一段（首轮上机时在这里误判过）。*/
+    {
+        control_set_cmd_hook(hook_cb);
+        enter_auto_healthy();                 /* 只要它的 control_init（装本地钩子）和一个非 SAFE 的本地状态 */
+        g_tcs.fan_on = 0;
+        reset_stubs(); hook_calls = 0;
+        control_fan_toggle();
+        CHECK(fan_calls == 1 && last_fan == 1 && g_tcs.fan_on == 1 && hook_calls == 0,
+              "UCON bench: the fan toggle drives the local fan and sends nothing to the master");
+        control_fan_toggle();
+        CHECK(fan_calls == 2 && last_fan == 0 && g_tcs.fan_on == 0 && hook_calls == 0,
+              "UCON bench: toggles back locally, still no link command");
+    }
+
     printf("test_control: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

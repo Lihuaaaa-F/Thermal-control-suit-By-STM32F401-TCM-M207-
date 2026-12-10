@@ -189,19 +189,21 @@ int main(void)
     CHECK(param_set(PARAM_ID_TEC1_MANUAL, 1.0f, PARAM_SRC_LINK) == 0, "M02 write TEC1=cool accepted");
     CHECK(g_tcs.tec1_on == 0, "M02 not applied until the control tick (no I/O from the caller's task)");
     tick();
-    CHECK(has_temp(1, TEC_COOL_TARGET_C) && has_sw(1, 1), "M02 TEC1 cool: target 15.0 + TCSW=1");
+    /* 2026-12-10（用户要求）：手动制冷 / 制热的目标温度 = 参数 0x0F / 0x10（默认 1.0 / 45.0），
+     * 不再是安全常量 15 / 45（那两个只留给自动模式）。用例 M17。*/
+    CHECK(has_temp(1, 1.0f) && has_sw(1, 1), "M02 TEC1 cool: target = cool_tgt (1.0) + TCSW=1");
     CHECK(g_tcs.tec1_on == 1 && control_manual_dir(1) == TEC_DIR_COOL, "M02 TEC1 applied = cool");
     CHECK(control_tec_dir(1) == TEC_DIR_COOL, "M02 snapshot dir TEC1 = cool");
     log_reset();
     CHECK(param_set(PARAM_ID_TEC2_MANUAL, 2.0f, PARAM_SRC_LINK) == 0, "M02 write TEC2=heat accepted");
     tick();
-    CHECK(has_temp(2, TEC_HEAT_TARGET_C) && has_sw(2, 1), "M02 TEC2 heat: target 45.0 + TCSW=1");
+    CHECK(has_temp(2, TEC_HEAT_TARGET_C) && has_sw(2, 1), "M02 TEC2 heat: target = heat_tgt (45.0) + TCSW=1");
     CHECK(control_tec_dir(2) == TEC_DIR_HEAT, "M02 snapshot dir TEC2 = heat");
     CHECK(control_tec_dir(1) == TEC_DIR_COOL, "M02 TEC1 unaffected by TEC2 write");
     log_reset();
     (void)param_set(PARAM_ID_TEC1_MANUAL, 2.0f, PARAM_SRC_LINK);
     tick();
-    CHECK(has_temp(1, TEC_HEAT_TARGET_C) && has_sw(1, 1), "M02 TEC1 cool->heat re-sends target + on");
+    CHECK(has_temp(1, TEC_HEAT_TARGET_C) && has_sw(1, 1), "M02 TEC1 cool->heat re-sends target + on (heat_tgt 45.0)");
     CHECK(control_tec_dir(1) == TEC_DIR_HEAT, "M02 snapshot dir TEC1 = heat");
     log_reset();
     (void)param_set(PARAM_ID_TEC2_MANUAL, 0.0f, PARAM_SRC_LINK);
@@ -274,16 +276,18 @@ int main(void)
     tick();
     CHECK(g_tcs.fan_on == 1, "M07 TEC running -> fan on");
     CHECK(control_manual_fan_pref() == 0, "M07 user's fan choice remembered (off)");
-    /* 网页的风扇切换在联动期间把它关了：下一拍开回来 */
+    /* 用户在联动期间把风扇关了（2026-12-10 用户要求：手动模式下所有情况都能手动控制）：以用户为准，
+     * 下一拍不再拉回（原先断言的是"forced back on"，翻转）。他动过之后，停止沿也不替他复原。*/
     log_reset();
     control_manual_fan(0);
-    CHECK(g_tcs.fan_on == 0, "M07 (setup) fan forced off by other entry");
-    tick100();
-    CHECK(g_tcs.fan_on == 1, "M07 fan forced back on while a TEC runs");
+    CHECK(g_tcs.fan_on == 0, "M07 the user turned the fan off while the TEC runs");
+    tick100(); tick100();
+    CHECK(g_tcs.fan_on == 0, "M07 the user's fan-off stands while the TEC runs (not forced back on)");
+    CHECK(control_manual_fan_pref() == 0, "M07 the user's choice is off now");
     log_reset();
     (void)param_set(PARAM_ID_TEC1_MANUAL, 0.0f, PARAM_SRC_LINK);
     tick();
-    CHECK(g_tcs.fan_on == 0, "M07 both paused -> fan back to user's choice (off)");
+    CHECK(g_tcs.fan_on == 0, "M07 both paused -> fan stays off (the user turned it off)");
     CHECK(control_manual_fan_pref() == 0, "M07 pref off");
     /* 用户原本开着风扇：联动结束后仍然开着 */
     enter_manual();
@@ -303,6 +307,29 @@ int main(void)
     (void)param_set(PARAM_ID_TEC1_MANUAL, 0.0f, PARAM_SRC_LINK);
     tick();
     CHECK(g_tcs.fan_on == 1, "M07 one channel still running -> fan stays on");
+
+    /* 联动开着、用户没动过：两路都停 → 风扇复原成联动之前用户的选择（关）*/
+    (void)param_set(PARAM_ID_TEC2_MANUAL, 0.0f, PARAM_SRC_LINK);
+    tick();                                         /* 上一段留下的 TEC2 也停：两路都停 */
+    control_manual_fan(0);
+    (void)param_set(PARAM_ID_TEC1_MANUAL, 1.0f, PARAM_SRC_LINK);
+    tick();
+    CHECK(g_tcs.fan_on == 1 && control_manual_fan_pref() == 0, "M07 (setup) linkage on, untouched");
+    (void)param_set(PARAM_ID_TEC1_MANUAL, 0.0f, PARAM_SRC_LINK);
+    tick();
+    CHECK(g_tcs.fan_on == 0 && control_manual_fan_pref() == 0,
+          "M07 untouched linkage: both paused -> fan back to the user's choice (off)");
+    /* 联动开着、用户动过（关了又开）：停止沿以用户最后的为准——联动记号已被 control_manual_fan_touched 撤掉 */
+    (void)param_set(PARAM_ID_TEC1_MANUAL, 1.0f, PARAM_SRC_LINK);
+    tick();
+    CHECK(g_tcs.fan_on == 1, "M07 (setup) linkage turned the fan on again");
+    control_manual_fan(0);
+    control_manual_fan(1);
+    tick100();
+    CHECK(g_tcs.fan_on == 1, "M07 (setup) the user toggled off and on during the linkage");
+    (void)param_set(PARAM_ID_TEC1_MANUAL, 0.0f, PARAM_SRC_LINK);
+    tick();
+    CHECK(g_tcs.fan_on == 1, "M07 the user toggled during the linkage -> the fan stays on after both paused");
 
 /* ====== M07b（r7f，独立复核 R7-03，2026-11-26）：自动模式 TEC 运行中风扇不许被关 ======
      * 修前：TCS_CMD_FAN_TOGGLE 只在安全态拒绝，自动状态机只在进 COOL / HEAT 那一拍开一次风扇——
@@ -387,6 +414,8 @@ int main(void)
     tick();
     CHECK(control_state() == CTRL_SAFE, "M08 probe lost (armed) -> SAFE");
     CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "M08 SAFE: both TEC off");
+    /* 2026-12-10：用户急停 / 故障前把风扇关着，进安全态的进入沿照样先把风扇打开（之后他可以再关）*/
+    CHECK(g_tcs.fan_on == 1, "M08 SAFE: the entry edge opens the fan although the user had it off");
     CHECK(param_get(PARAM_ID_TEC1_MANUAL) == 0.0f && param_get(PARAM_ID_TEC2_MANUAL) == 0.0f,
           "M08 entering SAFE clears both manual params");
     CHECK(control_manual_dir(1) == TEC_DIR_PAUSE && control_manual_dir(2) == TEC_DIR_PAUSE,
@@ -783,6 +812,159 @@ int main(void)
           "M16 the applied direction itself is still remembered (only the snapshot answers pause)");
     g_tcs.m207_online = 1;
     CHECK(control_tec_dir(1) == TEC_DIR_HEAT, "M16 back online: the direction reads again");
+
+    /* ====== M17（2026-12-10，用户要求）：手动制冷 / 制热的目标温度就是参数 0x0F / 0x10 ======
+     * "调参数应该是要直接改变 M207 对应的参数""手动制冷 / 制热的目标分别为 1 度和 45 度"。
+     * 两个参数写进 M207 的设定温度（TCADJTEMP）：TEC 启动时下发一次；TEC 运行中改了参数 → 当拍改写模块设定
+     * （没受理就下一拍重试）。调参页第 2 页就是这两个；自动模式不用它们（冷源 / 热源仍是安全常量 15 / 45）。====== */
+    enter_manual();
+    {
+        const param_desc_t *c = param_find(PARAM_ID_COOL_TGT), *h = param_find(PARAM_ID_HEAT_TGT);
+        CHECK(c && h, "M17 cool_tgt / heat_tgt registered (0x0F / 0x10)");
+        CHECK(c && c->min == 1.0f && c->max == 20.0f && param_get(PARAM_ID_COOL_TGT) == 1.0f,
+              "M17 cool_tgt 1.0..20.0, default 1.0");
+        CHECK(h && h->min == 30.0f && h->max == 45.0f && param_get(PARAM_ID_HEAT_TGT) == 45.0f,
+              "M17 heat_tgt 30.0..45.0, default 45.0");
+        CHECK(c && (c->flags & PF_RW) && (c->flags & PF_SCREEN) && (c->flags & PF_WEB) && (c->flags & PF_PERSIST)
+              && h && (h->flags & PF_RW) && (h->flags & PF_SCREEN) && (h->flags & PF_WEB) && (h->flags & PF_PERSIST),
+              "M17 both RW + SCREEN + WEB + PERSIST (tune page, web, survive power cycle)");
+        /* 不带 PF_M207：模块侧效应的唯一入口是控制内核（每拍比对、会重申），不是 param_set 的一次性下发——
+         * 带上就成了 2026-11-28 那个漏洞（写一次改了模块目标，控制侧不知道）*/
+        CHECK(c && !(c->flags & PF_M207) && h && !(h->flags & PF_M207), "M17 neither carries PF_M207");
+        /* 默认值表没有错位：加这两行时漏了 s_defaults 的两项，后面所有参数的默认值整体错了一位（本次抓到）*/
+        CHECK(param_get(0x100) == 0.4f && param_get(0x10D) == 8.0f,
+              "M17 defaults after the new rows are still aligned (0x100 = 0.4, 0x10D = 8.0)");
+        CHECK(param_get(PARAM_ID_BODY_HOT) == 37.5f && param_get(PARAM_ID_ZONE1_TGT) == 36.5f,
+              "M17 defaults before the new rows are still aligned");
+
+        /* 暂停中改目标：不动模块（没有方向可写）*/
+        CHECK(param_set(PARAM_ID_COOL_TGT, 8.0f, PARAM_SRC_LINK) == 0, "M17 cool_tgt set to 8.0");
+        CHECK(param_set(PARAM_ID_HEAT_TGT, 40.0f, PARAM_SRC_LINK) == 0, "M17 heat_tgt set to 40.0");
+        log_reset();
+        (void)param_set(PARAM_ID_COOL_TGT, 8.0f, PARAM_SRC_LINK);
+        tick();
+        CHECK(g_n == 0, "M17 changing the targets while paused does not touch the module");
+        /* 启动制冷：模块设定 = cool_tgt */
+        log_reset();
+        (void)param_set(PARAM_ID_TEC1_MANUAL, 1.0f, PARAM_SRC_LINK);
+        tick();
+        CHECK(has_temp(1, 8.0f) && has_sw(1, 1) && count_kind('T') == 1, "M17 start cool: module target = cool_tgt");
+        CHECK(control_manual_target(1) == 8.0f, "M17 applied target = 8.0");
+        /* 运行中调参：当拍改写模块设定，只写设定、不碰开关 */
+        log_reset();
+        (void)param_set(PARAM_ID_COOL_TGT, 6.0f, PARAM_SRC_LINK);
+        tick100();
+        CHECK(has_temp(1, 6.0f) && count_kind('T') == 1 && count_kind('S') == 0,
+              "M17 retarget while cooling: one TCADJTEMP write, no TCSW");
+        CHECK(control_manual_target(1) == 6.0f && g_tcs.tec1_on == 1, "M17 applied target follows, channel keeps running");
+        log_reset();
+        tick(); tick();
+        CHECK(g_n == 0, "M17 no re-send while the target is unchanged");
+        /* 没受理（离线 / 忙）：下一拍重试，期间"已下发"的值不变 */
+        log_reset();
+        (void)param_set(PARAM_ID_COOL_TGT, 5.0f, PARAM_SRC_LINK);
+        temp_fail = -2;
+        tick100();
+        CHECK(has_temp(1, 5.0f) && control_manual_target(1) == 6.0f, "M17 a rejected retarget keeps the old applied target");
+        tick100();
+        CHECK(count_kind('T') == 2, "M17 a rejected retarget is retried on the next tick");
+        temp_fail = 0;
+        tick100();
+        CHECK(control_manual_target(1) == 5.0f && count_kind('T') == 3, "M17 accepted once the module takes it");
+        /* 改的是另一个方向的参数：不碰正在制冷的这一路 */
+        log_reset();
+        (void)param_set(PARAM_ID_HEAT_TGT, 38.0f, PARAM_SRC_LINK);
+        tick100(); tick100();
+        CHECK(count_kind('T') == 0 && control_manual_target(1) == 5.0f, "M17 heat_tgt does not touch a cooling channel");
+        /* 这一路改成制热：用 heat_tgt */
+        log_reset();
+        (void)param_set(PARAM_ID_TEC1_MANUAL, 2.0f, PARAM_SRC_LINK);
+        tick();
+        CHECK(has_temp(1, 38.0f) && has_sw(1, 1) && count_kind('T') == 1, "M17 direction change: module target = heat_tgt");
+        CHECK(control_manual_target(1) == 38.0f, "M17 applied target = heat_tgt");
+        (void)param_set(PARAM_ID_TEC1_MANUAL, 0.0f, PARAM_SRC_LINK);
+        tick();
+        /* 越界钳制：制冷目标最高 20、制热目标最低 30——"制冷目标低于水温、制热目标高于水温"不会被调反 */
+        CHECK(param_set(PARAM_ID_COOL_TGT, 25.0f, PARAM_SRC_LINK) == 1 && param_get(PARAM_ID_COOL_TGT) == 20.0f,
+              "M17 cool_tgt clamps to 20.0");
+        CHECK(param_set(PARAM_ID_HEAT_TGT, 20.0f, PARAM_SRC_LINK) == 1 && param_get(PARAM_ID_HEAT_TGT) == 30.0f,
+              "M17 heat_tgt clamps to 30.0");
+        /* 自动模式不受这两个参数影响（冷源 / 热源仍是安全常量）*/
+        (void)param_set(PARAM_ID_COOL_TGT, 8.0f, PARAM_SRC_LINK);
+        (void)param_set(PARAM_ID_HEAT_TGT, 40.0f, PARAM_SRC_LINK);
+        g_tcs.body_sensor_ok = 1;
+        set_armed(1);
+        (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
+        zone_demand(1, 0);
+        log_reset();
+        tick(); tick();
+        CHECK(control_state() == CTRL_COOL && has_temp(1, TEC_COOL_TARGET_C),
+              "M17 auto mode still uses the safety constant 15.0, not cool_tgt");
+        zone_demand(0, 1);
+        log_reset();
+        tick(); tick();
+        CHECK(control_state() == CTRL_HEAT && has_temp(2, TEC_HEAT_TARGET_C),
+              "M17 auto mode heat still uses 45.0");
+    }
+
+    /* ====== M18（2026-12-10，用户要求）：急停后风扇先按安全侧开，用户可以手动关；泵同理 ======
+     * "进入急停后风扇自动开启，但是我可以通过开关主页的按钮来关掉风扇，泵也要能够在手动页面中手动开关"。
+     * 进入沿按安全侧（风扇开、两泵开）；之后用户的设定在锁存期间的重申下留得住，解除后带出去；
+     * 再来一次急停，新的进入沿重新按安全侧开（上一次的手动设定不带过来）。TEC 的四条命令在安全态仍然被拒。====== */
+    enter_manual();
+    tcs_emergency_stop_src(PARAM_SRC_TOUCH);
+    CHECK(g_tcs.fan_on == 1 && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1, "M18 estop: fan on, both pumps on");
+    CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_TOUCH) == 0 && g_tcs.fan_on == 0,
+          "M18 the user turns the fan off in SAFE");
+    CHECK(control_apply_cmd_src(TCS_CMD_P1_OFF, PARAM_SRC_TOUCH) == 0
+          && control_apply_cmd_src(TCS_CMD_P2_OFF, PARAM_SRC_TOUCH) == 0, "M18 the user turns both pumps off in SAFE");
+    for (int i = 0; i < 8; i++) tick100();            /* 800ms：越过一次 500ms 重申 */
+    CHECK(g_tcs.fan_on == 0 && g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0,
+          "M18 the SAFE re-assert keeps the user's choices");
+    /* "回自动"= 交还给规则：安全态的规则就是强制运行——用户关掉的泵一回自动就重新被强制开 */
+    CHECK(control_apply_cmd_src(TCS_CMD_P1_AUTO, PARAM_SRC_TOUCH) == 0, "M18 (setup) pump1 back to AUTO in SAFE");
+    tick100();
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 0,
+          "M18 AUTO in SAFE hands pump1 back to the rule (forced on); pump2, still set to off, stays off");
+    CHECK(control_apply_cmd_src(TCS_CMD_P1_OFF, PARAM_SRC_TOUCH) == 0, "M18 (setup) pump1 off again");
+    tick100();
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "M18 (setup) both pumps off again");
+    CHECK(control_apply_cmd_src(TCS_CMD_TEC1_ON, PARAM_SRC_TOUCH) == -2
+          && control_apply_cmd_src(TCS_CMD_TEC2_ON, PARAM_SRC_TOUCH) == -2,
+          "M18 TEC commands are still refused in SAFE (safety red line)");
+    release_estop_unarmed();
+    CHECK(control_state() == CTRL_IDLE && g_tcs.fan_on == 0, "M18 after ack: fan stays off (the user's choice)");
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "M18 after ack: pumps stay off (the user's setting)");
+    /* 新的一次急停：进入沿重新按安全侧开 */
+    tcs_emergency_stop_src(PARAM_SRC_TOUCH);
+    CHECK(g_tcs.fan_on == 1 && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
+          "M18 a fresh estop turns the fan and pumps on again");
+    /* 用户只关风扇、泵没动：重申只保留风扇的选择，泵照旧强制运行 */
+    CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_TOUCH) == 0 && g_tcs.fan_on == 0,
+          "M18 (setup) fan off, pumps untouched");
+    for (int i = 0; i < 8; i++) tick100();
+    CHECK(g_tcs.fan_on == 0 && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
+          "M18 pumps the user did not touch stay forced on");
+    /* 用户在安全态里把风扇打开（急停前它是关的）：解除后以用户最后的为准——开着 */
+    CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_TOUCH) == 0 && g_tcs.fan_on == 1,
+          "M18 (setup) the user turned the fan back on in SAFE");
+    release_estop_unarmed();
+    CHECK(control_state() == CTRL_IDLE && g_tcs.fan_on == 1,
+          "M18 after ack: the fan stays on (the user turned it on in SAFE; before the estop it was off)");
+    /* 急停前用户已经把风扇手动关了：进入沿照样先把风扇打开（"进入急停后风扇自动开启"）*/
+    release_estop_unarmed();
+    control_manual_fan(0);
+    CHECK(g_tcs.fan_on == 0, "M18 (setup) fan off before the estop");
+    tcs_emergency_stop_src(PARAM_SRC_TOUCH);
+    CHECK(g_tcs.fan_on == 1, "M18 the estop opens the fan even if the user had it off before");
+    release_estop_unarmed();
+    CHECK(g_tcs.fan_on == 0, "M18 ...and after the ack it is back to the pre-estop state (off)");
+    /* 自动模式下风扇切换仍被拒（风扇是自动输出的一部分），M07b 已覆盖；这里只确认放行没有扩到自动模式 */
+    g_tcs.body_sensor_ok = 1;
+    set_armed(1);
+    (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
+    tick(); tick();
+    CHECK(control_apply_cmd_src(TCS_CMD_FAN_TOGGLE, PARAM_SRC_TOUCH) == -2, "M18 auto mode: fan toggle still refused");
 
     printf("test_control_manual: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

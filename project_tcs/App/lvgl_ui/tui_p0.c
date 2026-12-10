@@ -231,7 +231,10 @@ static void paint_values(const ui_in_t *in, const ui_link_view_t *lv)
         set_value_color(t->val, ok ? TKS_HERO : TKS_GRAY);
         ui_lab_set(t->val, b);
         place_unit(t->val, t->unit, &tcs_font_lv96, t->cx + CARD_PAD, 8);
-        snprintf(b, sizeof b, "%.1f", (double)param_get(i ? PARAM_ID_TC2_SET : PARAM_ID_TC1_SET));
+        /* 2026-12-10（用户要求）：设定 = 这一层水箱当前的目标温度（ui_tank_target：自动模式 15 / 45，手动模式按
+         * 冷 / 热水箱身份取参数 0x0F / 0x10——主控写进 M207 的就是它）。原先显示参数 0x01 / 0x02
+         * （tc1_set / tc2_set，默认 25.0）：没有控制路径读它们、调参页也不再编辑它们。*/
+        snprintf(b, sizeof b, "%.1f", (double)ui_tank_target(in, i));
         ui_lab_set(t->set_val, b);
         place_unit(t->set_val, t->set_unit, &tcs_font_lv32, t->cx + CARD_PAD + 56, 4);
     }

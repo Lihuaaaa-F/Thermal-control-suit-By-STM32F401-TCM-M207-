@@ -7,8 +7,8 @@ g_ui_inj_ptr 指向的那份 ui_in_t 决定（只在屏上画，不向主控发�
 台架上做不出的状态（模块在线、最长数值、冷热翻转、自动页）靠它摆出来再抓帧。
 
 本文件把一份 ui_in_t 按主机编译出来的字段偏移（与屏端同一份 ui_model.h；C 的自然对齐在
-x64 主机与 ARM32 上对这些类型一致）拼成字节，写进屏端，最后才置 g_ui_inj_on（顺序同 tap：
-先内容、后开关）。字段清单从 ui_model.h 解析，不手抄。
+x64 主机与 ARM32 上对这些类型一致）拼成字节，写进屏端。顺序是先置 g_ui_inj_on、后写内容：
+没冻结时屏端每一拍都在重写这份结构体，反过来写不进去。字段清单从 ui_model.h 解析，不手抄。
 
 用法（库）：
     import ui_inject
@@ -66,8 +66,11 @@ def offsets():
     if cache.is_file():
         return json.loads(cache.read_text(encoding="utf-8"))
     fields = _fields()
+    # 这一行是普通字符串（不做 % 格式化），格式串里要写单个 %u。原来写成 %%u：C 里 %% 是字面百分号，
+    # 打出来是“__sizeof__ %u 0”，下面的解析永远等不到这一行——头文件哈希没有缓存时这个工具一跑就退
+    #（2026-12-10 WP-UCON 抓帧时才发现：WP-ZONE 加了两个字段，缓存对不上，此前没人跑到这里）。
     csrc = ['#include <stdio.h>', '#include <stddef.h>', '#include "ui_model.h"', "int main(void) {",
-            '    printf("__sizeof__ %%u 0\\n", (unsigned)sizeof(ui_in_t));']
+            '    printf("__sizeof__ %u 0\\n", (unsigned)sizeof(ui_in_t));']
     for name, typ, n in fields:
         csrc.append('    printf("%s %%u %%u %%u\\n", (unsigned)offsetof(ui_in_t, %s), (unsigned)sizeof(((ui_in_t *)0)->%s), %u);'
                     % (name, name, name, n))
@@ -88,11 +91,16 @@ def offsets():
     out, ok = {}, cp.returncode == 0
     for line in (cp.stdout or "").splitlines():
         p = line.split()
-        if len(p) == 3 and all(x.isdigit() for x in p):
-            out[p[0]] = [int(p[1]), int(p[2])]
-            if p[0] != "__sizeof__":
-                out[p[0]] = out[p[0]] + [next(n for nm, _, n in fields if nm == p[0])]
-    if not ok or "__sizeof__" not in out or len(out) != len(fields) + 1:
+        # 小程序每行打的是“名字 偏移 大小 个数”（__sizeof__ 那行没有名字后的第三个数）。
+        # 原来的解析要求“正好 3 个词且全是数字”，可第一 个词是字段名——永远匹配不上，这个函数从来没有成功过
+        #（2026-12-10 抓帧时才发现，连同上面那个 %%u）。
+        if len(p) == 3 and p[0] == "__sizeof__" and all(x.isdigit() for x in p[1:]):
+            out["__sizeof__"] = [int(p[1]), int(p[2])]
+        elif len(p) == 4 and p[0] != "__sizeof__" and all(x.isdigit() for x in p[1:]):
+            out[p[0]] = [int(p[1]), int(p[2]), int(p[3])]
+    # 每个字段都落在结构体里（数组字段那个“大小”是整个数组的字节数，下面 image() 也按这个口径用）。
+    if not ok or "__sizeof__" not in out or len(out) != len(fields) + 1 \
+            or any(out[nm][0] + out[nm][1] > out["__sizeof__"][0] for nm, _, _ in fields):
         raise SystemExit("ui_in_t 的偏移求不出（cl 失败？）：\n" + (cp.stdout + cp.stderr)[-800:])
     types = {name: typ for name, typ, _ in fields}
     res = {"__sizeof__": out["__sizeof__"][0], "types": types,
@@ -130,11 +138,17 @@ def freeze(mb, **kw):
     target = mb.pr_read("b32", a_ptr, 1)[0]
     if not target:
         raise SystemExit("g_ui_inj_ptr 是 0（屏端没走到 tui_init？）")
+    # 先冻结、后写内容：没冻结时屏端每一拍都用真实链路 / 快照重写这份结构体（tui.c 的 input_refresh），
+    # 原来先写后冻结，写进去的内容活不过一次探针操作，回读永远对不上——这个函数此前没有成功过
+    #（2026-12-10 抓帧时才发现）。冻结后屏端只走 now_ms，回读不比这一个字段。
+    mb.pr_write(a_on, struct.pack("<I", 1))
     mb.pr_write(target, data)
     back = bytes(mb.pr_read("b8", target, len(data)))
-    if back != data:
-        raise SystemExit("冻结输入写后回读不一致")
-    mb.pr_write(a_on, struct.pack("<I", 1))
+    o, size, _ = offsets()["fields"]["now_ms"]
+    if back[:o] != data[:o] or back[o + size:] != data[o + size:]:
+        release(mb)
+        diff = [i for i in range(len(data)) if not o <= i < o + size and back[i] != data[i]]
+        raise SystemExit("冻结输入写后回读不一致（差的字节：%s）" % (" ".join("%d" % i for i in diff[:16])))
     return target, len(data)
 
 

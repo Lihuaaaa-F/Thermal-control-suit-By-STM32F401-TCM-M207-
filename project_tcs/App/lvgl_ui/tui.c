@@ -532,14 +532,18 @@ static void input_refresh(void)
             s_in.zone_tgt[i] = param_get(PARAM_ID_ZONE_TGT(i));
         }
         s_in.valve = z.valve;
+        /* 2026-12-10：手动模式两路 TEC 的目标温度（参数 0x0F / 0x10 的镜像），主页"设定"用 */
+        s_in.cool_tgt = param_get(PARAM_ID_COOL_TGT);
+        s_in.heat_tgt = param_get(PARAM_ID_HEAT_TGT);
     }
     s_lv = ui_link_view(&s_in);
-    /* 水箱名字的记忆：只有某一路确实是冷 / 确实是热才改名（ui_tank_remember），其余沿用上一次 */
+    /* 水箱名字：记忆每拍跟着真实方向走（ui_tank_remember；自动模式里规则开着的那一路也是真实方向）；
+     * 显示用 ui_tank_hot_show——自动模式固定左冷右热（规则定的），手动模式用记忆 */
     {
         ui_mode_state_t ms;
         ui_mode_state(&s_in, &s_lv, &ms);
         s_tank_hot = ui_tank_remember(s_tank_hot, ms.dir[0], ms.dir[1]);
-        s_in.tank_hot = s_tank_hot;
+        s_in.tank_hot = ui_tank_hot_show(s_tank_hot, s_in.mode != 0u);
     }
 }
 

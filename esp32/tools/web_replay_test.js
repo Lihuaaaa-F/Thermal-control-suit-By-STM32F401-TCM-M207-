@@ -11,6 +11,7 @@
 // 退出码: 有 FAIL、控制台报错或页面异常 → 1
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -31,7 +32,7 @@ const st = lastOf('st');
 const reg = lastOf('reg').list;
 const logList = ws.filter((f) => f.t === 'log').map((f) => f.j.list);
 const link = JSON.parse(frames.http['/api/linkstats']);
-const ENUM_IDS = [6, 8];                                  // 与前端 app.js 的 ENUM 一致：这两个 id 画成分段按钮
+const ENUM_IDS = [6, 8, 9, 10];                                  // 与前端 app.js 的 ENUM 一致：这四个 id 画成分段按钮（S 线加了 9 / 10）
 const shown = reg.filter((p) => (p.flags & 4) !== 0);
 const writable = shown.filter((p) => (p.flags & 1) !== 0);
 const exp = {
@@ -41,14 +42,48 @@ const exp = {
   enumGroups: writable.filter((p) => ENUM_IDS.indexOf(p.id) >= 0).length,
   dangerRows: writable.filter((p) => (p.flags & 32) !== 0).length,
   teleCount: shown.filter((p) => (p.flags & 1) === 0).length,
-  // 日志 = 全量帧 ∪ 之后的增量帧（时间+内容相同的只算一条）
-  logCount: new Set(logList.reduce((a, l) => a.concat(l.map((e) => e.ts + '|' + e.msg)), [])).size,
+  // 日志：页面 onLog 把每个 log 帧的条目逐条追加、不去重。`webtest dump` 录的是设备发出的全部帧——自测连了几个客户端，
+  // 设备就给每个客户端各发一遍（首推的全量日志每个连接一份，websocket.c 的 ws_welcome；之后的增量也是每个客户端一份），
+  // 回放会把它们都喂给同一个页面。所以条数按"各帧相加"算；重复只允许是"转储里本来就重复的"那么多
+  // （单个客户端的转储里 logDup = 0，就等于原来的"没有重复"）。
+  // 2026-12 WP-UCON 上机：诊断档上自检的 3 个客户端只登记上 2 个，转储里混着 2 个客户端的帧 →
+  // 页面 102 条 / 50 条不同（两份全量）或 52 条 / 50 条不同（一份全量 + 两份相同的增量）。
+  logCount: logList.reduce((n, l) => n + l.length, 0),
+  logDistinct: new Set(logList.reduce((a, l) => a.concat(l.map((e) => e.ts + '|' + e.msg)), [])).size,
   rejectId: 3,
 };
-const fmt2 = (x) => Number(x).toFixed(2);
-exp.tc1 = exp.stValues.map((s) => fmt2(s.tc1));
-exp.tc2 = exp.stValues.map((s) => fmt2(s.tc2));
+const fmt1 = (x) => Number(x).toFixed(1);               // 水箱卡与体温卡页面都是 1 位小数（app.js FIELDS：fix(v, 1)）
+exp.tc1 = exp.stValues.filter((s) => s.m207).map((s) => fmt1(s.tc1));
+exp.tc2 = exp.stValues.filter((s) => s.m207).map((s) => fmt1(s.tc2));
 exp.lost = st.body_ok === 0 ? '体温传感器' : st.m207 === 0 ? '温控模块' : '';
+exp.bodyOk = st.body_ok !== 0;                           // 体温卡：探头在线显示体温，失联显示状态文字（"—"）
+exp.body = exp.stValues.filter((s) => (s.body_ok !== 0) === exp.bodyOk).map((s) => fmt1(s.body));
+// 转储里有几份全量日志（= 几个客户端的首推；每份都从最早的一条开始）与全部 log 帧加起来的重复条数
+{
+  const key = (e) => e.ts + '|' + e.msg, first = logList.length && logList[0].length ? key(logList[0][0]) : null;
+  exp.logFull = logList.filter((l) => l.length && key(l[0]) === first).length;
+  exp.logDup = exp.logCount - exp.logDistinct;
+}
+// 下面几样在 Node 这边算好、随 exp 送进页面：页面里的检查脚本是整段序列化后在浏览器里跑的，看不到这边的局部变量
+//（WP-ZONE 加 Z 段时在页面脚本里直接写了 st.zone，真机转储一跑就是 "ReferenceError: st is not defined"，整段检查 0 条）。
+exp.hasZone = st.zone !== undefined;
+// 2026-12-10 起水箱卡的"设定"= 这一路水箱当前的目标温度：手动模式按水箱身份取 0x10 制热目标 / 0x0F 制冷目标，
+// 自动模式是 15 / 45；不再是 st 的 tc*_set。水箱身份按 st 里最后一次真方向记，没出现过方向时左冷右热（与页面同一条规则）。
+{
+  const dir0 = [1, 2];
+  exp.stValues.forEach((s) => {
+    const d = Number(s.tec_dir) || 0, d1 = d & 0x0F, d2 = (d >> 4) & 0x0F;
+    if (d1 === 1 || d1 === 2) dir0[0] = d1;
+    if (d2 === 1 || d2 === 2) dir0[1] = d2;
+  });
+  const regDef = (id) => { const p = reg.find((x) => x.id === id); return p ? Number(p.def) : NaN; };
+  const lastSt = exp.stValues[exp.stValues.length - 1];
+  exp.tgt = [1, 2].map((ch) => {
+    if (Number(lastSt.mode) === 1) return (ch === 2 ? 45 : 15).toFixed(1);
+    const v = dir0[ch - 1] === 2 ? regDef(0x10) : regDef(0x0F);
+    return isFinite(v) ? v.toFixed(1) : String(lastSt['tc' + ch + '_set']);   // 老固件的注册表里没有这两个参数：退回 st 的值
+  });
+}
 
 /* ---- 页面内的检查（整段序列化后送进浏览器执行） ---- */
 async function pageChecks(exp) {
@@ -77,15 +112,18 @@ async function pageChecks(exp) {
   const v1 = txt('[data-testid="val-tc1"]'), v2 = txt('[data-testid="val-tc2"]');
   T('B1 TEC1 水箱水温 = 真机 st.tc1', !!v1 && exp.tc1.some((v) => v1.indexOf(v) === 0), v1 + ' ∈ ' + exp.tc1.join('/'));
   T('B2 TEC2 水箱水温 = 真机 st.tc2', !!v2 && exp.tc2.some((v) => v2.indexOf(v) === 0), v2 + ' ∈ ' + exp.tc2.join('/'));
-  T('B3 体温探头失联时显示的是状态文字而不是 0.00', /失联|未接|断线|未知|—/.test(txt('[data-testid="val-body"]') || ''),
-    txt('[data-testid="val-body"]'));
-  T('B4 设定值来自真机 st（tc1_set / tc2_set）',
-    (txt('[data-testid="sub-tc1"]') || '').indexOf(String(exp.stValues[0].tc1_set)) >= 0 &&
-    (txt('[data-testid="sub-tc2"]') || '').indexOf(String(exp.stValues[0].tc2_set)) >= 0,
-    txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]'));
+  // 体温卡：探头在线时就是体温（1 位小数，与真机 st.body 任意一帧对上即可）；失联时才是状态文字，不能露出 0.00
+  const vbody = txt('[data-testid="val-body"]') || '';
+  T('B3 体温卡：探头在线 = 真机 st.body，失联 = 状态文字而不是 0.00',
+    exp.bodyOk ? exp.body.some((v) => vbody.indexOf(v) === 0) : /失联|未接|断线|未知|—/.test(vbody),
+    vbody + (exp.bodyOk ? ' ∈ ' + exp.body.join('/') : '（探头失联）'));
+  T('B4 设定值 = 这一路水箱的目标温度（手动按水箱身份取 0x0F / 0x10，自动 15 / 45）',
+    (txt('[data-testid="sub-tc1"]') || '').indexOf(exp.tgt[0]) >= 0 &&
+    (txt('[data-testid="sub-tc2"]') || '').indexOf(exp.tgt[1]) >= 0,
+    txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]') + '，应为 ' + exp.tgt.join(' / '));
 
   // Z WP-ZONE 分区面板。转储来自 WP-ZONE 之前的固件时 st 里没有 zone：整段写明"跳过"，不假装通过。
-  if (st.zone === undefined) {
+  if (!exp.hasZone) {
     T('Z0 转储的 st 没有 zone（WP-ZONE 之前的固件）：分区面板检查跳过', true);
   } else {
     const zs = qa('#zones .zone-row'), zv = qa('#zones .zbig').map((e) => e.textContent);
@@ -169,8 +207,11 @@ async function pageChecks(exp) {
   await tab('log');
   await sleep(400);
   const items = qa('#log-list li').map((l) => l.textContent.replace(/\s+/g, ' ').trim());
-  T('H1 日志条数 = 真机日志条数', items.length === exp.logCount, items.length + ' vs ' + exp.logCount);
-  T('H2 日志没有重复', new Set(items).size === items.length, new Set(items).size + ' 条不同');
+  const nDup = items.length - new Set(items).size;
+  T('H1 日志条数 = 转储里各 log 帧的条数之和（页面逐条追加）', items.length === exp.logCount, items.length + ' vs ' + exp.logCount);
+  // 单个客户端的转储里没有重复；自测多连了客户端时，转储里每条增量 / 每份全量都有几份相同的（见文件头 logCount 处的说明）
+  T('H2 日志里没有页面自己造出来的重复（重复 = 转储本身重复的条数）', nDup === exp.logDup,
+    '重复 ' + nDup + ' 条，应为 ' + exp.logDup + '（转储里 ' + exp.logFull + ' 份全量日志，' + exp.logDistinct + ' 条不同）');
   const lc = txt('[data-testid="log-count"]') || '';
   T('H3 日志计数与列表一致', lc.indexOf(String(items.length)) === 0, lc);
 
@@ -199,8 +240,17 @@ const getJson = (u) => new Promise((res, rej) => {
 });
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
+// 调试口让系统分配（bind 0 再放掉）。原来在 9333–9832 里随机抽，而开发机上 Windows 把其中 9411–9510、9638–9837
+// 保留了（netsh interface ipv4 show excludedportrange protocol=tcp；Hyper-V / WSL 占的段，谁也绑不上），
+// 抽到就是 "chrome did not start"（2026-12-10 WP-UCON 上机踩到）。系统分配的口不会落在保留段里。
+const freePort = () => new Promise((res, rej) => {
+  const s = net.createServer();
+  s.on('error', rej);
+  s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); });
+});
+
 async function runViewport(w, h, tag, problems) {
-  const port = 9333 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'cdp_prof_'));
   const proc = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=' + port,
     '--user-data-dir=' + prof, '--hide-scrollbars', '--window-size=' + w + ',' + h, 'about:blank'], { stdio: 'ignore' });
@@ -217,7 +267,9 @@ async function runViewport(w, h, tag, problems) {
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
     if (m.method === 'Runtime.exceptionThrown') errs.push('exception: ' + (m.params.exceptionDetails.exception || {}).description);
     else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errs.push('console.error: ' + m.params.args.map((a) => a.value || a.description).join(' '));
-    else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errs.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
+    // 页面加载时会用 GET 探一下 /api/ota（app.js F5）：交付档没有这条路由、回放服务也没有 → 404，浏览器照例记一条资源加载失败；
+    // 页面自己按状态码处理了，这一条不算页面报错。
+    else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/\/api\/ota/.test(m.params.entry.url || '')) errs.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
     else if (m.method === 'Network.loadingFailed' && !m.params.canceled) errs.push('network: ' + m.params.errorText);
   };
   const send = (method, params) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params: params || {} })); });
@@ -250,7 +302,7 @@ async function runViewport(w, h, tag, problems) {
   const out = ['web_replay_check  ' + new Date().toISOString().slice(0, 19) + 'Z',
     'frames: ' + frames.meta.ws_frames + ' ws / ' + frames.meta.http_bodies + ' http, ' + frames.meta.bytes_crc_ok + ' bytes, bad=' + frames.meta.bad.length,
     'expect: ' + JSON.stringify({ writableNumeric: exp.writableNumeric, enumGroups: exp.enumGroups, dangerRows: exp.dangerRows,
-      teleCount: exp.teleCount, logCount: exp.logCount, fw: exp.fw, ssid: exp.ssid }),
+      teleCount: exp.teleCount, logCount: exp.logCount, logDistinct: exp.logDistinct, logFull: exp.logFull, fw: exp.fw, ssid: exp.ssid }),
     ''];
   let fail = 0;
   for (const [w, h, tag] of [[1280, 800, 'desktop'], [375, 667, 'mobile']]) {

@@ -77,6 +77,8 @@ ESP32_STRINGS = {
     "mstat": ("模块保护状态 + 读数抖动的只读命令；DIAG 或 SIM 档（S 线 i3）", ["读数抖动"]),
     "pump": ("双水泵三态的台架直接设定；DIAG 档（WP-PUMP，2026-12-07；status 行的 p1/p2 只读字段三档都有）",
              ["双水泵三态"]),
+    "tecgate": ("TEC 禁开闸的台架命令；DIAG 档（WP-ZONE 验收，2026-12-10；闸本身在 M207 服务的入口，交付档不编译）",
+                ["让 TEC 开的请求一律丢弃并计数"]),
 }
 
 # ---- ESP32：只在 SIM 档编译的命令（DIAG 档没有）。默认档不得出现；--esp32-expect 可以点名要它，
@@ -235,7 +237,7 @@ def main():
                          "且都在 .noinit（S 线 i3，条目 9）")
     ap.add_argument("--esp32-expect", action="append", default=[], metavar="键",
                     help="这条 ESP32 命令必须在这个档里（可重复）：linkmute linkloop webtest "
-                         "linkrepin gedge ltx m207raw mode tec fan mstat pump")
+                         "linkrepin gedge ltx m207raw mode tec tecgate fan mstat pump")
     ap.add_argument("--esp32-expect-all", action="store_true",
                     help="全部 ESP32 台架命令都必须在这个档里（DIAG 档用）")
     a = ap.parse_args()

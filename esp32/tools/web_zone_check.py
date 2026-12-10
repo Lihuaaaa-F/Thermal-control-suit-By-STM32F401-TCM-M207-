@@ -62,6 +62,11 @@ async () => {
   T('Z0 四个分区：腋下 / 前胸 / 后背 / 手臂，体温 36.5、目标 36.5', qa('.zone-row').map((r) => r.querySelector('.zone-name').textContent).join() === '腋下,前胸,后背,手臂'
     && qa('.zbig').every((e) => e.textContent === '36.5') && qa('.ztgt').every((e) => e.textContent === '36.5'));
   T('Z0 "模拟值"标签可见，提示是手动模式的口径', !q('[data-testid="zone-sim"]').classList.contains('hidden') && /^手动模式/.test(txt('[data-testid="zone-hint"]')), txt('[data-testid="zone-hint"]'));
+  // ---- G 水箱卡的"设定"（2026-12-10，用户要求：调参直接改变 M207 对应的参数；手动制冷 / 制热目标 1 °C / 45 °C）----
+  T('G0 手动模式：冷水箱的设定 = 制冷目标温度（默认 1.0）、热水箱 = 制热目标温度（默认 45.0）',
+    /设定 1\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 45\.0/.test(txt('[data-testid="sub-tc2"]')),
+    txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]'));
+  T('G0 参数页自动出现这两个参数（0x0F / 0x10，带 − / ＋）', !!q('[data-testid="param-15-plus"]') && !!q('[data-testid="param-16-plus"]'));
   for (let i = 0; i < 16; i++) { q('[data-testid="zone-1-plus"]').click(); await sleep(90); }
   await sleep(700);
   T('Z1 分区 1 加 16 步：36.5 → 38.1（页面与 st 一致）', Math.abs(st().zone[0] - 38.1) < 1e-6 && txt('[data-testid="zone-1-t"]') === '38.1', JSON.stringify(st().zone));
@@ -75,6 +80,16 @@ async () => {
   T('Z3 切到自动：状态 1（制冷），冷阀开，TEC1 / 风扇 / 泵 1 开', st().mode === 1 && st().state === 1 && st().valve === 1 && st().tec1 === 1 && st().fan === 1 && st().pump1 === 1,
     JSON.stringify([st().mode, st().state, st().valve, st().tec1, st().fan, st().pump1]));
   T('Z3 自动模式下阀按钮禁用', qa('.valve').every((b) => b.disabled));
+  // 2026-12-10：自动模式设定是主控的安全常量（冷源 15、热源 45），不看参数；点风扇只提示、不发命令
+  T('Z3 自动模式：设定 = 主控的安全常量（冷源 15.0、热源 45.0）', /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 45\.0/.test(txt('[data-testid="sub-tc2"]')),
+    txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]'));
+  {
+    const n0f = frames(40).length;
+    q('[data-testid="sw-fan"]').click(); await sleep(400);
+    T('Z3 自动模式下点风扇：提示"自动模式下不能手动开关风扇"，不发命令',
+      /自动模式下不能手动开关风扇/.test(txt('[data-testid="toast"]')) && !frames(40).slice(n0f).some((f) => f.dir === 'tx' && f.msg.t === 'cmd' && f.msg.c === 5),
+      txt('[data-testid="toast"]'));
+  }
   const n0 = frames(40).length;
   q('[data-testid="zone-2-valve1"]').click(); await sleep(300);
   T('Z3 自动模式下点阀不发命令', !frames(40).slice(n0).some((f) => f.dir === 'tx' && f.msg.t === 'cmd' && f.msg.c >= 28 && f.msg.c <= 35));
@@ -113,9 +128,30 @@ async () => {
     && txt('[data-testid="name-tc2"]') === '热水箱' && txt('[data-testid="name-pump2"]') === '热水泵',
     [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-pump1"]'), txt('[data-testid="zone-1-valve1"]')].join(' | '));
   window.TCS.send({ t: 'set', id: 9, v: 0 }, 'TEC1 手动输出'); await sleep(800);
-  T('N2 TEC1 回到暂停：沿用上一次的名字（热水箱）', txt('[data-testid="name-tc1"]') === '热水箱', txt('[data-testid="name-tc1"]'));
+  T('N2 TEC1 回到暂停：沿用上一次的名字（热水箱）；它的设定跟着改成制热目标（45.0）',
+    txt('[data-testid="name-tc1"]') === '热水箱' && /设定 45\.0/.test(txt('[data-testid="sub-tc1"]')), txt('[data-testid="name-tc1"]') + ' ' + txt('[data-testid="sub-tc1"]'));
+  q('[data-testid="sw-mode"]').click(); await sleep(200); q('[data-testid="modal-ok"]').click(); await sleep(1800);
+  T('N2b 进自动模式：名字按规则固定左冷右热（不沿用"TEC1 = 热水箱"的记忆），设定是 15.0 / 45.0',
+    st().mode === 1 && txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
+    && /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 45\.0/.test(txt('[data-testid="sub-tc2"]')),
+    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="sub-tc1"]')].join(' | '));
+  q('[data-testid="sw-mode"]').click(); await sleep(900);
+  T('N2c 退回手动：名字回到记忆——记忆跟最后一次真实方向走（自动模式里 TEC1 真的在制冷）→ 冷水箱，设定是制冷目标',
+    st().mode === 0 && txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
+    && /设定 6\.5|设定 1\.0/.test(txt('[data-testid="sub-tc1"]')), [txt('[data-testid="name-tc1"]'), txt('[data-testid="sub-tc1"]')].join(' | '));
   window.TCS.send({ t: 'set', id: 9, v: 1 }, 'TEC1 手动输出'); await sleep(800);
-  T('N3 TEC1 回到制冷：冷水箱', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="zone-1-valve1"]') === '● 冷水阀');
+  T('N3 TEC1 回到制冷：冷水箱，设定回到制冷目标', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="zone-1-valve1"]') === '● 冷水阀'
+    && /设定 1\.0/.test(txt('[data-testid="sub-tc1"]')), txt('[data-testid="sub-tc1"]'));
+  // 调参页改目标温度：水箱卡的设定跟着变（主控把这两个参数写进 M207 的设定温度）
+  window.TCS.send({ t: 'set', id: 15, v: 6.5 }, '制冷目标温度'); await sleep(800);
+  window.TCS.send({ t: 'set', id: 16, v: 40 }, '制热目标温度'); await sleep(800);
+  T('G1 改了制冷 / 制热目标温度（0x0F → 6.5、0x10 → 40.0）：冷水箱 / 热水箱的设定跟着变',
+    /设定 6\.5/.test(txt('[data-testid="sub-tc1"]')) && /设定 40\.0/.test(txt('[data-testid="sub-tc2"]')),
+    txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]'));
+  window.TCS.send({ t: 'set', id: 15, v: 25 }, '制冷目标温度'); await sleep(700);
+  T('G2 制冷目标越界（25）被主控钳到上限 20.0，加键禁用', /设定 20\.0/.test(txt('[data-testid="sub-tc1"]')) && q('[data-testid="param-15-plus"]').disabled,
+    txt('[data-testid="sub-tc1"]'));
+  window.TCS.send({ t: 'set', id: 15, v: 1 }, '制冷目标温度'); await sleep(700);   // 收尾：回默认
   window.TCS.setTab('log'); await sleep(500);
   const logTxt = q('[data-testid="log-list"]').innerText;
   T('N4 日志里有阀的输出沿，且没有旧名字', /阀\d (开|关)/.test(logTxt) && !/贴身|环境水箱|环境 TEC|环境水泵/.test(logTxt),
@@ -131,6 +167,18 @@ async () => {
   T('S4 安全态下分区体温 − / ＋ 仍可点（主控照常接受，与屏幕同口径）', qa('.ztemp').every((b) => !b.disabled));
   q('[data-testid="zone-2-plus"]').click(); await sleep(700);
   T('S4 安全态下加分主体温：主控接受', st().zone[1] === 36.6, st().zone[1]);
+  // ---- 2026-12-10（用户要求）：手动模式下所有情况都能手动控制——急停后风扇先开着，可以从网页关掉；泵同理 ----
+  T('S5 安全态（手动模式）：风扇开关与两泵的键可点；TEC 方向键、切模式仍不可点',
+    !q('[data-testid="sw-fan"]').disabled && qa('#pump-mode-1 button, #pump-mode-2 button').every((b) => !b.disabled)
+    && qa('.tec-dir button').every((b) => b.disabled) && q('[data-testid="sw-mode"]').disabled);
+  q('[data-testid="sw-fan"]').click(); await sleep(1200);
+  T('S5 安全态下点风扇：关了，过了重申仍是关，键上写"关"（主控以用户为准）',
+    st().fan === 0 && /关/.test(txt('[data-testid="sw-fan"]')) && !/全速/.test(txt('[data-testid="sw-fan"]')), st().fan + ' ' + txt('[data-testid="sw-fan"]'));
+  q('#pump-mode-1 button[data-c="14"]').click(); await sleep(1200);
+  T('S6 安全态下把 1 号泵设成"关"：它停了；没动的 2 号泵仍被强制运行', st().pump1 === 0 && st().pump2 === 1 && st().pump1_mode === 2,
+    JSON.stringify([st().pump1, st().pump2, st().pump1_mode, st().pump2_mode]));
+  q('#pump-mode-1 button[data-c="12"]').click(); await sleep(1200);
+  T('S6 泵"回自动"= 交还给规则（安全态的规则是强制运行）：1 号泵重新被强制开', st().pump1 === 1 && st().pump1_mode === 0, st().pump1 + ' ' + st().pump1_mode);
 
   T('X1 页面没有 NaN / undefined', !/NaN|undefined/.test(document.body.innerText));
   T('X2 检查期间页面没有脚本异常', seen.length === 0, seen.join('; '));

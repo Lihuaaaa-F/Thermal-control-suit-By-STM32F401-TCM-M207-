@@ -23,7 +23,9 @@
 extern "C" {
 #endif
 
-/* ====== 安全常量（硬编码红线，§6.2/§3.6）====== */
+/* ====== 安全常量（硬编码红线，§6.2/§3.6）======
+ * 自动模式冷源 / 热源的水箱目标。手动模式的目标是参数 0x0F / 0x10（默认 1.0 / 45.0，调参页可改，
+ * 见 control_manual.c）；参数取不到时那边才退回这两个值。*/
 #define TEC_HEAT_TARGET_C   45.0f
 #define TEC_COOL_TARGET_C   15.0f
 #define ALM_OVERTEMP_HARD_C 48.0f

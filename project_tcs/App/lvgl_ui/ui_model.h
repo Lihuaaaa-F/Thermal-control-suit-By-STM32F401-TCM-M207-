@@ -58,6 +58,9 @@ typedef struct {
     float    zone_tgt[4];                  /* 分区目标温度 */
     uint8_t  valve;                        /* bit0-3 = 泵1 的分区 0..3 阀，bit4-7 = 泵2；1 = 开 */
     uint8_t  tank_hot;                     /* bit0 = TEC1 这一路叫热水箱，bit1 = TEC2 */
+    /* 2026-12-10（用户要求）：手动模式两路 TEC 的目标温度（参数 0x0F 制冷 / 0x10 制热的屏端镜像）。
+     * 主控把它写进 M207 的设定温度；主页每张水箱卡的"设定"按水箱身份取这两个（ui_tank_target）。*/
+    float    cool_tgt, heat_tgt;
 } ui_in_t;
 
 /* ====== 连接视图 ====== */
@@ -198,7 +201,8 @@ typedef struct {
     ui_tec_dir_t dir[2];            /* 下标 0 = TEC1，1 = TEC2；主控断开 = UI_TD_UNKNOWN */
     uint8_t      elec_ok[2];        /* 1 = 该路电压电流有效（可以显示功率）*/
     uint8_t      keys_on;           /* 1 = 三个方向键可点（手动 + 主控在线 + 不在安全态）*/
-    uint8_t      fan, fan_locked;   /* fan_locked：有 TEC 在制冷 / 制热，风扇被联动、不可关 */
+    uint8_t      fan;               /* 风扇开关状态。2026-12-10 起手动模式下任何状态都能切（含 TEC 运行中、安全态里）：
+                                     * 原先的 fan_locked（TEC 运行中不可关）随用户要求取消*/
 } ui_mode_state_t;
 
 #define UI_M_LINK   (1u << 0)   /* 链路在/不在：整页重画 */
@@ -230,10 +234,16 @@ const char *ui_mode_dir_text(ui_tec_dir_t d);
 int ui_mode_power(const ui_in_t *in, const ui_mode_state_t *s, int ch,
                   char *power, size_t pcap, char *vi, size_t vcap);
 
-/* 点方向键 / 风扇键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）*/
+/* 点方向键 / 风扇键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）
+ * 风扇键（2026-12-10，用户要求"手动模式下所有情况都可以手动控制"）：只拦"主控不在"。TEC 运行中、
+ * 安全态里都能切——主控的风扇联动只在 TEC 启动的那一沿开一次，之后以用户为准。
+ * （模式页只有手动页有风扇键；首页风扇卡两页都在，另见 ui_home_fan_block）*/
 const char *ui_mode_tap_block(const ui_mode_state_t *s);
 const char *ui_mode_fan_block(const ui_mode_state_t *s);
-/* r7f（独立复核 R7-06，2026-11-26）：首页风扇卡片点击前同样先问一句（链路不新鲜 → 提示、不发 0x15）*/
+/* r7f（独立复核 R7-06，2026-11-26）：首页风扇卡片点击前同样先问一句（链路不新鲜 → 提示、不发 0x15）。
+ * 2026-12-10：自动模式下风扇是自动输出的一部分（主控拒绝切换，回 -2）→ 提示"由主控自动控制"。
+ * 原先这两种情况都是照发帧、不等应答、不提示，用户看到的就是"点了没反应"。
+ * 手动模式下所有状态都放行（含安全态：急停后风扇先开着，可以从这里关掉）。*/
 const char *ui_home_fan_block(const ui_home_t *s);
 
 /* 点"制冷 / 制热 / 暂停"之后：以主控回读的实际输出为准，不抢先高亮 */
@@ -260,14 +270,14 @@ const char           *ui_mode_cmd_hint(ui_mode_cmd_result_t r);
 /* ====== WP-PUMP（2026-12-07）：模式页"水泵"标签页 ======
  * 两路水泵各三个键"自动 / 开 / 关"。与 TEC 方向键的三点不同：
  *   ① 不分手动 / 自动温控模式——水泵的自动跟"TEC 在转或这一路有阀开着"走（WP-ZONE 起），任何模式下都可以改；
- *   ② 急停 / 超温时主控一定在安全态、两泵强制开，点了不发帧；模块 / 探头 / 体温报警不提前拦
- *      （未布防时这三位只置报警位、主控并不在安全态——台架上不接 M207 就是这样），发给主控裁决；
+ *   ② 急停 / 超温时主控在安全态、两泵先强制开；2026-12-10 起（用户要求）安全态里也能手动开关——进安全态的
+ *      那一拍两泵先强制运行，用户点过哪一路，哪一路就按用户的设置走；
  *   ③ 没有方向，只有设置（AUTO / ON / OFF）与实际输出两件事：高亮跟设置，"运行 / 停止"跟实际输出。
  * 模式码与协议 TCS_PUMP_MODE_* 同值（0 自动 / 1 开 / 2 关）。画在 tui_p4_mode.c。 */
 typedef struct {
     ui_link_t link;
-    uint8_t   safe;              /* 1 = 安全类报警未解除（与 ui_mode_state_t.safe 同一口径）：主控若在安全态，两泵强制开 */
-    uint8_t   trip;              /* 1 = 急停 / 超温锁存中：主控一定在安全态、一定拒绝手动设置 → 点了不发帧 */
+    uint8_t   safe;              /* 1 = 安全类报警未解除（与 ui_mode_state_t.safe 同一口径）：主控若在安全态，两泵先强制开 */
+    uint8_t   trip;              /* 1 = 急停 / 超温锁存中：阀键点了不发帧（ui_valve_tap_block）。泵键 2026-12-10 起不看它 */
     uint8_t   on[2];             /* 下标 0 = 泵1（TEC1），1 = 泵2（TEC2）：实际输出 */
     uint8_t   mode[2];           /* 当前设置：UI_PUMP_AUTO / ON / OFF */
     uint8_t   warn[2];           /* 1 = TEC 在转或有阀开着，却被强制关 */
@@ -289,12 +299,15 @@ uint32_t    ui_pump_diff(const ui_pump_state_t *was, const ui_pump_state_t *now)
 /* 三个键的样式：当前设置那一个高亮；主控断开全部置灰 */
 int ui_pump_btn_style(const ui_pump_state_t *s, int ch, int mode);
 
-/* 实际输出的文字："运行" / "停止"；安全态下被强制开 = "强制运行"（设置停在"关"或"自动"时才这么写，
- * 设置是"开"时泵转就是设置的结果，仍写"运行"）；TEC 在转或有阀开着却被强制关 = "强关告警"；主控断开 = "未知" */
+/* 实际输出的文字："运行" / "停止"；安全态下被主控强制开 = "强制运行"（设置停在"关"或"自动"时才这么写，
+ * 设置是"开"时泵转就是设置的结果，仍写"运行"；用户在安全态里点了"关"，泵停了，就写"停止"）；
+ * TEC 在转或有阀开着却被强制关 = "强关告警"；主控断开 = "未知" */
 const char *ui_pump_state_text(const ui_pump_state_t *s, int ch);
 
 /* 点水泵键之前先问：返回 NULL = 可以发；否则返回该提示的话（不发帧）。
- * 只拦"主控一定在安全态"的急停 / 超温；其余报警不拦——主控拒了由 ui_pump_cmd_poll 说同一句话。*/
+ * 只拦"主控不在"（2026-12-10，用户要求：泵在手动页面里要能手动开关，急停后的安全态里也算）。
+ * 原先急停 / 超温锁存下也拦（那时主控回 -2）；现在主控放行，这里不再拦。
+ * 其余报警照旧不拦——发给主控裁决，被拒时 ui_pump_cmd_poll 说同一句话。*/
 const char *ui_pump_tap_block(const ui_pump_state_t *s);
 
 /* 点了之后：以主控回读的设置为准，不抢先高亮。结果与提示语沿用 ui_mode_cmd_result_t / ui_mode_cmd_hint
@@ -316,10 +329,27 @@ ui_mode_cmd_result_t  ui_pump_cmd_poll(ui_pump_cmd_t *c, const ui_in_t *in, uint
  * 开机还没出现过方向时左卡冷水箱、右卡热水箱。泵随水箱叫冷水泵 / 热水泵。
  * hot 的 bit0 = TEC1（下标 0）叫热水箱，bit1 = TEC2（下标 1）。画在 tui_p0 / tui_p2 / tui_p4_mode。 */
 #define UI_TANK_BOOT_HOT  0x02u
+/* 自动模式下的名字：冷源 / 热源两路固定左冷右热（主控的分区规则就是 TEC1 制冷、TEC2 制热，见 control_tec_dir）。
+ * 2026-12-10：手动时反着用过（TEC1 制热）再切自动，名字原先停在"热水箱 / 冷水箱"，要与固定左冷右热的
+ * 设定温度对不上；现在进了自动模式直接按规则叫。记忆本身照旧跟着真实方向走（自动模式里规则开着的那一路
+ * 也是真实方向），回到手动仍按记忆显示（ui_tank_remember）。网页 app.js 的 namesForMode 是同一条规则。*/
+#define UI_TANK_AUTO_HOT  0x02u
 /* 喂进这一拍两路的方向（ui_mode_state_t.dir，主控在线且可信时才是冷 / 热），返回更新后的记忆 */
 uint8_t     ui_tank_remember(uint8_t hot, ui_tec_dir_t dir1, ui_tec_dir_t dir2);
+/* 这一刻该显示的名字：自动模式 = UI_TANK_AUTO_HOT，手动模式 = 记忆（hot）。tui.c 每拍先 remember、再问它 */
+uint8_t     ui_tank_hot_show(uint8_t hot, uint8_t auto_mode);
 const char *ui_tank_name(uint8_t hot, int ch);       /* "冷水箱" / "热水箱" */
 const char *ui_pump_name(uint8_t hot, int ch);       /* "冷水泵" / "热水泵" */
+
+/* 主页每张水箱卡的"设定"（2026-12-10，用户要求"调参数应该直接改变 M207 对应的参数"）：
+ * 这一层水箱当前的目标温度——主控写进 M207 设定温度的那个值。
+ *   自动模式：冷源那一路（TEC1）= UI_TGT_AUTO_COOL、热源那一路（TEC2）= UI_TGT_AUTO_HEAT（主控的安全常量）；
+ *   手动模式：按水箱身份取参数——叫热水箱取 heat_tgt、叫冷水箱取 cool_tgt（in->cool_tgt / heat_tgt）。
+ * 原先这里显示的是参数 0x01 / 0x02（tc1_set / tc2_set，默认 25.0），没有任何控制路径读它们，
+ * 调参页也不再编辑它们——显示它们就是显示一个不生效的数。ch = 0 / 1。*/
+#define UI_TGT_AUTO_COOL  15.0f     /* = 主控 control.h 的 TEC_COOL_TARGET_C（屏端 control.h 同值）*/
+#define UI_TGT_AUTO_HEAT  45.0f     /* = 主控 control.h 的 TEC_HEAT_TARGET_C */
+float       ui_tank_target(const ui_in_t *in, int ch);
 
 /* 自动页（模拟页）与手动页的泵阀行共用的状态。
  * 分区 0..3 = 腋下 / 前胸 / 后背 / 手臂；泵 0 = 泵1（自动模式下的冷源那一路），泵 1 = 泵2。 */

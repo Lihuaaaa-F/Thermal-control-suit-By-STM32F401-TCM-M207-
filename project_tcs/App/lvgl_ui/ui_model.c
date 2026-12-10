@@ -378,12 +378,6 @@ ui_tec_dir_t ui_mode_dir_of(uint8_t d)
 /* 点击之后链路断了没有（与 ui_ack_poll 同一口径；写成函数是为了不重复 mutation_ui_model.py 的锚点原文）*/
 static int link_is_stale(const ui_in_t *in) { return in->snap_age_ms > UI_LINK_STALE_MS; }
 
-static uint8_t tec_running(const ui_mode_state_t *s)
-{
-    return (uint8_t)(s->dir[0] == UI_TD_COOL || s->dir[0] == UI_TD_HEAT ||
-                     s->dir[1] == UI_TD_COOL || s->dir[1] == UI_TD_HEAT);
-}
-
 void ui_mode_state(const ui_in_t *in, const ui_link_view_t *lv, ui_mode_state_t *out)
 {
     memset(out, 0, sizeof *out);
@@ -401,8 +395,8 @@ void ui_mode_state(const ui_in_t *in, const ui_link_view_t *lv, ui_mode_state_t 
     out->elec_ok[1] = (uint8_t)((in->tec_valid >> 1) & 1u);
     out->keys_on = (uint8_t)(out->manual && !out->safe);
     out->fan = in->fan ? 1u : 0u;
-    /* 风扇联动只在手动模式（自动模式的风扇归状态机管，与首页的风扇键口径一致）*/
-    out->fan_locked = (uint8_t)(out->manual && tec_running(out));
+    /* 风扇：2026-12-10（用户要求）手动模式下任何状态都能切——原先这里的 fan_locked（有 TEC 在制冷 / 制热就
+     * 不可关）取消；联动只在 TEC 启动的那一沿开一次，之后以用户为准（主控 control_manual.c）*/
 }
 
 uint32_t ui_mode_diff(const ui_mode_state_t *was, const ui_mode_state_t *now)
@@ -416,7 +410,7 @@ uint32_t ui_mode_diff(const ui_mode_state_t *was, const ui_mode_state_t *now)
     if (was->dir[1] != now->dir[1]) m |= UI_M_DIR2;
     if (was->elec_ok[0] != now->elec_ok[0]) m |= UI_M_ELEC1;
     if (was->elec_ok[1] != now->elec_ok[1]) m |= UI_M_ELEC2;
-    if (was->fan != now->fan || was->fan_locked != now->fan_locked) m |= UI_M_FAN;
+    if (was->fan != now->fan) m |= UI_M_FAN;
     return m;
 }
 
@@ -481,18 +475,24 @@ const char *ui_mode_tap_block(const ui_mode_state_t *s)
 const char *ui_mode_fan_block(const ui_mode_state_t *s)
 {
     /* r7f（独立复核 R7-06，2026-11-26）：链路不新鲜时与方向键同一条口径——所有能让风扇动作的入口
-     * 都不可用（主控此刻的命令落不到执行器，屏上也不该报"已切换"）。*/
+     * 都不可用（主控此刻的命令落不到执行器，屏上也不该报"已切换"）。
+     * 2026-12-10（用户要求"手动模式下所有情况都可以手动控制"）：原先还拦"TEC 运行中想关"（联动期间风扇
+     * 不可关），现在不拦——主控只在 TEC 启动的那一沿把风扇打开，之后以用户为准。*/
     if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";
-    /* 只有"想关"才拦：联动期间风扇本来就是开的，点它就是想关 */
-    if (s->fan_locked && s->fan) return "TEC 工作时风扇保持开启";
+    /* 模式页的风扇键只在手动页上有；主控刚被别处切成自动、页面还没重建的那一拍，仍然拦住（主控回 -2）*/
+    if (!s->manual) return "自动模式下不能手动开关风扇";
     return NULL;
 }
 
 const char *ui_home_fan_block(const ui_home_t *s)
 {
     /* r7f（独立复核 R7-06，2026-11-26）：首页风扇卡片与模式页风扇键同一个口径——链路不新鲜时不发 0x15。
-     * 原先 clk_fan 无条件 control_fan_toggle()，快照停更时点它照样发帧（手动模式暂停期就是真把风扇切了）。*/
+     * 原先 clk_fan 无条件 control_fan_toggle()，快照停更时点它照样发帧（手动模式暂停期就是真把风扇切了）。
+     * 2026-12-10（用户："主页的风扇开关点击没反应"）：自动模式下主控拒绝切换（风扇是自动输出的一部分，回 -2），
+     * 屏端原先照发帧、不等应答、不提示——现在直接说清楚。手动模式下所有状态都放行，安全态也是
+     * （急停后风扇先开着，用户可以从这里关掉；主控那边不再拒绝）。*/
     if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";
+    if (s->mode)               return "自动模式下不能手动开关风扇";
     return NULL;
 }
 
@@ -549,8 +549,10 @@ const char *ui_mode_cmd_hint(ui_mode_cmd_result_t r)
 
 /* 急停 / 超温不受布防影响：位置即锁存，主控一定在安全态（control.c：锁存位 → alarm_bits）。
  * 模块 / 探头 / 体温三位不同——未布防时传感器故障只置报警位、不进安全态（台架上不接 M207 就是这样），
- * 主控此时照常接受泵设置。屏端分不出这两种，所以只有前两位提前拦，后三位发给主控裁决。
- * 2026-12-08 真机帧发现并改正：原先五位一起拦，不接模块的台架上泵键点不动、"开"着也写"强制运行"。*/
+ * 主控此时照常接受泵设置。屏端分不出这两种。
+ * 2026-12-08 真机帧发现并改正：原先五位一起拦，不接模块的台架上泵键点不动、"开"着也写"强制运行"。
+ * 2026-12-10（用户要求）：泵键连前两位也不拦了——主控在安全态里放行泵的手动设置（以用户为准）。
+ * trip 现在只给阀键用（ui_valve_tap_block：急停 / 超温下阀被规则强制全关，主控仍拒绝手动切阀）。*/
 #define UI_PUMP_TRIP_ALARMS  (ALM_ESTOP | ALM_OVERTEMP)
 
 void ui_pump_state(const ui_in_t *in, const ui_link_view_t *lv, ui_pump_state_t *out)
@@ -595,7 +597,8 @@ const char *ui_pump_state_text(const ui_pump_state_t *s, int ch)
     uint8_t on = s->on[ch ? 1 : 0];
     if (s->link != UI_LINK_UP) return "未知";
     /* 安全态：两泵由主控强制开——设置可能停在"关"或"自动"，如实说"强制运行"，免得看着像设置没生效。
-     * 设置就是"开"时写"运行"：泵转是设置的结果；未布防、模块报警的台架上主控并不强制，说"强制"是错的 */
+     * 设置就是"开"时写"运行"：泵转是设置的结果；未布防、模块报警的台架上主控并不强制，说"强制"是错的。
+     * 2026-12-10 起用户可以在安全态里把泵关掉：关了就不转，走最后一句写"停止"（主控以用户为准）*/
     if (s->safe && on && s->mode[ch ? 1 : 0] != UI_PUMP_ON) return "强制运行";
     if (s->warn[ch])           return "强关告警";    /* TEC 在转、泵被强制关 */
     return on ? "运行" : "停止";
@@ -605,9 +608,9 @@ const char *ui_pump_tap_block(const ui_pump_state_t *s)
 {
     /* 链路不新鲜时不发 0x15（与模式页方向键 / 风扇键同一条口径）*/
     if (s->link != UI_LINK_UP) return "主控连接中断，现在不能操作";
-    /* 安全态下两泵由主控强制开：急停 / 超温一定如此，手动设置会被拒（主控 control_manual_pump 回 -2）→ 不发帧。
-     * 模块 / 探头 / 体温报警不在这里拦（见 UI_PUMP_TRIP_ALARMS）：发给主控裁决，被拒时 ui_pump_cmd_poll 给同一句话 */
-    if (s->trip)               return "安全态下不可操作，请先解除报警";
+    /* 2026-12-10（用户要求：泵要能在手动页面里手动开关，急停后的安全态里也算）：原先急停 / 超温锁存下也拦
+     * （"安全态下不可操作"），因为那时主控回 -2。现在主控放行——进安全态那一拍两泵先强制运行，用户点过
+     * 哪一路，哪一路就按用户的设置走——这里就不再拦。模块 / 探头 / 体温报警照旧不拦：发给主控裁决 */
     return NULL;
 }
 
@@ -670,6 +673,25 @@ const char *ui_pump_name(uint8_t hot, int ch)
 {
     uint8_t is_hot = (uint8_t)((ch ? (hot >> 1) : hot) & 0x01u);
     return is_hot ? "热水泵" : "冷水泵";
+}
+
+uint8_t ui_tank_hot_show(uint8_t hot, uint8_t auto_mode)
+{
+    /* 自动模式：冷源 / 热源两路固定左冷右热，不按手动方向的记忆叫（见 ui_model.h 的 UI_TANK_AUTO_HOT）。
+     * 只管显示，不动记忆——记忆由 ui_tank_remember 每拍照常跟着真实方向走。*/
+    if (auto_mode) return UI_TANK_AUTO_HOT;
+    return (uint8_t)(hot & 0x03u);
+}
+
+float ui_tank_target(const ui_in_t *in, int ch)
+{
+    uint8_t is_hot;
+    if (ch < 0 || ch > 1) return 0.0f;
+    /* 自动模式：主控的分区规则固定 TEC1 制冷（冷源）、TEC2 制热（热源），目标是安全常量 */
+    if (in->mode != 0u) return ch ? UI_TGT_AUTO_HEAT : UI_TGT_AUTO_COOL;
+    /* 手动模式：按这一路水箱的身份（冷水箱 / 热水箱）取参数——主控写进 M207 的就是它 */
+    is_hot = (uint8_t)((ch ? (in->tank_hot >> 1) : in->tank_hot) & 0x01u);
+    return is_hot ? in->heat_tgt : in->cool_tgt;
 }
 
 void ui_zone_state(const ui_in_t *in, const ui_link_view_t *lv, ui_zone_state_t *out)

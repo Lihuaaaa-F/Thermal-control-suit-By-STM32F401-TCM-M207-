@@ -103,6 +103,7 @@ class Sim:
         self.tc, self.body, self.sample_t = [22.0, 24.0], 36.8, 0
         self.tec, self.fan, self.state, self.seq, self.run = [0, 0], 0, 0, 0, 0
         self.pmode, self.pump, self.pwarn = [0, 0], [0, 0], 0   # 双水泵：设置（0 自动）/ 实际输出 / 强关告警位
+        self.fan_user, self.pump_user = None, [None, None]      # 安全态里用户动过的风扇 / 泵（None = 没动过，镜像 control.c 的 s_fan_manual_valid / s_pump_user）
         self.zone, self.valve = [36.5] * 4, 0        # WP-ZONE：四个分区的模拟体温（上电 36.5）与阀（上电全关）
         self.tankdir, self.eval_t, self.auto_on, self.was_auto = [0, 0], 0, [False, False], False
         self.alarm = self.latch = self.armed = 0
@@ -191,7 +192,9 @@ class Sim:
         for ch in (0, 1):                             # 模拟器不做 30s 延停（TEC / 阀全关即停）；强关而 TEC 在转或阀开着 = 告警
             m, safe = self.pmode[ch], self.state == 3
             need = self.tec[ch] != 0 or any((self.valve >> (ch * 4 + z)) & 1 for z in range(4))
-            self.pump[ch] = int(safe or m == 1 or (m == 0 and need))
+            # 2026-12-10（镜像 control.c 的 s_pump_user）：安全态里用户设过 开 / 关 的那一路不再强制，按用户的设置走
+            forced = safe and self.pump_user[ch] is None
+            self.pump[ch] = int(forced or m == 1 or (m == 0 and need))
             warn = int(not safe and m == 2 and need)
             self.pwarn |= warn << ch
             self._edge("pump%d" % ch, self.pump[ch])
@@ -201,10 +204,13 @@ class Sim:
         self.state = st
         self._edge("safe", st == 3)                   # 固件只记 safe_in / safe_out，不发 cool_on / heat_on
 
-    def _safe(self):                                  # 安全态：TEC 全停 + 风扇全速
+    def _safe(self):                                  # 安全态：TEC 全停 + 风扇开 + 两泵开（进入沿），之后用户动过的以用户为准
+        if self.state != 3:                           # 进入沿（镜像 control.c 的 safe_forget_manual）
+            self.fan_user = None
+            self.pump_user = [None, None]
         self._tec(0, 0)
         self._tec(1, 0)
-        self._fan(1)
+        self._fan(1 if self.fan_user is None else self.fan_user)
         self._goto(3)
 
     def _physics(self, now):                          # 100ms 一步
@@ -217,7 +223,7 @@ class Sim:
             return
         self.sample_t = now                           # 水温 500ms 采样一次（age = 距上次采样）
         for i in (0, 1):
-            tgt = self.pv(i + 1) if self.tec[i] else 25.0
+            tgt = (self.pv(0x0F) if i == 0 else self.pv(0x10)) if self.tec[i] else 25.0   # 2026-12-10：TEC 开 = 向这一路的目标温度靠拢（制冷目标 / 制热目标）
             k = 0.05 if self.tec[i] else 0.01         # TEC 开：向设定值靠拢（τ≈10s）；关：向室温缓漂
             if i == 0 and tc[i] > 48.0 and not f["overtemp"]:
                 k = 0.2                               # 超温演练：清障后快速回落
@@ -253,8 +259,8 @@ class Sim:
             self.alarm |= A_BODY * f["body_lost"] | A_M207 * f["m207_off"] | A_OPEN * f["sens_open"]
             self.latch |= L_BODY * f["body_lost"] | L_M207 * lost
             self._safe()
-        elif self.state == 3 and not self.alarm:      # 源全恢复且无待确认报警 → 回待机
-            self._fan(0)
+        elif self.state == 3 and not self.alarm:      # 源全恢复且无待确认报警 → 回待机（风扇：用户在安全态里动过的以用户为准）
+            self._fan(self.fan_user if self.fan_user is not None else 0)
             self._goto(0)
 
     def _rule(self):
@@ -347,14 +353,13 @@ class Sim:
 
     def cmd(self, c):
         """执行网页命令，返回 ack.rv（0 成功 / 1 分区体温已在范围端点、值没再变 / -1 未知 / -2 被拒绝 / 10 = 已下发条数）。
-        被拒绝（-2）的口径与 control_apply_cmd_src 相同：TEC / 泵类命令在安全态；风扇切换在安全态或自动模式；
+        被拒绝（-2）的口径与 control_apply_cmd_src 相同：TEC 类命令在安全态；风扇切换在自动模式；
         阀切换在自动模式（阀归规则）或急停 / 超温锁存；急停 / 超温锁存期间切自动。分区体温加减（20..27）与
-        恢复默认（36）任何时候都接受。"""
+        恢复默认（36）任何时候都接受。2026-12-10（用户要求：手动模式下所有情况都能手动控制风扇与泵）：安全态里
+        风扇切换与六条泵命令不再拒绝——进入沿风扇和两泵先按安全侧开，用户点过哪一路就以用户为准；泵"回自动"= 交还给规则。"""
         rv = 0
-        if c in (1, 2, 3, 4) + tuple(range(12, 18)) and self.state == 3:
-            return -2                                 # 安全态拒绝 TEC / 水泵类命令（两泵强制运行）
-        if c == 5 and self.state == 3:
-            return -2                                 # 安全态风扇全速，不接受切换
+        if c in (1, 2, 3, 4) and self.state == 3:
+            return -2                                 # 安全态仍拒绝 TEC 类命令（安全红线）
         if 20 <= c <= 27:                             # WP-ZONE：分区体温减 / 加 0.1（模拟值，30.0–42.0；到端点回 1）
             z, up = (c - 20) % 4, c >= 24
             t = round(self.zone[z] + (0.1 if up else -0.1), 6)
@@ -373,11 +378,14 @@ class Sim:
         elif c in range(12, 18):                      # WP-PUMP：泵三态 12..14 = 泵1 自动/开/关，15..17 = 泵2
             ch, m = (c - 12) // 3, (c - 12) % 3
             self.pmode[ch] = m
+            self.pump_user[ch] = (None if m == 0 else m) if self.state == 3 else self.pump_user[ch]
             self._log("web_cmd", "网页：%s泵 %s" % (self.tank(ch + 1), (" 回自动（TEC 在运行或有阀开着）", " 强制开", " 强制关")[m]))
         elif c == 5:
             if self.mode():
                 return -2                             # WP-ZONE：自动模式风扇全自动，切换被拒
-            self._fan(1 - self.fan)                   # 风扇切换（手动）
+            self._fan(1 - self.fan)                   # 风扇切换（手动；安全态里也受理）
+            if self.state == 3:
+                self.fan_user = self.fan
         elif c in (6, 7):                             # 切自动 / 切手动（与固件同走参数 6）
             if not self.set_param(6, float(7 - c), "web", 0) and c == 6:
                 return -2                             # 急停/超温锁存期间不得切自动（control_param_check）

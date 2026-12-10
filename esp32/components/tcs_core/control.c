@@ -8,6 +8,7 @@
  *   风扇全自动：有自动输出就开，都没有就关（自动模式下没有风扇键，网页的切换被拒）
  *   泵自动 = 该路 TEC 在转 或 该路至少一个阀开着（手动页点开阀，泵也会转）
  *   任意 : 传感器丢失 / M207 失联 → SAFE（TCSW=0 + 风扇开 + 两泵强制开 + ALM）；阀保持原状
+ *          （2026-12-10 用户要求：进安全态那一拍按安全侧先开；之后用户在手动模式下动过的风扇 / 泵以用户为准）
  *   任意 : 过温（tc1_act 或 tc2_act > 48°C）→ SAFE，不受布防门控（P0-01；TC2 见 r7f R7-08）；阀全关
  *   任意 : 水温读数卡死（源自报健康，但读数逐位不变 ≥10min 且 TEC 已开同样久）→ SAFE，不受布防门控
  *          （M09-F-09 / X04-F-06，见下方"卡死值活性判据"；体温那一路的卡死判据随本次改版停用）
@@ -104,6 +105,18 @@ static zone_sim_t s_zone;
  * 只有控制任务（auto_release / auto_channel）改。*/
 static uint8_t s_auto_on[2];
 static uint8_t s_auto_engaged;       /* 1 = 已经做过"进自动模式的第一拍"（两路全关、交给规则）*/
+
+/* ====== 2026-12-10（用户要求：手动模式下所有情况都能手动控制风扇与泵）======
+ * 急停 / 故障进安全态的那一拍，风扇和两泵仍按安全侧先开（带走余热）；之后用户在屏上点一下，
+ * 就以用户为准——锁存期间每 500ms 的重申（enter_safe → safe_outputs）不再把它改回去；
+ * 解除时也带出去（leave_safe）。手动 TEC 运行中同样以用户为准（control_manual.c 的 fan_link）。
+ *   s_fan_manual_valid / s_fan_manual_on：用户动过风扇开关。进安全态的**进入沿**清掉（safe_forget_manual，
+ *     那一拍按安全侧先开）；上电是 0。
+ *   s_pump_user[i]：用户在安全态里把这一路泵设成了 开 / 关。同样在进入沿清掉；"回自动"也清掉
+ *     （= 交还给规则，安全态的规则就是强制运行）；出了安全态不再起作用。*/
+static uint8_t  s_fan_manual_valid;
+static uint8_t  s_fan_manual_on;
+static uint8_t  s_pump_user[2];
 
 /* SAFE 期间记忆故障前输出（语义见下方"安全态进入/退出"注释）*/
 #define CTRL_SAFE_REASSERT_MS   500u   /* 锁存期间重申 TCSW=0 / 风扇全开的间隔（不随节拍变密）*/
@@ -458,7 +471,7 @@ static void out_pump_ch(uint8_t ch, uint8_t on)
 }
 
 static void pump_tick_ch(uint8_t ch, uint32_t now, uint8_t tec_on,
-                         uint8_t safety_on)
+                         uint8_t safety)
 {
     int i = (int)ch - 1;
 
@@ -467,12 +480,16 @@ static void pump_tick_ch(uint8_t ch, uint32_t now, uint8_t tec_on,
         (int32_t)(now - s_pump_ttl_until[i]) >= 0) {
         s_pump_ttl_until[i] = 0;
         s_pump[i].mode = PUMP_MODE_AUTO;
+        s_pump_user[i] = 0;                    /* 回自动 = 交还给规则（安全态里就是重新强制运行）*/
         if (i == 0) g_tcs.pump1_mode = PUMP_MODE_AUTO;
         else        g_tcs.pump2_mode = PUMP_MODE_AUTO;
         PUMP_LOG("ch%u TTL expired -> AUTO", (unsigned)ch);
     }
 
-    uint8_t want = pump_ch_step(&s_pump[i], now, tec_on, safety_on);
+    /* 2026-12-10（用户要求）：安全态里用户动过的那一路不再强制——泵按用户设的 自动 / 开 / 关 走。
+     * 判据放在 TTL 处理之后：TTL 到点会把这一路交还给规则（清掉记号），同一拍就该按规则走
+     * （安全态 = 强制运行）；由调用方先算好的话，到点的那一拍用的还是旧记号，强制开要晚一拍。*/
+    uint8_t want = pump_ch_step(&s_pump[i], now, tec_on, (uint8_t)(safety && !s_pump_user[i]));
     out_pump_ch(ch, want);
 }
 
@@ -501,6 +518,7 @@ static void pump_tick(uint32_t now)
 static void pumps_force_on(void)
 {
     for (int i = 0; i < 2; i++) {
+        if (s_pump_user[i]) continue;             /* 2026-12-10：用户在安全态里动过这一路，以用户为准 */
         s_pump[i].out = 1;
         s_pump[i].lag_active = 0;
         s_pump[i].lag_since_ms = 0;
@@ -606,6 +624,9 @@ void control_init(const control_ops_t *ops)
     s_restore_tec2_ok = 0;
     s_exit_by_recover = 0;
     s_safe_assert_ms = 0;
+    s_fan_manual_valid = 0;            /* 2026-12-10：上电没有"用户的手动设定" */
+    s_fan_manual_on = 0;
+    s_pump_user[0] = s_pump_user[1] = 0;
     /* 卡死判据从头开始：上电没有"读数多久没变""TEC 开了多久"可言 */
     memset(&s_stuck_body, 0, sizeof(s_stuck_body));
     memset(&s_stuck_tc1, 0, sizeof(s_stuck_tc1));
@@ -704,8 +725,9 @@ static void safe_outputs(void)
 {
     out_tec_sw_ex(1, 0, 1);                     /* P1-09：安全关断走专门的通道，不占普通队列 */
     out_tec_sw_ex(2, 0, 1);
-    out_fan(1);                       /* 安全态风扇全开 */
-    pumps_force_on();                 /* WP-PUMP：安全态两泵强制运行（带走余热 / 余冷） */
+    /* 安全态风扇先按安全侧全开；用户在安全态里动过开关之后就按用户的（2026-12-10，见文件头）*/
+    out_fan(s_fan_manual_valid ? s_fan_manual_on : 1u);
+    pumps_force_on();                 /* WP-PUMP：安全态两泵强制运行（带走余热 / 余冷）；用户动过的那一路除外 */
     /* WP-ZONE：急停 / 超温的安全态阀全关（老师定的规则）。通信类故障（体温 / M207 / 探头 / 卡死）的
      * 安全态阀保持原状——那几种会 2 秒自愈，评估本来就停着，退出当拍规则重新摆。幂等（重申时会再进来）。*/
     if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) {
@@ -729,14 +751,30 @@ static void safe_remember_outputs(void)
     s_exit_by_recover  = 0;
 }
 
+/* 进安全态的进入沿（2026-12-10）：清掉先前的手动设定——急停 / 故障的这一拍按安全侧先开风扇和两泵
+ * （用户的话："进入急停后风扇自动开启，但是我可以通过开关主页的按钮来关掉风扇"）。
+ * 锁存期间每 500ms 的重申不走这里（s_state 已是 SAFE），用户在安全态里后设的值留得住。
+ * 两个入口都要调：故障类走 enter_safe()，急停走 tcs_emergency_stop_src()（它直接调 safe_outputs）。*/
+static void safe_forget_manual(void)
+{
+    s_fan_manual_valid = 0;
+    s_fan_manual_on = 0;
+    s_pump_user[0] = 0;
+    s_pump_user[1] = 0;
+}
+
 static void enter_safe(void)
 {
-    if (s_state != CTRL_SAFE) safe_remember_outputs();
+    if (s_state != CTRL_SAFE) {
+        safe_remember_outputs();
+        safe_forget_manual();
+    }
     safe_outputs();
     control_safety_persist();      /* 关断先发出，再写 NVS（2026-11-28，见 safety_trip 注释）*/
     /* m1（模式页，用户 2026-11-26）：进安全态 = 两路手动输出回暂停、风扇联动解除——确认解除后
      * 不得自己恢复输出。幂等：锁存期间每 500ms 重申会再进来，参数已是 0 就什么都不做。
-     * 不碰风扇：安全态风扇全开，解除时 leave_safe 复原上面记下的用户选择。*/
+     * 风扇：进安全态的那一拍由 safe_outputs 按安全侧先开；用户之后在安全态里动过开关的，
+     * 解除时 leave_safe 以用户的为准（2026-12-10）。*/
     control_manual_reset(0);
 }
 
@@ -748,8 +786,10 @@ static void leave_safe(uint32_t now_ms)
     if (auto_now) {
         out_fan(0);                 /* 风扇归状态机管：先归零，本函数末尾当拍评估 */
     } else {
-        /* 故障前是自动、现在是手动 = 急停把设备切成了手动：不复原风扇 */
-        out_fan((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe);
+        /* 故障前是自动、现在是手动 = 急停把设备切成了手动：不复原风扇。
+         * 用户在安全态里动过开关：以用户的为准（2026-12-10）*/
+        out_fan(s_fan_manual_valid ? s_fan_manual_on
+                                   : (uint8_t)((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe));
     }
     if (s_restore_tec2_ok && s_exit_by_recover) out_tec_sw(2, s_tec2_before_safe);
     s_restore_tec2_ok = 0;
@@ -824,7 +864,10 @@ void tcs_emergency_stop_src(uint8_t src)
     safety_trip(SAFETY_BIT_ESTOP);          /* P0-04：置锁存后，在途状态机的"开"被 out_tec_sw 压成 0 */
     tcs_alarm_raise(ALM_ESTOP);
     /* 故障前输出要在切手动**之前**记（记忆量里有"当时是不是自动模式"）*/
-    if (s_state != CTRL_SAFE) safe_remember_outputs();
+    if (s_state != CTRL_SAFE) {
+        safe_remember_outputs();
+        safe_forget_manual();               /* 进入沿：急停的这一拍风扇和两泵按安全侧先开（2026-12-10）*/
+    }
     s_restore_tec2_ok = 0;                  /* 急停不复原 TEC（safety_trip 已作废，这里再写一次表明意图）*/
     s_exit_by_recover = 0;
     /* mode=手动（经 param_set 同一数据源路径，自动广播 0x11）。来源照实记：事件日志要能
@@ -857,12 +900,15 @@ int control_param_check(uint16_t id, float v)
     if (id == PARAM_ID_MODE && v != 0.0f
         && (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP))) return -2;
     /* 2026-11-28：tc1_set / tc2_set 不是闭环目标——自动目标固定为安全常量
-     * TEC_COOL_TARGET_C / TEC_HEAT_TARGET_C，手动方向也用同一组常量（control_manual.c），
+     * TEC_COOL_TARGET_C / TEC_HEAT_TARGET_C，手动目标是参数 0x0F / 0x10（2026-12-10 起，见 control_manual.c），
      * 没有任何控制路径读这两个参数。它们带 PF_M207，写一次就直接改写模块 TCADJTEMP；
      * 而状态机只在 IDLE→COOL/HEAT 迁移时重申目标、手动只在方向变化时下发——
      * 于是"制冷（目标 15）时把设定拉到 45"会让模块目标变 45，控制侧仍认为在制冷。
-     * 规则：自动模式一律拒绝；手动模式仅当**该通道已暂停**时允许（启动时会被常量覆盖，
-     * 不会留在执行器上）。红队 2026-11-28：原实现只挡自动，手动运行中是同一个漏洞。*/
+     * 规则：自动模式一律拒绝；手动模式仅当**该通道已暂停**时允许（启动时会被参数目标覆盖，
+     * 不会留在执行器上）。红队 2026-11-28：原实现只挡自动，手动运行中是同一个漏洞。
+     * 2026-12-10：真正跟着调参走的两个目标（0x0F cool_tgt / 0x10 heat_tgt）不在此列——
+     * 它们不带 PF_M207，写它们不动模块；手动 TEC 运行中 control_manual_poll 每拍比对，
+     * 变了就当拍改写模块设定（control_manual.c 的 retarget），所以控制侧永远与模块一致。*/
     if (id == PARAM_ID_TC1_SET || id == PARAM_ID_TC2_SET) {
         uint8_t ch = (id == PARAM_ID_TC1_SET) ? 1u : 2u;
         if (g_tcs.mode != 0) return PARAM_REJECT_TARGET_LOCKED;
@@ -884,16 +930,30 @@ void control_manual_tec(uint8_t ch, uint8_t on)
 
 void control_manual_fan(uint8_t on)
 {
-    if (s_state == CTRL_SAFE) return;             /* SAFE 期风扇锁全开 */
+    /* 2026-12-10（用户要求：手动模式下所有情况都能手动控制）：安全态不再拒绝——急停后风扇先按安全侧
+     * 开着，用户可以从屏上把它关掉，锁存期间的重申不会改回去（safe_outputs 看这里的两个量）。
+     * 手动 TEC 联动期间也不再每拍拉回：联动只在 TEC 启动的那一沿把风扇打开，之后用户说了算
+     * （control_manual_fan_touched 撤掉"停 TEC 时自动复原"）。*/
+    s_fan_manual_valid = 1;
+    s_fan_manual_on = on ? 1u : 0u;
+    control_manual_fan_touched();
     out_fan(on);
 }
 
-/* ====== WP-PUMP：手动三态 ====== */
+/* ====== WP-PUMP：手动三态 ===== */
 int control_manual_pump(uint8_t ch, uint8_t mode, uint32_t ttl_ms)
 {
     if (ch != 1 && ch != 2) return -1;
     if (mode > PUMP_MODE_OFF) return -1;
-    if (s_state == CTRL_SAFE) return -2;          /* 安全态两泵强制运行，手动不生效 */
+    /* 2026-12-10（用户要求）：安全态不再拒绝。进安全态的那一拍两泵仍先强制运行；用户点过哪一路，
+     * 哪一路就按用户设的走（s_pump_user，pump_tick 与 pumps_force_on 都看它）。
+     * "回自动"= 把这一路交还给规则——安全态的规则就是强制运行，所以自动清掉这个记号；
+     * 不在安全态时这个记号没有用处，一并清掉。*/
+    {
+        int i = (int)ch - 1;
+        s_pump_user[i] = (uint8_t)((s_state == CTRL_SAFE || s_safety_latch || s_estop_latch)
+                                   && mode != PUMP_MODE_AUTO);
+    }
     int i = (int)ch - 1;
     s_pump[i].mode = mode;
     s_pump_ttl_until[i] = ttl_ms ? (s_poll_now_ms + ttl_ms) : 0;
@@ -920,13 +980,13 @@ uint8_t control_pump_warn(void)
 int control_apply_cmd_src(uint8_t cmd, uint8_t src)
 {
     /* 复核 D1：SAFE 下手动执行器命令会被 control_manual_* 静默吞掉，原来仍回 0
-     * → 网页/屏幕都显示"成功"。这里显式拒绝（-2），由调用方映射成 BUSY。*/
+     * → 网页/屏幕都显示"成功"。这里显式拒绝（-2），由调用方映射成 BUSY。
+     * 2026-12-10（用户要求：手动模式下所有情况都能手动控制风扇与泵）：安全态里仍然拒绝的只剩
+     * 四条 TEC 开关——急停 / 故障没解除之前 TEC 不得重新出力（安全红线）。风扇切换与六条泵命令
+     * 放行，由 control_manual_fan / control_manual_pump 处理（进安全态那一拍先按安全侧开，之后以用户为准）。*/
     if (control_state() == CTRL_SAFE
         && (cmd == TCS_CMD_TEC1_ON || cmd == TCS_CMD_TEC1_OFF
-            || cmd == TCS_CMD_TEC2_ON || cmd == TCS_CMD_TEC2_OFF
-            || cmd == TCS_CMD_FAN_TOGGLE
-            || cmd == TCS_CMD_P1_AUTO || cmd == TCS_CMD_P1_ON || cmd == TCS_CMD_P1_OFF
-            || cmd == TCS_CMD_P2_AUTO || cmd == TCS_CMD_P2_ON || cmd == TCS_CMD_P2_OFF)) {
+            || cmd == TCS_CMD_TEC2_ON || cmd == TCS_CMD_TEC2_OFF)) {
         return -2;
     }
     int rv;
@@ -956,19 +1016,12 @@ int control_apply_cmd_src(uint8_t cmd, uint8_t src)
     case TCS_CMD_P2_ON:         return control_manual_pump(2, PUMP_MODE_ON, 0);
     case TCS_CMD_P2_OFF:        return control_manual_pump(2, PUMP_MODE_OFF, 0);
     case TCS_CMD_FAN_TOGGLE:
-        /* r7f（独立复核 R7-03，2026-11-26）：自动模式 COOL / HEAT 下风扇是"TEC 在输出"的一部分——
-         * 拒绝"关风扇"（回与安全态同一个拒绝码；只有真要关的时候才拒，风扇不知为何关着时"开"照收）。
-         * 2026-11-28：手动模式两路 TEC 联动期间同样拒绝。原来这里回 0，下一拍 fan_link 又把风扇
-         * 开回来、s_fan_user 也不更新——用户看到的是"点了没反应、自己跳回来"，与自动模式
-         * 明确拒绝的口径自相矛盾。*/
-        {
-            uint8_t manual_tec = (uint8_t)((control_manual_dir(1) != TEC_DIR_PAUSE)
-                                           || (control_manual_dir(2) != TEC_DIR_PAUSE));
-            /* WP-ZONE（2026-12-10）：自动模式风扇全自动（有自动输出就开、没有就关，每 500ms 重申）——
-             * 网页 / 旧命令在自动模式下切风扇，下一拍就被规则改回去，所以整个自动模式都明确拒绝。*/
-            if (g_tcs.mode != 0) return -2;
-            if (g_tcs.fan_on && manual_tec) return -2;
-        }
+        /* 自动模式风扇全自动（有自动输出就开、没有就关，每 500ms 重申）——网页 / 旧命令在自动模式下
+         * 切风扇，下一拍就被规则改回去，所以整个自动模式都明确拒绝（WP-ZONE，2026-12-10）。屏端点了会
+         * 提示"自动模式下不能手动开关风扇"（不发帧）。
+         * 2026-12-10（用户要求）：手动模式下所有情况都能切——安全态里、手动 TEC 联动期间都放行
+         * （原先这两种情况回 -2，屏端又是发了帧不等应答，用户看到的就是"点了没反应"）。*/
+        if (g_tcs.mode != 0) return -2;
         control_manual_fan(g_tcs.fan_on ? 0 : 1); return 0;
     /* 改模式：来源原样带进参数表（事件日志据此写"网页/屏幕/控制台"）；被安全校验拒绝
      * （急停/超温锁存期间切自动）时 param_set 返回 -2，这里如实往上带 */

@@ -266,7 +266,7 @@ static void clk_fan(lv_event_t *e)
     tui_input(&in, &lv);
     ui_mode_state(in, lv, &now);
     blk = ui_mode_fan_block(&now);
-    if (blk) { ui_toast(blk); return; }    /* 有 TEC 在制冷 / 制热：风扇被联动，点也关不掉 */
+    if (blk) { ui_toast(blk); return; }    /* 主控不在 / 刚被切成自动：直接说原因（2026-12-10 起 TEC 运行中、安全态里都能切）*/
     control_fan_toggle();                  /* 与首页同一个入口（0x15，由主控执行）*/
 }
 
@@ -516,7 +516,10 @@ static void tank_build(int ch)
     tank_t *t = &H.tk[ch];
     int x = H.manual ? 32 : AUTO_INFO_X(ch);
     int w = H.manual ? MAN_INFO_W : AUTO_INFO_W;
-    int y = TROW_Y(ch);
+    /* 行顶：手动页两块上下排（128 / 288）；自动页两块并排在第一行（都是 128）——分区卡从 208 起。
+     * 2026-12-10 WP-UCON 真机帧查出来：这里原来不分版面一律 TROW_Y(ch)，自动页的第二块被画到 288、
+     * 压在后两张分区卡底下，只在卡缝里露出一条；它整块可点（进曲线页），点后两区的大号温度会误触到它。*/
+    int y = H.manual ? TROW_Y(ch) : TROW_Y(0);
     /* 整块可点 → 曲线页（与首页水箱卡同一条路径）*/
     ui_button(s_scr, x, y, w, ROW_H, "", UI_BTN_CARD, &tcs_font_lv24, clk_chart, NULL);
     t->x = x; t->y = y; t->w = w;

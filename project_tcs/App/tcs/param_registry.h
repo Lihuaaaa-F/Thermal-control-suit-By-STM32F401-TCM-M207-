@@ -57,6 +57,11 @@ typedef enum {
 #define PARAM_ID_ZONE1_TGT      0x0B
 #define PARAM_ID_ZONE_TGT(z)    (PARAM_ID_ZONE1_TGT + (z))     /* z = 0..3 */
 #define PARAM_ID_ZONE_TGT_N     4
+/* ===== 2026-12-10（用户要求）：手动模式两路 TEC 的目标温度（真值在 ESP32，这里是镜像）=====
+ * 制冷 / 制热各一个。ESP32 把它写进 M207 的设定温度；调参页第 2 页就是这两个。
+ * 制冷 1.0..20.0（默认 1.0）、制热 30.0..45.0（默认 45.0）。*/
+#define PARAM_ID_COOL_TGT       0x0F
+#define PARAM_ID_HEAT_TGT       0x10
 #define PARAM_ID_M207_BASE      0x100  /* M207 底层参数段（文档到后启用，WP9）*/
 
 #define PARAM_CAPACITY      64    /* 注册表数组容量（条数不再手写：见 param_registry.c 的 PARAM_N_REGISTERED 与 _Static_assert）*/

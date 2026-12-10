@@ -87,7 +87,27 @@ static int cmd_tec(int argc, char **argv)
     int ch = atoi(argv[1]), on = atoi(argv[2]);
     if ((ch != 1 && ch != 2) || (on != 0 && on != 1)) { printf("tec <ch 1|2> <on 0|1>\n"); return 1; }
     control_manual_tec((uint8_t)ch, (uint8_t)on);
-    printf("tec %d=%d (SAFE 期拒绝)\n", ch, on);
+    printf("tec %d=%d", ch, on);
+    if (on && m207_tec_gate_get())
+        printf("（被 TEC 禁开闸拦下：诊断档上电默认不许 TEC 出力，tecgate 0 放开）");
+    else
+        printf(" (SAFE 期拒绝)\n");
+    return 0;
+}
+
+/* TEC 禁开闸（诊断档；WP-ZONE 验收，2026-12-10）：用户不在现场、全程不许 TEC 出力的测试用。
+ * 上电默认落下：任何让 TEC 输出的请求（tec / mode / zone / 屏与网页的键）在 M207 服务入口被丢弃并计数。
+ * tecgate 0 是唯一的放开方式；上电 / 复位后重新落下。*/
+static int cmd_tecgate(int argc, char **argv)
+{
+    if (argc >= 2) {
+        int on = atoi(argv[1]);
+        if (on != 0 && on != 1) { printf("tecgate [0|1]\n"); return 1; }
+        (void)m207_tec_gate_set(on);
+    }
+    printf("tecgate=%u blocked=%lu (%s)\n", (unsigned)m207_tec_gate_get(),
+           (unsigned long)m207_tec_gate_blocked(),
+           m207_tec_gate_get() ? "TEC ON requests are dropped" : "TEC output allowed");
     return 0;
 }
 
@@ -97,7 +117,9 @@ static int cmd_fan(int argc, char **argv)
     int p = atoi(argv[1]);
     if (p < 0 || p > 100) { printf("fan 0-100\n"); return 1; }
     if (control_state() == CTRL_SAFE && p < 100) {
-        printf("SAFE 期风扇锁全开：拒绝降档（先 ack 退出 SAFE）\n");
+        /* 2026-12-10：安全态里风扇由 control 按用户的风扇开关驱动（屏 / 网页的开关在手动模式下可以关），
+         * 这里直接改占空比会被 500ms 的重申打回去，所以不放开。*/
+        printf("SAFE 期拒绝降档：安全态按用户的风扇开关驱动（屏 / 网页的风扇开关在手动模式下可以关）\n");
         return 1;
     }
     fan_set_duty((uint8_t)p);
@@ -105,8 +127,9 @@ static int cmd_fan(int argc, char **argv)
     return 0;
 }
 
-/* WP-PUMP：台架命令（与 mode/tec/fan 同一口径：直接手动控制只在台架档；交付档由屏模式页 / 网页
- * 经 control_apply_cmd 走权威链）。写操作默认 10s TTL，到期自动回自动；SAFE 期回 -2（两泵强制运行）。*/
+/* WP-PUMP：台架命令（与 mode/tec/fan 同一口径：直接手动控制只在台架档；交付档由屏手动页 / 网页
+ * 经 control_apply_cmd 走权威链）。写操作默认 10s TTL，到期自动回自动。
+ * 2026-12-10：安全态不再拒绝——进安全态那一拍两泵先强制运行，之后用户点过哪一路就按用户设的走（control_manual_pump）。*/
 static void pump_print_one(uint8_t ch)
 {
     printf("p%u=%s/%s%s", (unsigned)ch,
@@ -153,16 +176,12 @@ static int cmd_pump(int argc, char **argv)
     int rc = 0;
     if (sel & 1) {
         int r = control_manual_pump(1, mode, ttl_ms);
-        printf("pump1 %s ttl=%lus -> %d%s\n", pump_mode_name(mode),
-               (unsigned long)(ttl_ms / 1000u), r,
-               (r == -2) ? " (SAFE 拒绝)" : "");
+        printf("pump1 %s ttl=%lus -> %d\n", pump_mode_name(mode), (unsigned long)(ttl_ms / 1000u), r);
         if (r != 0) rc = r;
     }
     if (sel & 2) {
         int r = control_manual_pump(2, mode, ttl_ms);
-        printf("pump2 %s ttl=%lus -> %d%s\n", pump_mode_name(mode),
-               (unsigned long)(ttl_ms / 1000u), r,
-               (r == -2) ? " (SAFE 拒绝)" : "");
+        printf("pump2 %s ttl=%lus -> %d\n", pump_mode_name(mode), (unsigned long)(ttl_ms / 1000u), r);
         if (r != 0) rc = r;
     }
     return (rc == 0) ? 0 : 1;
@@ -270,11 +289,21 @@ static int cmd_status(int argc, char **argv)
 {
     (void)argc; (void)argv;
     char brec[176];                    /* tcs_bootrec_status 的输出上限远小于此 */
+    char gate[48] = "";
     tcs_bootrec_status(brec, sizeof brec);
+#if CONFIG_TCS_DIAG
+    /* 诊断档行尾带 TEC 禁开闸的状态：现场每读一次 status 就能看到闸是不是还落着。
+     * tecsw=XY = g_tcs.tecN_on（X = TEC1、Y = TEC2）：命令与回显混用的那个字段——控制下命令时它先变成命令值，
+     * M207 服务每次收到 TCSW? 应答再把它改成模块回显（每通道每秒回读多次）。
+     * 所以"模块的开关是不是真的关着"要等 1 秒以上再读它，别在下命令之后立刻读（2026-12-10 首轮上机踩过：
+     * 启动沿之后读到的是命令值 1，被误判成"出了力"）；"这一帧开有没有被闸丢掉"看 blk 有没有加 1。*/
+    snprintf(gate, sizeof gate, " tecgate=%u blk=%lu tecsw=%u%u", (unsigned)m207_tec_gate_get(),
+             (unsigned long)m207_tec_gate_blocked(), (unsigned)g_tcs.tec1_on, (unsigned)g_tcs.tec2_on);
+#endif
     printf("tc1=%.2f tc2=%.2f body=%.2f(ok=%u) fan=%u%% "
            "p1=%u/%s p2=%u/%s warn=%u "   /* WP-PUMP：泵 运行/模式 与强关告警（只读遥测，三档都打）*/
            "mode=%u m207=%u "
-           "alarm=0x%04X armed=%u state=%d sim=%u latch=0x%02X heap=%u up=%us rst=%d%s\n",
+           "alarm=0x%04X armed=%u state=%d sim=%u latch=0x%02X heap=%u up=%us rst=%d%s%s\n",
            (double)g_tcs.tc1_act, (double)g_tcs.tc2_act, (double)g_tcs.body_temp,
            (unsigned)g_tcs.body_sensor_ok, (unsigned)fan_get_duty(),
            (unsigned)g_tcs.pump1_on, pump_mode_name(control_pump_mode(1)),
@@ -298,7 +327,7 @@ static int cmd_status(int argc, char **argv)
            *            "上一轮是怎么结束的"看本轮的 rst=。
            *   nvalm=随安全锁存落盘的报警位快照（锁存变化那一刻），cd=1 表示 flash 里留着上一次异常的
            *   core dump。全部由 tcs_bootrec.c 提供。*/
-           (unsigned)(esp_timer_get_time() / 1000000LL), (int)esp_reset_reason(), brec);
+           (unsigned)(esp_timer_get_time() / 1000000LL), (int)esp_reset_reason(), brec, gate);
     return 0;
 }
 
@@ -665,6 +694,8 @@ int tcs_console_start(void)
           .func=cmd_mode, .argtable=NULL },
         { .command="tec", .help="tec <ch 1|2> <on 0|1>（台架）", .hint="<ch> <on>",
           .func=cmd_tec, .argtable=NULL },
+        { .command="tecgate", .help="tecgate [0|1]：TEC 禁开闸（诊断档上电默认落下：让 TEC 开的请求一律丢弃并计数；0=放开）", .hint="[0|1]",
+          .func=cmd_tecgate, .argtable=NULL },
         { .command="fan", .help="fan <0-100>（占空比%，低=开；台架）", .hint="<pct>",
           .func=cmd_fan, .argtable=NULL },
         { .command="pump", .help="pump [1|2|all] [auto|on|off] [ttl_s]（双水泵三态；写操作默认 10s 回自动；台架）",

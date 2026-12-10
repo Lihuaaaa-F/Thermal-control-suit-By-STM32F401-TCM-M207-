@@ -321,8 +321,9 @@ def main():
         fails.append("project_tcs/tools/site/README.md 缺（i3）：真机脚本的规则没有写进现场工具页")
 
     # 14) S 线 i3（条目 5，M09-F-06）：布防语义写进规格；屏上"参数校验失败"横幅写清后果
-    #     读的是现行正典（版本号最高的那一份；WP-ZONE 起为 v1.4——复制法，v1.2 的原文都在里面）
-    spec = read(H7, os.pardir, "docs", "现行规格说明书_v1.4.md")
+    #     读的是现行正典（版本号最高的那一份；WP-ZONE 起为 v1.4、WP-UCON（2026-12-10 第二批）起为 v1.5——
+    #     复制法，v1.2 的原文都在里面）
+    spec = read(H7, os.pardir, "docs", "现行规格说明书_v1.5.md")
     if "自动布防的第三个条件" not in spec or "不会自动布防" not in spec or "参数存储故障期间没有传感器保护" not in spec:
         fails.append("规格说明书缺（i3）：M09-F-06 的布防语义（镜像坏 / NVS 写失败 ⇒ 不自动布防、无传感器保护）")
     if "重新设定后恢复保护" not in h7uim:

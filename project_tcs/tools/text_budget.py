@@ -470,7 +470,18 @@ def build_rows(mc):
     add("tui_p0.c", "ui_aux20", '"°C"', None, LITS, AUTO, note="单位：跟在体温后面")
 
     # ============ 调参页 tui_p1.c ============
-    ids = [0x0B, 0x0C, 0x0D, 0x0E, 0x01, 0x02, 0x03, 0x04]
+    # 2026-12-10（用户要求）：第 2 页换成 制冷目标温度 / 制热目标温度（0x0F / 0x10）+ 体温过热 / 过冷阈值；
+    # 原来的 TEC1 / TEC2 水箱设定温度（0x01 / 0x02）不再是控制目标，从这一页撤下。
+    ids = [0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x03, 0x04]
+    # 第 2 页这四个不手抄：与 tui_p1.c 的 s_ids 第 2 行对一遍——换了一行参数而这里没跟上 → 红
+    _rows = re.findall(r"\{([^{}]*)\}", mask_comments(src["tui_p1.c"]).split("s_ids[PAGE_N][4]")[1].split("};")[0])
+    _defs = dict((n, int(v, 16)) for n, v in re.findall(r"#define\s+PARAM_ID_(\w+)\s+(0x[0-9A-Fa-f]+)",
+                                                          mask_comments(read(os.path.join(PROJ, "App", "tcs", "param_registry.h")))))
+    _page2 = [_defs[n] for n in re.findall(r"PARAM_ID_(\w+)", _rows[1])]
+    if _page2 != ids[4:]:
+        print("[text_budget] 调参页第 2 页的参数是 %s（tui_p1.c 的 s_ids），预算表里写的是 %s——换参数要同步 tools/text_budget.py 的 ids"
+              % (["0x%02X" % i for i in _page2], ["0x%02X" % i for i in ids[4:]]))
+        sys.exit(1)
     names = [reg[i][0] for i in ids]
     units = sorted(set(reg[i][1] for i in ids))
     ranges = ["范围 %s-%s%s" % ("%.1f" % reg[i][2], "%.1f" % reg[i][3], reg[i][1]) for i in ids]

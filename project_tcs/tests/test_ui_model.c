@@ -474,6 +474,36 @@ int main(void)
         v = ui_link_view(&in);
         ui_home_state(&in, &v, &h1);
         CHECK(ui_home_fan_block(&h1) == NULL, "R7-06 首页风扇卡片：链路在时不算拦");
+        /* 2026-12-10（用户："主页的风扇开关之前有问题，点击没反应"）：自动模式下主控拒绝切换，屏端直接说清楚；
+         * 手动模式下所有状态都放行（含安全态：急停后风扇先开着，可以从这里关掉——主控那边同步放行）。
+         * 修前这两种情况都是照发帧、不等应答、不提示。*/
+        in = in_up(2000u, 10u); in.mode = 1;           /* 自动模式 */
+        v = ui_link_view(&in);
+        ui_home_state(&in, &v, &h1);
+        CHECK(h1.mode == 1, "(setup) auto mode reaches the model");
+        {
+            const char *blk = ui_home_fan_block(&h1);
+            CHECK(blk != NULL && strcmp(blk, "自动模式下不能手动开关风扇") == 0,
+                  "首页风扇卡片：自动模式下点了给提示，不发帧");
+        }
+        in = in_up(2000u, 11u); in.mode = 0; in.alarm = ALM_ESTOP; in.fan = 1; in.estop_local = 1u;   /* 手动 + 急停锁存：风扇被安全侧开着，屏端也记下了急停 */
+        v = ui_link_view(&in);
+        ui_home_state(&in, &v, &h1);
+        CHECK(h1.mode == 0 && h1.fan == 1 && h1.estop == 1, "(setup) manual + estop latched, fan on");
+        CHECK(ui_home_fan_block(&h1) == NULL, "首页风扇卡片：手动模式的安全态里可以切（用户可以把它关掉）");
+        in.alarm = ALM_OVERTEMP;
+        v = ui_link_view(&in);
+        ui_home_state(&in, &v, &h1);
+        CHECK(ui_home_fan_block(&h1) == NULL, "首页风扇卡片：超温锁存下同样可以切");
+        /* 模式页的风扇键（只有手动页有）：同一条规则——安全态里也放行；方向键照旧点不了（TEC 是安全红线）*/
+        in.alarm = ALM_ESTOP;
+        {
+            ui_mode_state_t ms;
+            ui_mode_state(&in, &v, &ms);
+            CHECK(ms.manual == 1 && ms.safe == 1, "(setup) mode page: manual + SAFE");
+            CHECK(ui_mode_fan_block(&ms) == NULL, "模式页风扇键：手动模式的安全态里可以切");
+            CHECK(ui_mode_tap_block(&ms) != NULL, "模式页方向键：安全态里仍然点不了（TEC 是安全红线）");
+        }
         in.snap_age_ms = UI_LINK_NEVER;                /* 从未连上（台架只接网页）同样不新鲜 */
         v = ui_link_view(&in);
         ui_home_state(&in, &v, &h1);
@@ -518,12 +548,14 @@ int main(void)
         CHECK(m0.link == UI_LINK_UP && m0.manual == 1 && m0.safe == 0 && m0.keys_on == 1, "F3 手动可操作");
         CHECK(m0.dir[0] == UI_TD_COOL && m0.dir[1] == UI_TD_PAUSE, "F3 两路方向");
         CHECK(m0.elec_ok[0] == 1 && m0.elec_ok[1] == 1, "F3 两路电学量有效");
-        CHECK(m0.fan == 1 && m0.fan_locked == 1, "F3 有 TEC 在制冷 → 风扇被联动");
+        CHECK(m0.fan == 1, "F3 风扇状态进模型");
         CHECK(ui_mode_tap_block(&m0) == NULL, "F3 方向键可点");
-        STREQ(ui_mode_fan_block(&m0), "TEC 工作时风扇保持开启", "F3 联动期间风扇键不可关");
-        in.fan = 0;                                   /* 联动期间风扇竟是被关着的：这时点它是想开，不拦 */
+        /* 2026-12-10（用户："手动模式下应该所有情况都可以手动控制"）：TEC 运行中风扇键也可以切——主控的联动
+         * 只在 TEC 启动的那一沿开一次，之后以用户为准。原先断言的是「TEC 工作时风扇保持开启」，翻转。*/
+        CHECK(ui_mode_fan_block(&m0) == NULL, "F3 TEC 运行中风扇键可以切（可以把它关掉）");
+        in.fan = 0;                                   /* 用户在 TEC 运行中把风扇关了：再点 = 开，照样放行 */
         ui_mode_state(&in, &v, &m1);
-        CHECK(m1.fan_locked == 1 && ui_mode_fan_block(&m1) == NULL, "F3 联动期间风扇没开：点它=开，放行");
+        CHECK(m1.fan == 0 && ui_mode_fan_block(&m1) == NULL, "F3 TEC 运行中风扇被用户关掉后：仍可切（再点=开）");
         /* 差分位 */
         m1 = m0; m1.dir[1] = UI_TD_HEAT;
         CHECK(ui_mode_diff(&m0, &m1) == UI_M_DIR2, "F3 方向位");
@@ -544,7 +576,7 @@ int main(void)
         v = ui_link_view(&in);
         ui_mode_state(&in, &v, &m1);
         CHECK(m1.link == UI_LINK_DOWN && m1.dir[0] == UI_TD_UNKNOWN && m1.elec_ok[0] == 0
-              && m1.keys_on == 0 && m1.manual == 0 && m1.fan_locked == 0, "F4 主控断开：全部转灰");
+              && m1.keys_on == 0 && m1.manual == 0, "F4 主控断开：全部转灰");
         m1 = m0; m1.link = UI_LINK_DOWN;
         CHECK(ui_mode_diff(&m0, &m1) == UI_M_LINK, "F4 链路位");
         STREQ(ui_mode_tap_block(&m1), "主控连接中断，现在不能操作", "F4 主控断开：点了只提示");
@@ -555,13 +587,16 @@ int main(void)
                   "F4 主控断开：风扇键点了只提示");
         }
 
-        /* F5 自动模式：没有方向键；方向照显（状态机给的）；风扇不锁 */
+        /* F5 自动模式：没有方向键；方向照显（状态机给的）；风扇点了给提示（主控拒绝切换，2026-12-10 起屏端先说清）*/
         in = in_up(10000u, 100u);
         in.mode = 1; in.dir1 = TCS_TEC_DIR_HEAT; in.fan = 1;
         v = ui_link_view(&in);
         ui_mode_state(&in, &v, &m1);
         CHECK(m1.manual == 0 && m1.keys_on == 0 && m1.dir[0] == UI_TD_HEAT, "F5 自动：只看不操作");
-        CHECK(m1.fan_locked == 0 && ui_mode_fan_block(&m1) == NULL, "F5 自动：风扇键不锁");
+        {
+            const char *blk = ui_mode_fan_block(&m1);
+            CHECK(blk != NULL && strcmp(blk, "自动模式下不能手动开关风扇") == 0, "F5 自动：风扇键点了给提示");
+        }
         STREQ(ui_mode_tap_block(&m1), "只能在手动模式下调节", "F5 自动：方向键点不了");
 
         /* F6 安全态（急停 / 超温 / 模块 / 探头 / 体温报警未解除）：键不可点，提示先解除报警 */
@@ -685,6 +720,47 @@ int main(void)
         STREQ(ui_mode_cmd_hint(UI_MC_SAFE), "安全态下不可操作，请先解除报警", "F10 提示");
         STREQ(ui_mode_cmd_hint(UI_MC_NOT_MANUAL), "只能在手动模式下调节", "F10 提示");
         CHECK(ui_mode_cmd_hint(UI_MC_DONE) == NULL, "F10 成了不出提示（高亮自己会动）");
+    }
+
+    /* ====== G. 主页每张水箱卡的"设定"= 这一层水箱当前的目标温度（2026-12-10，用户要求）======
+     * "调参数应该是要直接改变 M207 对应的参数""手动制冷 / 制热的目标分别为 1 度和 45 度"。
+     * 手动模式按水箱身份取参数 0x0F / 0x10（主控写进 M207 的就是它）；自动模式是主控的安全常量 15 / 45。
+     * 原先显示的是参数 0x01 / 0x02（没有控制路径读它们、默认 25.0）。====== */
+    {
+        ui_in_t in = in_up(10000u, 100u);
+        in.tank_hot = UI_TANK_BOOT_HOT;                  /* 左冷水箱、右热水箱 */
+        in.cool_tgt = 1.0f; in.heat_tgt = 45.0f;
+        CHECK(ui_tank_target(&in, 0) == 1.0f && ui_tank_target(&in, 1) == 45.0f,
+              "G 手动：冷水箱取制冷目标、热水箱取制热目标（默认 1.0 / 45.0）");
+        in.cool_tgt = 6.0f;
+        CHECK(ui_tank_target(&in, 0) == 6.0f && ui_tank_target(&in, 1) == 45.0f,
+              "G 手动：调参页改了制冷目标，冷水箱的设定跟着变");
+        in.tank_hot = 0x01u;                             /* 反过来：TEC1 叫热水箱、TEC2 叫冷水箱 */
+        CHECK(ui_tank_target(&in, 0) == 45.0f && ui_tank_target(&in, 1) == 6.0f,
+              "G 手动：设定跟着水箱身份走，不跟着 TEC 编号走");
+        in.mode = 1; in.tank_hot = 0x01u;                /* 自动模式：固定左冷右热，目标是安全常量 */
+        CHECK(ui_tank_target(&in, 0) == UI_TGT_AUTO_COOL && ui_tank_target(&in, 1) == UI_TGT_AUTO_HEAT,
+              "G 自动：TEC1 15.0、TEC2 45.0（主控的安全常量，不看参数、不看名字记忆）");
+        CHECK(UI_TGT_AUTO_COOL == 15.0f && UI_TGT_AUTO_HEAT == 45.0f,
+              "G 自动模式的两个常量 = 主控 control.h 的 TEC_COOL_TARGET_C / TEC_HEAT_TARGET_C");
+        CHECK(ui_tank_target(&in, 2) == 0.0f && ui_tank_target(&in, -1) == 0.0f, "G 下标越界回 0");
+        /* 名字：显示 = 自动模式固定左冷右热（ui_tank_hot_show），手动模式用记忆；记忆本身每拍照常跟着真实方向走
+         * （ui_tank_remember 原规则不变，自动模式里规则开着的那一路也是真实方向）——与网页 app.js 同一条规则 */
+        CHECK(UI_TANK_AUTO_HOT == 0x02u && UI_TANK_BOOT_HOT == 0x02u, "G 自动模式的名字 = 左冷水箱、右热水箱");
+        CHECK(ui_tank_hot_show(0x01u, 1u) == UI_TANK_AUTO_HOT,
+              "G 自动模式：显示固定左冷右热（不沿用手动时反着的记忆）");
+        CHECK(ui_tank_hot_show(0x01u, 0u) == 0x01u && ui_tank_hot_show(0x00u, 0u) == 0x00u,
+              "G 手动模式：显示就是记忆");
+        CHECK(ui_tank_hot_show(0x07u, 0u) == 0x03u && ui_tank_hot_show(0x07u, 2u) == UI_TANK_AUTO_HOT,
+              "G 显示只用低两位；非 0 都算自动模式");
+        /* tui.c 每拍的用法：先 remember（记忆跟真实方向走），再问显示——自动模式里 TEC1 真的在制冷，回到手动后仍叫冷水箱 */
+        {
+            uint8_t mem = 0x01u;                        /* 手动时 TEC1 制热过 */
+            CHECK(ui_tank_hot_show(mem, 1u) == UI_TANK_AUTO_HOT, "G 自动模式中显示左冷右热，记忆不动");
+            mem = ui_tank_remember(mem, UI_TD_COOL, UI_TD_HEAT);   /* 自动模式里规则把两路都开着 */
+            CHECK(mem == UI_TANK_AUTO_HOT && ui_tank_hot_show(mem, 1u) == UI_TANK_AUTO_HOT, "G 自动模式里记忆跟着真实方向走");
+            CHECK(ui_tank_hot_show(mem, 0u) == 0x02u, "G 回到手动：按最后一次真实方向叫（冷水箱 / 热水箱）");
+        }
     }
 
     printf("test_ui_model: PASS=%d FAIL=%d\n", g_pass, g_fail);

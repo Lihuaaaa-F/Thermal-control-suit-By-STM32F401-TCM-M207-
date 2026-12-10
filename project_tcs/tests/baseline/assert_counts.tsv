@@ -2,15 +2,15 @@
 # label<TAB>min   asserts=PASS=n（执行了的断言数）；cases=corpus=/fed=（语料样本数）
 m207	35
 m207golden	16
-registry	84
-control	99
+registry	102
+control	101
 post	81
 site_logic	119
 proto_comm	46
 fuzz	46935
 touchsession	10497
 qr	5
-uimodel	187
+uimodel	212
 linkinfo	30
 drvpure	69
 linkdir	154
@@ -22,8 +22,8 @@ proto_m1	78
 ui_known	19
 ui_svc	15
 ui_mismatch	18
-ui_pump	90
-ui_zone	96
+ui_pump	91
+ui_zone	108
 prodlink	36
 linkfollow_prod	30
 auditring_prod	46

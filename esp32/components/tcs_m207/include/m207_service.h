@@ -39,6 +39,14 @@ int  m207_tec_force(uint8_t ch, uint8_t on);
 uint8_t m207_core_lanes_idle(void);
 int  m207_map_set(uint16_t pid, float v);            /* H10 映射表 0x100+ */
 int  m207_send_raw(const char *cmd);                 /* console 调试/COMPUSHLIST 试跑 */
+/* ====== TEC 禁开闸（诊断档；WP-ZONE 验收，2026-12-10）======
+ * 诊断档上电默认落下：m207_tec(ch, 1) 与 raw 帧里的 TCSW=<非 0> 一律丢弃（回 -3）并计数，不建在途事务；
+ * "关"与其它参数写照常。tecgate 0 放开；上电 / 复位后重新落下。非诊断档没有这三个函数。*/
+#if CONFIG_TCS_DIAG || defined(M207_TEC_GATE_TEST)
+int      m207_tec_gate_set(int on);            /* 1=落下 0=放开 */
+int      m207_tec_gate_get(void);
+uint32_t m207_tec_gate_blocked(void);          /* 累计被闸丢弃的"开"请求 */
+#endif
 /* R1 M12-F-04：逐参数下发 `!` 保存到模块（网页"保存到模块"按钮）。返回入队条数；-1/-2=失败。
  * PCB/PCRS232 组（0x120+）语法未确认，跳过不下发（M12-F-05）。*/
 int  m207_save_all(void);

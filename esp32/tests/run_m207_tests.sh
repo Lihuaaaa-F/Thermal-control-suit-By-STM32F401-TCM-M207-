@@ -78,6 +78,11 @@ run ctlmanual tests/test_control_manual.c components/tcs_core/control.c componen
 # S-G e2（X06-F-05 / M12-F-12）：M207 服务内核（m207_core.c）逐拍主机用例——首联、selfloop 九步移植、
 # 探测、传感器开路、超温、写路径、离线停写、下行帧黄金样本
 run m207core  tests/test_m207_core.c components/tcs_m207/m207_core.c components/tcs_m207/m207_proto.c components/tcs_core/control.c components/tcs_core/pump_policy.c components/tcs_core/control_manual.c components/tcs_core/param_registry.c components/tcs_core/post_pure.c components/tcs_link/proto.c
+# WP-ZONE 验收（2026-12-10）：TEC 禁开闸——同一份内核按"闸可拨动"再编一遍（M207_TEC_GATE_TEST 只对 m207_core.c 有意义）。
+# 用户不在现场、全程不许 TEC 出力的测试全靠这道闸：让 TEC 开的请求在服务入口被丢弃并计数，关照常放行
+EXTRA_DEF="/DM207_TEC_GATE_TEST=1"
+run m207gate tests/test_m207_gate.c components/tcs_m207/m207_core.c components/tcs_m207/m207_proto.c components/tcs_core/control.c components/tcs_core/pump_policy.c components/tcs_core/control_manual.c components/tcs_core/param_registry.c components/tcs_core/post_pure.c components/tcs_link/proto.c
+EXTRA_DEF=""
 # S-G e2（X03-F-07 / M12-F-08）：安全关断旁路（队列满也下一拍上线路、作废过期的开）、
 # 队列满计数、"保存到模块"32 条不丢
 run m207queue tests/test_m207_queue.c components/tcs_m207/m207_core.c components/tcs_m207/m207_proto.c components/tcs_core/control.c components/tcs_core/pump_policy.c components/tcs_core/control_manual.c components/tcs_core/param_registry.c components/tcs_core/post_pure.c components/tcs_link/proto.c

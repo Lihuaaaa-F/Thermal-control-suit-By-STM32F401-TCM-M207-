@@ -31,8 +31,23 @@ int main(void)
     CHECK(param_get(PARAM_ID_MODE) == 0.0f, "default mode manual (F9)");
     /* P1-13：0x127（BTN 动作项）入表后 51 条；条数由初始化器决定（X01-F-06）
      * m1（模式页，2026-11-26）：再加 0x09 / 0x0A 两路 TEC 手动输出 → 53 条；
-     * WP-ZONE（2026-12-09）：再加 0x0B..0x0E 四个分区目标温度 → 57 条（上限 64） */
-    CHECK(param_count() == 57, "registry count=57 (incl. 0x127 BTN + 0x09/0x0A manual TEC + 0x0B..0x0E zone targets)");
+     * WP-ZONE（2026-12-09）：再加 0x0B..0x0E 四个分区目标温度 → 57 条（上限 64）；
+     * 2026-12-10（用户要求）：再加 0x0F / 0x10 手动模式的制冷 / 制热目标温度 → 59 条 */
+    CHECK(param_count() == 59, "registry count=59 (incl. 0x127 BTN + 0x09/0x0A manual TEC + 0x0B..0x0E zone targets + 0x0F/0x10 cool/heat target)");
+    /* 2026-12-10：两个目标温度在屏端注册表里的默认值（调参页第 2 页显示的就是它；范围与 ESP32 那张表一致）。
+     * 默认值表是位置敏感的：加这两行时 ESP32 那边漏了两项初值、后面整体错位——这里连同它们前后各一项一起钉住 */
+    CHECK(param_get(PARAM_ID_COOL_TGT) == 1.0f && param_get(PARAM_ID_HEAT_TGT) == 45.0f,
+          "default cool_tgt 1.0 / heat_tgt 45.0 (user 2026-12-10)");
+    CHECK(param_get(0x100) == 0.4f && param_get(PARAM_ID_ZONE1_TGT) == 36.5f,
+          "defaults on both sides of the new rows are still aligned");
+    {
+        const param_desc_t *c = param_find(PARAM_ID_COOL_TGT), *h = param_find(PARAM_ID_HEAT_TGT);
+        CHECK(c && h && c->min == 1.0f && c->max == 20.0f && h->min == 30.0f && h->max == 45.0f,
+              "cool_tgt 1.0..20.0 / heat_tgt 30.0..45.0");
+        CHECK(c && h && (c->flags & PF_SCREEN) && (c->flags & PF_PERSIST) && (h->flags & PF_SCREEN)
+              && (h->flags & PF_PERSIST) && !(c->flags & PF_M207) && !(h->flags & PF_M207),
+              "both on the tune page, persisted, not PF_M207");
+    }
     {
         const param_desc_t *m1 = param_find(PARAM_ID_TEC1_MANUAL);
         const param_desc_t *m2 = param_find(PARAM_ID_TEC2_MANUAL);
@@ -145,8 +160,8 @@ int main(void)
     {
         uint8_t img[EE_IMG_SIZE];
         CHECK(param_serialize(img) == 0, "serialize");
-        CHECK(img[0] == 0xA6 && img[1] == 2 && img[2] == 12,
-              "header magic/ver/count (12 persisted: the first 8 + the 4 WP-ZONE zone targets)");
+        CHECK(img[0] == 0xA6 && img[1] == 2 && img[2] == 14,
+              "header magic/ver/count (14 persisted: the first 8 + the 4 WP-ZONE zone targets + 0x0F/0x10 cool/heat target)");
         CHECK(img[3] == 0, "rfu");
         /* 记录 1：id=0x01 type=0(f32) value=45.0 位型小端 */
         CHECK(img[4] == 0x01 && img[5] == 0x00 && img[6] == 0 && img[7] == 0, "rec1 id/type");

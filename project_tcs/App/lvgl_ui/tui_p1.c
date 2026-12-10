@@ -1,8 +1,11 @@
 /* tui_p1.c — 调参页：两页各 4 个参数，每行 = 名称 / 范围提示 / 当前值 / 本行的 − ＋ 键（WP-ZONE，2026-12-09）
  *
  * 老师 2026-12-09 的要求：参数变多了，不再用横条（滑条），只保留加减，步长固定 0.1，不要步进调节。
- * 第 1 页：四个分区体温的目标温度（腋下 / 前胸 / 后背 / 手臂，0x0B..0x0E）；第 2 页：原来的四个
- * （TEC1 / TEC2 水箱设定温度、体温过热 / 过冷阈值）。改动立即生效并同步到主控。
+ * 第 1 页：四个分区体温的目标温度（腋下 / 前胸 / 后背 / 手臂，0x0B..0x0E）；
+ * 第 2 页（2026-12-10 用户要求）：手动模式两路 TEC 的目标温度——制冷目标（0x0F，默认 1.0）、
+ * 制热目标（0x10，默认 45.0）——加体温过热 / 过冷阈值。改动立即生效并同步到主控：
+ * 手动 TEC 正在运行时改目标，主控当拍改写 M207 模块的设定温度（模块自己的 PID 按它控温）。
+ * 原来的 TEC1 / TEC2 水箱设定温度（0x01 / 0x02）还在注册表里（网页可写），但不再是控制目标，所以从这页撤下。
  * 长按连调：按住 0.4 秒走第一步，之后每 0.15 秒一步（否则从 25.0 调到 15.0 要点 100 下）。
  *
  * 全部就地更新（U 线 S3/S5）：改值、别处（网页 / 镜像）改参都只动对应的文字，不整页重建。
@@ -35,10 +38,10 @@
 #define PAGE_N      2
 #define STEP        0.1f                  /* 步长固定 0.1（不要步进调节）*/
 
-/* 两页的参数 id。第 1 页四个分区目标温度（WP-ZONE），第 2 页原来的四个。 */
+/* 两页的参数 id。第 1 页四个分区目标温度（WP-ZONE），第 2 页制冷 / 制热目标 + 体温过热 / 过冷阈值。 */
 static const uint16_t s_ids[PAGE_N][4] = {
     { PARAM_ID_ZONE1_TGT, PARAM_ID_ZONE_TGT(1), PARAM_ID_ZONE_TGT(2), PARAM_ID_ZONE_TGT(3) },
-    { PARAM_ID_TC1_SET, PARAM_ID_TC2_SET, PARAM_ID_BODY_HOT, PARAM_ID_BODY_COLD }
+    { PARAM_ID_COOL_TGT, PARAM_ID_HEAT_TGT, PARAM_ID_BODY_HOT, PARAM_ID_BODY_COLD }
 };
 
 typedef struct {
@@ -110,6 +113,10 @@ static void select_paint(void)
         else     lv_obj_set_hidden(r->bar, true);
         ui_symbol_color(&r->sym_m, c);
         ui_symbol_color(&r->sym_p, c);
+        /* 数值的不透明底色（build_row：就地刷新时连底一起重画）要跟着这一行选没选中走。v1.4 起整行可选中，
+         * 底色没跟着改——选中行的数字底下留一块卡片色（2026-12-10 WP-UCON 真机帧查出来）。选中的底色与
+         * UI_BTN_CARD_SEL 同一个 token。*/
+        if (r->val) lv_obj_set_style_bg_color(r->val, sel ? TKS_PRESS : TKS_CARD, 0);
     }
 }
 

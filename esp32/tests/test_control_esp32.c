@@ -284,12 +284,21 @@ int main(void)
     CHECK(last_fan == 1, "SAFE fan on");
     CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 1, "ALM_BODY_SENSOR set");
 
-    /* 手动 TEC 在 SAFE 被拒 */
+    /* 手动 TEC 在 SAFE 仍被拒；风扇不再被拒（2026-12-10 用户要求：手动模式下所有情况都能手动控制）。
+     * 进安全态的那一拍风扇按安全侧开着（上面 last_fan == 1）；用户关掉它之后，锁存期间每 500ms 的重申
+     * 不得把它改回去。原先这里断言的是"安全态拒关风扇"，与用户要求相反，翻转。*/
     reset_stubs();
     control_manual_tec(1, 1);
     CHECK(tec_calls == 0, "manual tec blocked in SAFE");
     control_manual_fan(0);
-    CHECK(fan_calls == 0, "manual fan-off blocked in SAFE");
+    CHECK(fan_calls == 1 && last_fan == 0, "manual fan-off honoured in SAFE");
+    tick();
+    CHECK(last_fan == 0 && g_tcs.fan_on == 0, "SAFE re-assert keeps the user's fan-off");
+    reset_stubs();
+    CHECK(control_apply_cmd(TCS_CMD_FAN_TOGGLE) == 0 && last_fan == 1 && g_tcs.fan_on == 1,
+          "fan toggle works in SAFE (back on)");
+    tick();
+    CHECK(last_fan == 1 && g_tcs.fan_on == 1, "SAFE re-assert keeps the user's fan-on");
 
     /* 传感器恢复但报警位保持 → 人工确认才回 IDLE（F3）*/
     g_tcs.body_sensor_ok = 1;
@@ -1947,11 +1956,13 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
         CHECK(g_tcs.tec1_on == 1 && tec_on_calls == 1,
               "P1 manual: next tick opens once the target is accepted");
 
-        /* (3) 手动 TEC 联动期间关风扇：明确拒绝，不再"回 0 → 下一拍 fan_link 又开回来" */
+        /* (3) 手动 TEC 联动期间关风扇（2026-12-10 用户要求，原先的断言翻转）：联动只在 TEC 启动的那一沿
+         * 把风扇打开；之后用户在 TEC 运行中关风扇以用户为准——原先拒绝并每拍拉回，屏上就是"点了没反应" */
         CHECK(g_tcs.fan_on == 1, "P1 fan-link precondition: linkage turned the fan on");
-        CHECK(control_apply_cmd(TCS_CMD_FAN_TOGGLE) == -2,
-              "P1 fan-link: turning the fan off while manual TEC runs is rejected");
-        CHECK(g_tcs.fan_on == 1, "P1 fan-link: fan stays on after the rejected toggle");
+        CHECK(control_apply_cmd(TCS_CMD_FAN_TOGGLE) == 0 && g_tcs.fan_on == 0,
+              "P1 fan-link: the user may turn the fan off while manual TEC runs");
+        tick();
+        CHECK(g_tcs.fan_on == 0, "P1 fan-link: stays off on the next poll (not forced back on)");
         /* 红队 2026-11-28：手动通道正在被 TEC1_MANUAL 驱动时，写 tc1_set 同样会改写模块目标 */
         CHECK(param_set(PARAM_ID_TC1_SET, 45.0f, PARAM_SRC_TOUCH) == PARAM_REJECT_TARGET_LOCKED,
               "P0 manual: tc1_set rejected while the channel is driven by TEC1_MANUAL");
@@ -2169,15 +2180,31 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
           && control_pump_mode(1) == PUMP_MODE_AUTO,
           "pump setup: both pumps back in AUTO before the estop (so that 'stops after the lag' is meaningful)");
 
-    /* 急停：两泵强制运行；命令与手动入口都被拒（-2 → 屏 / 网页收到 BUSY）*/
+    /* 急停：进入的那一拍两泵强制运行。2026-12-10（用户要求：泵要能在手动页面里手动开关，急停后也算）：
+     * 安全态里泵的命令与手动入口**不再被拒**——用户点过哪一路，哪一路就按用户的设置走；没点过的那一路
+     * 仍然强制运行；"回自动"= 交还给规则（安全态的规则就是强制运行）。原先这里断言的是"被拒 -2"，翻转。*/
     tcs_emergency_stop();
     CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
           "estop forces both pumps on");
-    CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == -2 && control_apply_cmd(TCS_CMD_P2_AUTO) == -2,
-          "SAFE rejects the pump commands");
-    CHECK(control_manual_pump(1, PUMP_MODE_OFF, 0) == -2, "SAFE rejects the manual pump call");
     poll100();
-    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1, "pumps stay on while SAFE is latched");
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1, "pumps stay forced while SAFE is latched (untouched)");
+    CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == 0, "SAFE accepts the pump1 command (user's choice)");
+    CHECK(control_manual_pump(2, PUMP_MODE_OFF, 0) == 0, "SAFE accepts the manual pump2 call");
+    poll100();
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "SAFE: pumps the user switched off stay off");
+    for (int i = 0; i < 6; i++) poll100();        /* 越过一次 500ms 重申 */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "SAFE re-assert keeps the user's pump setting");
+    CHECK(control_apply_cmd(TCS_CMD_P1_ON) == 0, "SAFE accepts pump1 back on");
+    poll100();
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 0, "SAFE: only the pump the user turned on runs");
+    CHECK(control_apply_cmd(TCS_CMD_P2_AUTO) == 0 && control_pump_mode(2) == PUMP_MODE_AUTO,
+          "pump2 back to AUTO in SAFE");
+    poll100();
+    CHECK(g_tcs.pump2_on == 1, "SAFE: AUTO hands the pump back to the rule (forced on)");
+    CHECK(control_apply_cmd(TCS_CMD_P1_AUTO) == 0, "pump1 back to AUTO in SAFE (end of the user-override part)");
+    poll100();
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && control_pump_mode(1) == PUMP_MODE_AUTO
+          && control_pump_mode(2) == PUMP_MODE_AUTO, "SAFE: both pumps forced on again, both settings AUTO");
     /* 确认解除：状态机在下一拍才离开 SAFE。输出全关，但两泵"仍在转"→ 自动模式从这一拍起算延停，不立即停 */
     tcs_alarm_ack();
     poll100();
@@ -2195,6 +2222,94 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     tick();
     CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
           "sensor-loss SAFE also forces both pumps on");
+
+    /* ====== 2026-12-10（WP-UCON）：安全态里"用户动过的以用户为准"的四个角落 ======
+     * 变异 UC02 / UC05 / UC07 / UC08（mutation_control.py）第一次跑都是存活的——下面四段是补上的用例。 */
+
+    /* UC7：用户在安全态里改了风扇 → 确认解除后以用户的为准（故障前是开、用户关了 → 解除后仍是关）*/
+    enter_auto_healthy();
+    (void)param_set(PARAM_ID_MODE, 0.0f, 4);     /* 手动 */
+    tick();
+    control_manual_fan(1);                        /* 故障前：用户把风扇开着 */
+    CHECK(g_tcs.fan_on == 1, "UC7 setup: the user has the fan on before the fault");
+    reset_stubs();
+    g_tcs.body_sensor_ok = 0;                     /* 通信类故障 → SAFE */
+    tick();
+    CHECK(control_state() == CTRL_SAFE && last_fan == 1 && g_tcs.fan_on == 1,
+          "UC7: fault SAFE keeps the user's fan on");
+    control_manual_fan(0);                        /* 安全态里用户把风扇关掉 */
+    CHECK(g_tcs.fan_on == 0, "UC7: the user turns the fan off while latched");
+    tick();                                       /* 越过一次重申 */
+    CHECK(g_tcs.fan_on == 0, "UC7: re-assert keeps it off");
+    g_tcs.body_sensor_ok = 1;
+    tick();
+    tcs_alarm_ack();
+    tick();
+    CHECK(control_state() != CTRL_SAFE && g_tcs.fan_on == 0,
+          "UC7: after ack the fan follows the user's SAFE-time choice (off), not the pre-fault state");
+
+    /* UC2：故障类安全的进入沿也要清掉先前的手动设定——进安全态那一拍风扇必须开、两泵必须开
+     * （急停入口的同一件事由 test_control_manual 的 M18 钉着；这里钉 enter_safe 这一个入口）*/
+    enter_auto_healthy();
+    (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+    tick();
+    control_manual_fan(0);                        /* 故障前：用户把风扇关着 */
+    CHECK(g_tcs.fan_on == 0, "UC2 setup: the user has the fan off before the fault");
+    reset_stubs();
+    g_tcs.body_sensor_ok = 0;
+    tick();
+    CHECK(control_state() == CTRL_SAFE && last_fan == 1 && g_tcs.fan_on == 1,
+          "UC2: entering SAFE by a fault turns the fan on although the user had it off");
+    g_tcs.body_sensor_ok = 1;
+    tcs_alarm_ack();
+    tick();
+    CHECK(control_state() != CTRL_SAFE, "UC2: ack leaves SAFE");
+    /* 泵的同一条：上一次安全态里用户关过的泵，下一次进安全态必须重新强制开 */
+    tcs_emergency_stop();                         /* 第一次安全态（急停）*/
+    CHECK(control_state() == CTRL_SAFE, "UC2p: first SAFE");
+    CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == 0, "UC2p: the user switches pump1 off in the first SAFE");
+    poll100();
+    CHECK(g_tcs.pump1_on == 0, "UC2p: pump1 off in the first SAFE");
+    tcs_alarm_ack();
+    poll100();
+    CHECK(control_state() != CTRL_SAFE && g_tcs.pump1_on == 0, "UC2p: ack leaves the first SAFE (pump1 still the user's off)");
+    reset_stubs();
+    g_tcs.body_sensor_ok = 0;                     /* 第二次：故障类安全态，走 enter_safe */
+    tick();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
+          "UC2p: a later fault-SAFE forces pump1 on again (the user's earlier choice is forgotten)");
+
+    /* UC5：安全态的重申不得把用户关掉的泵"点一下"（继电器抖动）——用户关掉之后，整个锁存期间
+     * 泵的"开"命令一次都不许发。原先的用例只在重申之后的采样点看状态：重申那一拍开、下一拍又关，抓不到。*/
+    enter_auto_healthy();
+    (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+    tick();
+    tcs_emergency_stop();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
+          "UC5 setup: estop, both pumps forced on");
+    CHECK(control_apply_cmd(TCS_CMD_P1_OFF) == 0 && control_apply_cmd(TCS_CMD_P2_OFF) == 0,
+          "UC5: the user switches both pumps off");
+    poll100();
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "UC5: both pumps off");
+    reset_stubs();                                /* 从这里起数泵的命令 */
+    for (int i = 0; i < 16; i++) poll100();       /* 1.6 s：至少 3 次 500ms 重申 */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "UC5: still off after 1.6 s in SAFE");
+    CHECK(pump_calls == 0, "UC5: no pump command at all while SAFE is re-asserted (no relay chatter)");
+
+    /* UC8：安全态里带 TTL 的临时手动到点回自动 = 交还给规则（安全态的规则是强制运行）→ 泵重新开 */
+    enter_auto_healthy();
+    (void)param_set(PARAM_ID_MODE, 0.0f, 4);
+    tick();
+    tcs_emergency_stop();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1, "UC8 setup: estop, pump1 forced on");
+    CHECK(control_manual_pump(1, PUMP_MODE_OFF, 1000) == 0, "UC8: pump1 off for 1 s (console-style TTL)");
+    poll100();
+    CHECK(g_tcs.pump1_on == 0 && control_pump_mode(1) == PUMP_MODE_OFF, "UC8: within the TTL pump1 is off");
+    for (int i = 0; i < 9; i++) poll100();        /* 距设置已过 1.0 s（共 10 拍）*/
+    CHECK(control_pump_mode(1) == PUMP_MODE_AUTO, "UC8: TTL over: mode back to AUTO");
+    CHECK(g_tcs.pump1_on == 1, "UC8: TTL over: pump1 is forced on again (handed back to the rule)");
+    for (int i = 0; i < 6; i++) poll100();        /* 越过重申 */
+    CHECK(g_tcs.pump1_on == 1, "UC8: stays forced on");
 
     /* TTL：到点回自动（console 临时手动用的口径）；回自动后走延停，不突停 */
     enter_auto_healthy();

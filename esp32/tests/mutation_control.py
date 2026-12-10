@@ -41,12 +41,29 @@ _A = "if (!g_tcs.m207_online || g_tcs.m207_sensor_open\n"
 _B = "            || (s_safety_latch & (uint8_t)~SAFETY_BIT_BODY_LOST)) {"
 _SAFE_CHECK = _A + _B                      # SAFE 期间逐拍检查（三条件）
 _RESTORE = "if (s_restore_tec2_ok && s_exit_by_recover) out_tec_sw(2, s_tec2_before_safe);"
+# pump_tick 的两行调用（tec_on = 该路 TEC 在转 或 该路有阀开；"安全态强制、用户动过的那一路除外"的判据在
+# pump_tick_ch 里、TTL 处理之后算）
+_PUMP_TICK = ("    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_COLD)), safety);\n"
+              "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_HOT)), safety);")
+_PUMP_TICK_TEC = ("    pump_tick_ch(1, now, (uint8_t)g_tcs.tec1_on, safety);\n"
+                  "    pump_tick_ch(2, now, (uint8_t)g_tcs.tec2_on, safety);")
+_PUMP_TICK_SWAP = ("    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_HOT)), safety);\n"
+                   "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_COLD)), safety);")
+_PUMP_STEP = ("    uint8_t want = pump_ch_step(&s_pump[i], now, tec_on, (uint8_t)(safety && !s_pump_user[i]));\n"
+              "    out_pump_ch(ch, want);")
+_PUMP_STEP_NOUNSER = ("    uint8_t want = pump_ch_step(&s_pump[i], now, tec_on, safety);\n"
+                      "    out_pump_ch(ch, want);")
+_PUMP_TTL_CLEAR = "        s_pump_user[i] = 0;                    /* 回自动 = 交还给规则（安全态里就是重新强制运行）*/\n"
 
 # 每项：(名称, [(原文, 替换文), ...], 备注)。每段原文必须在 control.c 里恰好出现一次。
 # 备注以"等价"开头 = 预期存活（与别的防御等价），否则必须被单测抓红。
 MUTATIONS = [
+    # 2026-12-10（WP-UCON，用户要求"手动模式下所有情况都能手动控制风扇与泵"）：安全态里用户动过的风扇 / 泵以用户
+    # 为准，所以 leave_safe / enter_safe / 急停入口的原文都变了——M01 / M05 / M07 / M10 重锚，新增 UC 段。
     ("M01 手动模式退出 SAFE 风扇一律关",
-     [("out_fan((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe);", "out_fan(0);")], ""),
+     [("        out_fan(s_fan_manual_valid ? s_fan_manual_on\n"
+       "                                   : (uint8_t)((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe));",
+       "        out_fan(0);")], ""),
     ("M02 退出 SAFE 不复原 TEC2",
      [(_RESTORE, ";")], ""),
     ("M03 模块掉线不作废 TEC2 复原",
@@ -55,13 +72,13 @@ MUTATIONS = [
      [("(uint32_t)(now_ms - s_safe_assert_ms) >= CTRL_SAFE_REASSERT_MS) {",
        "(uint32_t)(now_ms - s_safe_assert_ms) >= 100u) {")], ""),
     ("M05 急停不再区分自动被切手动",
-     [("out_fan((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe);",
-       "out_fan((0 && !auto_now) ? 0u : s_fan_before_safe);")], ""),
+     [("(s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe));",
+       "(0 && !auto_now) ? 0u : s_fan_before_safe));")], ""),
     ("M06 不记忆故障前模式",
      [("s_auto_before_safe = (uint8_t)(g_tcs.mode != 0);", "s_auto_before_safe = 1;")], ""),
     ("M07 每次重申都重记故障前输出",
-     [("    if (s_state != CTRL_SAFE) safe_remember_outputs();\n    safe_outputs();",
-       "    safe_remember_outputs();\n    safe_outputs();")], ""),
+     [("    if (s_state != CTRL_SAFE) {\n        safe_remember_outputs();\n        safe_forget_manual();\n    }\n    safe_outputs();",
+       "    safe_remember_outputs();\n    if (s_state != CTRL_SAFE) {\n        safe_forget_manual();\n    }\n    safe_outputs();")], ""),
     ("M08 退出后不强制当拍评估",
      [("    s_last_eval = now_ms - CTRL_EVAL_MS;      /* 让评估节拍闸放行：当拍就评估 */\n    goto_state(CTRL_IDLE);",
        "    goto_state(CTRL_IDLE);")], ""),
@@ -69,8 +86,42 @@ MUTATIONS = [
      [("        s_safe_assert_ms = now_ms - CTRL_SAFE_REASSERT_MS;",
        "        s_safe_assert_ms = now_ms;")], ""),
     ("M10 急停不记忆故障前输出（直接进 SAFE）",
-     [("    if (s_state != CTRL_SAFE) safe_remember_outputs();\n    s_restore_tec2_ok = 0;",
-       "    s_restore_tec2_ok = 0;")], ""),
+     [("    if (s_state != CTRL_SAFE) {\n        safe_remember_outputs();\n        safe_forget_manual();               /* 进入沿",
+       "    if (s_state != CTRL_SAFE) {\n        safe_forget_manual();               /* 进入沿")], ""),
+    # ---- UC 段（2026-12-10）：安全态 / 联动期间"用户动过的以用户为准"的每一道 ----
+    ("UC01 急停进入沿不清掉先前的手动设定（急停前风扇关着 → 急停后风扇不开）",
+     [("        safe_forget_manual();               /* 进入沿：急停的这一拍风扇和两泵按安全侧先开（2026-12-10）*/\n", "")], ""),
+    ("UC02 enter_safe 进入沿不清掉先前的手动设定",
+     [("    if (s_state != CTRL_SAFE) {\n        safe_remember_outputs();\n        safe_forget_manual();\n    }\n    safe_outputs();",
+       "    if (s_state != CTRL_SAFE) {\n        safe_remember_outputs();\n    }\n    safe_outputs();")], ""),
+    ("UC03 进安全态那一拍风扇不按安全侧开",
+     [("    out_fan(s_fan_manual_valid ? s_fan_manual_on : 1u);", "    out_fan(s_fan_manual_valid ? s_fan_manual_on : 0u);")], ""),
+    ("UC04 安全态重申把用户关掉的风扇又打开",
+     [("    out_fan(s_fan_manual_valid ? s_fan_manual_on : 1u);", "    out_fan(1u);")], ""),
+    ("UC05 安全态的强制泵不看用户设定（用户关掉的泵又被打开）",
+     [("        if (s_pump_user[i]) continue;             /* 2026-12-10：用户在安全态里动过这一路，以用户为准 */\n", "")], ""),
+    ("UC06 安全态里泵的用户设定不生效（策略仍按强制运行走）",
+     [(_PUMP_STEP, _PUMP_STEP_NOUNSER)], ""),
+    ("UC07 退出安全态不带出用户的风扇设定",
+     [("        out_fan(s_fan_manual_valid ? s_fan_manual_on\n"
+       "                                   : (uint8_t)((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe));",
+       "        out_fan((uint8_t)((s_auto_before_safe && !auto_now) ? 0u : s_fan_before_safe));")], ""),
+    ("UC08 泵 TTL 到期不交还给规则（用户记号留着，安全态里不再强制运行）",
+     [(_PUMP_TTL_CLEAR, "")], ""),
+    ("UC11 TTL 到点那一拍的强制判据用了旧记号（强制开晚一拍）",
+     [(_PUMP_TTL_CLEAR,
+       "        s_pump_user[i] = 2;                    /* 变异：记号先留着 */\n"),
+      (_PUMP_STEP,
+       "    uint8_t want = pump_ch_step(&s_pump[i], now, tec_on, (uint8_t)(safety && !s_pump_user[i]));\n"
+       "    if (s_pump_user[i] == 2u) s_pump_user[i] = 0;\n"
+       "    out_pump_ch(ch, want);")], ""),
+    ("UC09 手动模式下风扇切换在安全态又被拒（回到修前）",
+     [("        && (cmd == TCS_CMD_TEC1_ON || cmd == TCS_CMD_TEC1_OFF\n",
+       "        && (cmd == TCS_CMD_FAN_TOGGLE || cmd == TCS_CMD_TEC1_ON || cmd == TCS_CMD_TEC1_OFF\n")], ""),
+    ("UC10 泵命令在安全态又被拒（回到修前）",
+     [("            || cmd == TCS_CMD_TEC2_ON || cmd == TCS_CMD_TEC2_OFF)) {",
+       "            || cmd == TCS_CMD_TEC2_ON || cmd == TCS_CMD_TEC2_OFF || cmd == TCS_CMD_P1_OFF\n"
+       "            || cmd == TCS_CMD_P2_OFF || cmd == TCS_CMD_P1_ON || cmd == TCS_CMD_P2_ON)) {")], ""),
     ("M11 自动模式退出 SAFE 复原故障前风扇（P1-1 回归）",
      [("        out_fan(0);                 /* 风扇归状态机管：先归零，本函数末尾当拍评估 */",
        "        out_fan(s_fan_before_safe);")],
@@ -319,8 +370,8 @@ MUTATIONS = [
     ("ZC09 自动输出期间每拍重申风扇删掉（别处关了要等下一个评估拍）",
      [("    if (!g_tcs.fan_on && g_tcs.mode != 0 && (s_auto_on[0] || s_auto_on[1])) out_fan(1);", "    ;")], ""),
     ("ZC10 自动模式不再拒绝切风扇",
-     [("            if (g_tcs.mode != 0) return -2;\n            if (g_tcs.fan_on && manual_tec) return -2;",
-       "            if (g_tcs.fan_on && manual_tec) return -2;")], ""),
+     [("        if (g_tcs.mode != 0) return -2;\n        control_manual_fan(g_tcs.fan_on ? 0 : 1); return 0;",
+       "        control_manual_fan(g_tcs.fan_on ? 0 : 1); return 0;")], ""),
     ("ZC11 急停 / 超温的安全态不全关阀",
      [("    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) {\n        ZONE_LOCK();\n        zone_sim_valves_close(&s_zone);",
        "    if (0) {\n        ZONE_LOCK();\n        zone_sim_valves_close(&s_zone);")], ""),
@@ -334,15 +385,9 @@ MUTATIONS = [
      [("    if (g_tcs.mode != 0u) return -2;\n    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) return -2;",
        "    if (s_safety_latch & (uint8_t)(SAFETY_BIT_ESTOP | SAFETY_BIT_OVERTEMP)) return -2;")], ""),
     ("ZC15 泵的自动只看 TEC、不看阀",
-     [("    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_COLD)), safety);\n"
-       "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_HOT)), safety);",
-       "    pump_tick_ch(1, now, (uint8_t)g_tcs.tec1_on, safety);\n"
-       "    pump_tick_ch(2, now, (uint8_t)g_tcs.tec2_on, safety);")], ""),
+     [(_PUMP_TICK, _PUMP_TICK_TEC)], ""),
     ("ZC16 两路泵看的是对方那一路的阀",
-     [("    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_COLD)), safety);\n"
-       "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_HOT)), safety);",
-       "    pump_tick_ch(1, now, (uint8_t)(g_tcs.tec1_on || control_zone_any(ZONE_PUMP_HOT)), safety);\n"
-       "    pump_tick_ch(2, now, (uint8_t)(g_tcs.tec2_on || control_zone_any(ZONE_PUMP_COLD)), safety);")], ""),
+     [(_PUMP_TICK, _PUMP_TICK_SWAP)], ""),
     ("ZC17 阀命令的泵号算反（28..31 落到泵 2、32..35 落到泵 1）",
      [("            return control_zone_valve_toggle(cmd >= TCS_CMD_V5_TOGGLE ? 2 : 1,",
        "            return control_zone_valve_toggle(cmd >= TCS_CMD_V5_TOGGLE ? 1 : 2,")], ""),

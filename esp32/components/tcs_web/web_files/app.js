@@ -92,12 +92,30 @@
    * 制冷 = 冷水箱、制热 = 热水箱；方向是暂停 / 未知时沿用页面上一次见到的方向；页面打开后还没出现过方向时
    * 按"左冷右热"（TEC1 冷水箱、TEC2 热水箱）。与主控日志（web_status.c 的 web_tank_prefix）和屏幕
    * （ui_tank_remember）是同一条规则。泵、阀随它那一路的水箱叫：冷水泵 / 冷水阀。*/
-  const tankDir = [1, 2];                                   // [TEC1, TEC2]：1 制冷 / 2 制热
-  const tankName = (ch) => (tankDir[ch - 1] === 2 ? '热水' : '冷水');
+  const tankDir = [1, 2];                                   // [TEC1, TEC2]：1 制冷 / 2 制热（手动方向的记忆）
+  let autoNames = false;                                    // 自动模式：名字按规则固定左冷右热（不动上面那份记忆）
+  const tankName = (ch) => (autoNames ? (ch === 2 ? '热水' : '冷水') : (tankDir[ch - 1] === 2 ? '热水' : '冷水'));
   function rememberTanks(tecDir) {
     const d1 = tecDir & 0x0F, d2 = (tecDir >> 4) & 0x0F;
     if (d1 === 1 || d1 === 2) tankDir[0] = d1;
     if (d2 === 1 || d2 === 2) tankDir[1] = d2;
+  }
+  /* 2026-12-10（用户要求）：
+   * ① 自动模式下名字固定左冷右热——主控的分区规则就是 TEC1 制冷（冷源）、TEC2 制热（热源）。手动时反着用过再切自动，
+   *    名字原先停在"热水箱 / 冷水箱"，要与下面固定左冷右热的设定温度对不上（屏幕 ui_tank_hot_update 同一条规则）。
+   * ② 水箱卡的"设定"= 这一路水箱当前的目标温度（主控写进 M207 的那个值），不再显示参数 0x01 / 0x02
+   *    （tc1_set / tc2_set：没有控制路径读它们，默认 25.0）。手动模式按水箱身份取参数 0x0F 制冷目标 / 0x10 制热目标；
+   *    自动模式是主控的安全常量（冷源 15 °C、热源 45 °C）。转储 / 老固件的注册表里没有这两个参数时退回 st 的 tc*_set
+   *    （与屏幕 ui_tank_target 同一条规则）。*/
+  const TGT_COOL_ID = 0x0F, TGT_HEAT_ID = 0x10, TGT_AUTO = { 1: 15, 2: 45 };
+  function namesForMode(s) {
+    rememberTanks(num(s.tec_dir, 0));
+    autoNames = num(s.mode) === 1;
+  }
+  function tankTarget(ch, s) {
+    if (num(s.mode) === 1) return TGT_AUTO[ch];
+    const v = val(tankName(ch) === '热水' ? TGT_HEAT_ID : TGT_COOL_ID, NaN);
+    return isFinite(v) ? v : num(s['tc' + ch + '_set'], NaN);
   }
   let tankKey = '';
   function renderNames() {
@@ -333,6 +351,7 @@
     const rv = num(m.rv), valveCmd = p.c >= 28 && p.c <= 35;
     // -2 = 主控拒绝：按是哪条命令说原因（WP-ZONE：自动模式下的阀切换是"阀归规则"，不是安全态）
     if (rv === -2) toast(p.c === 10 ? '温控模块离线，未保存' : p.c === 6 ? '急停或超温未解除，不能切到自动'
+      : p.c === 5 ? '自动模式下不能手动开关风扇'
       : valveCmd && store.st && store.st.mode ? '自动模式下阀由规则接管，切到手动后才能点' : '安全态下不可操作，请先解除报警', 'error');
     else if (rv < 0) toast('设备不支持「' + p.label + '」', 'error');
     else if (p.c === 8) toast('急停已执行：TEC 全停、风扇全速、分区阀全关', 'error');
@@ -362,7 +381,7 @@
   const FIELDS = [
     ['v-tc1', (s) => (s.m207 ? fix(s.tc1, 1) : ['na', '—'])], ['v-tc2', (s) => (s.m207 ? fix(s.tc2, 1) : ['na', '—'])],
     ['v-body', (s) => (s.body_ok ? fix(s.body, 1) : ['na', '—'])],
-    ['sub-tc1', (s) => '设定 ' + fix(s.tc1_set, 1) + ' °C'], ['sub-tc2', (s) => '设定 ' + fix(s.tc2_set, 1) + ' °C'],
+    ['sub-tc1', (s) => '设定 ' + fix(tankTarget(1, s), 1) + ' °C'], ['sub-tc2', (s) => '设定 ' + fix(tankTarget(2, s), 1) + ' °C'],
     // WP-ZONE：这张卡是体温探头的实测值。自动模式不再看单点阈值（过热 / 过冷两个参数留着但不驱动输出），
     // 改按四个分区的体温对各自目标开关阀——所以不再写"阈值带内 / 高于阈值"，指向下面的分区面板。
     ['sub-body', () => '自动按分区控温'],       // 7 个字：390px 手机上三张卡并排也放得下（长了会被截成"…"）
@@ -373,13 +392,14 @@
   let almKey = '';
   function renderStatus() {
     const s = store.st || {}, safe = num(s.state) === 3;
-    rememberTanks(num(s.tec_dir, 0));                    // WP-ZONE：水箱的名字跟 TEC 的方向走
+    namesForMode(s);                                     // WP-ZONE：水箱的名字跟 TEC 的方向走（自动模式固定左冷右热）
     renderNames();
     FIELDS.forEach((f) => set(f[0], f[1](s)));
+    /* 风扇键的文字只说 开 / 关（2026-12-10 起手动模式下安全态里也能手动开关风扇，原先安全态写死的"全速"不再成立）*/
     [['fan', s.fan], ['mode', s.mode]].forEach((w) => {
-      const b = $('sw-' + w[0]), lock = safe;
+      const b = $('sw-' + w[0]);
       b.setAttribute('aria-pressed', !!w[1]);
-      txt(b.lastElementChild, (w[1] ? '● ' : '○ ') + (w[0] === 'mode' ? (w[1] ? '自动' : '手动') : lock ? '全速' : (w[1] ? '开' : '关')));
+      txt(b.lastElementChild, (w[1] ? '● ' : '○ ') + (w[0] === 'mode' ? (w[1] ? '自动' : '手动') : (w[1] ? '开' : '关')));
     });
     /* F3/F4：两路方向高亮 + 功率（0.01 V/A 原始值 → W）*/
     const d1 = num(s.tec_dir) & 0x0F, d2 = (num(s.tec_dir) >> 4) & 0x0F;
@@ -412,7 +432,11 @@
     if (key !== almKey) { almKey = key; renderAlarms(); }
   }
 
-  /* F2/F7：安全态 / 数据过期 / 连接断开时锁住执行器与参数（急停键另行处理）*/
+  /* F2/F7：安全态 / 数据过期 / 连接断开时锁住执行器与参数（急停键另行处理）
+   * 2026-12-10（用户要求：手动模式下所有情况都能手动控制风扇与泵）：安全态里风扇开关与两泵的三个键不进这把锁——
+   * 进安全态那一拍风扇和两泵已按安全侧先开，之后以用户点的为准（主控放行）。只在"连着、数据新鲜、手动模式"下放开；
+   * 断连 / 数据过期 / 自动模式照旧锁；TEC 方向键、阀、参数照旧锁。*/
+  const manualLive = () => !!store.st && store.conn === 'open' && !store.stale && num(store.st.mode) === 0;
   function setLocked(on) {
     document.body.classList.toggle('locked', on);
     vis($('lockhint'), on);
@@ -421,6 +445,13 @@
     const sel = '.sw, .tec-dir button, .pump-mode button, .zone-row .valve, .zone-row .ztarget .step, #btn-zone-reset, #params .step, #params .num, #params input[type=range], #params .seg button,'
       + ' #adv .step, #adv .num, #adv input[type=range], #adv .seg button, #btn-save, #btn-defaults';
     document.querySelectorAll(sel).forEach((n) => { n.disabled = on; });
+    /* 解锁后按各参数自己的上下限重摆 − / ＋ 的禁用态。原先解锁把所有步进键一律放开：刚被 pv 调成上限的那个参数，
+     * 它的加键又亮了（renderParam 先跑、setLocked 后跑）——2026-12-10 加制冷 / 制热目标温度时发现。*/
+    if (!on) store.reg.forEach((p) => renderParam(p.id));
+    if (manualLive()) {
+      $('sw-fan').disabled = false;
+      document.querySelectorAll('.pump-mode button').forEach((b) => { b.disabled = false; });
+    }
   }
 
   // the big red button reflects the latch: grey "已急停" (the way out is 解除 in the alarm card), grey while offline.
@@ -556,7 +587,9 @@
     store.reg.forEach((p) => {
       if (!(p.flags & 4)) return;
       if (!(p.flags & 1)) { if (p.type !== 3) tele.push(p); return; }
-      if (p.id < 256) basic.push(p);
+      // 0x01 / 0x02（TEC1 / TEC2 水箱设定温度）自 v1.5 起不是任何控制路径的目标（规格 §14.1）：不排在常用参数最前面，
+      // 归到高级参数的「其它」里（仍可写，写一次直接改写模块的设定温度——手动 TEC 运行中别在这里改）。
+      if (p.id < 256 && p.id !== 1 && p.id !== 2) basic.push(p);
       else { const g = GROUPS.findIndex((gr) => p.id >= gr[0] && p.id <= gr[1]); (g < 0 ? other : adv[g]).push(p); }
     });
     $('params').innerHTML = basic.map(rowHtml).join('');
@@ -812,7 +845,11 @@
       c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jump('.chart-card'); } });
     });
     Object.keys(SW_CMD).forEach((k) => on('sw-' + k, 'click', async () => {
-      if (document.body.classList.contains('locked')) { toast('当前不可操作：安全态 / 数据过期 / 连接断开', 'warn'); return; }
+      /* 风扇（2026-12-10，用户要求：手动模式下所有情况都能手动控制）：安全态里也能切（manualLive 时按钮没进锁）；
+       * 自动模式下风扇是自动输出的一部分，主控会拒绝——直接说清楚，不发这条命令。*/
+      const fanOk = k === 'fan' && manualLive();
+      if (document.body.classList.contains('locked') && !fanOk) { toast('当前不可操作：安全态 / 数据过期 / 连接断开', 'warn'); return; }
+      if (k === 'fan' && !fanOk && store.st && store.conn === 'open' && !store.stale) { toast('自动模式下不能手动开关风扇', 'warn'); return; }
       const on = !!(store.st && store.st[k]);
       const c = SW_CMD[k][k !== 'fan' && on ? 0 : 1];
       /* F1：切到自动与屏端同口径，先确认（自动模式会自己开关阀、泵和 TEC）。*/
@@ -875,24 +912,19 @@
     };
     on('alarmack', 'click', ackAll);
     on('btn-ack-all', 'click', ackAll);
-    /* F11：点"设定 xx °C"直接去参数页对应行 */
-    const jumpParam = (id) => {
-      setTab('params');
-      setTimeout(() => {
-        const row = document.querySelector('.prow[data-id="' + id + '"]');
-        if (!row) return;
-        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        row.classList.add('flash');
-        setTimeout(() => row.classList.remove('flash'), 1200);
-      }, 80);
-    };
-    [['sub-tc1', 1], ['sub-tc2', 2]].forEach(([id, pid]) => {
+    /* F11：点"设定 xx °C"直接去参数页对应行。2026-12-10 起设定 = 制冷 / 制热目标温度（0x0F / 0x10，按这一路
+     * 水箱的身份跳）；0x01 / 0x02 不再是控制目标，跳过去也改不了设定。老固件 / 转储的注册表里没有这两个参数时仍跳旧行。*/
+    [['sub-tc1', 1], ['sub-tc2', 2]].forEach(([id, ch]) => {
       const n = $(id);
       if (!n) return;
+      const rowId = () => {
+        const tgt = tankName(ch) === '热水' ? TGT_HEAT_ID : TGT_COOL_ID;
+        return store.reg.has(tgt) ? tgt : ch;
+      };
       /* 点设定要去参数页；事件不能再冒泡到 .vcard（那会把页面切回总览+滚去曲线）*/
-      n.addEventListener('click', (e) => { e.stopPropagation(); jumpParam(pid); });
+      n.addEventListener('click', (e) => { e.stopPropagation(); jumpParam(rowId()); });
       n.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); jumpParam(pid); }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); jumpParam(rowId()); }
       });
     });
     /* F8：参数搜索 */

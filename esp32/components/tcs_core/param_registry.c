@@ -88,8 +88,7 @@ static param_desc_t s_params[] = {
       PF_RW|PF_SCREEN|PF_WEB,                                 0.0f,  2.0f,  1.0f, 0.0f, 0 },
     /* ====== WP-ZONE（2026-12-09，老师新要求）：四个分区体温的目标温度（真值就在这张表里）。
      * 0x0B 腋下、0x0C 前胸、0x0D 后背、0x0E 手臂。自动模式按"分区实际体温（模拟值）对目标"开关冷热阀：
-     * 实际 > 目标 + 1.5 → 该区冷阀开、热阀关；实际 < 目标 − 1.0 → 热阀开、冷阀关；中间保持（zone_sim.h）。
-     * 0x0F 起留空；下一批参数从 0x0F 续编。====== */
+     * 实际 > 目标 + 1.5 → 该区冷阀开、热阀关；实际 < 目标 − 1.0 → 热阀开、冷阀关；中间保持（zone_sim.h）。====== */
     { 0x0B, "zone1_tgt",    "腋下目标温度",     "°C", PARAM_TYPE_F32,
       PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
     { 0x0C, "zone2_tgt",    "前胸目标温度",     "°C", PARAM_TYPE_F32,
@@ -98,6 +97,16 @@ static param_desc_t s_params[] = {
       PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
     { 0x0E, "zone4_tgt",    "手臂目标温度",     "°C", PARAM_TYPE_F32,
       PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      31.0f, 40.0f, 0.1f, 36.5f, 0 },
+    /* ====== 2026-12-10（用户要求）：手动模式两路 TEC 的目标温度 =====
+     * 制冷 / 制热各一个，写进 M207 的设定温度（TCADJTEMP）——模块自己的 PID 按它控温。调参页第 2 页改它：
+     * TEC 正在朝这个方向运行 → 当拍改写模块的设定（control_manual.c）；暂停中 → 下次启动时写入。
+     * 范围：制冷 1.0..20.0（默认 1.0，用户定的"制冷改低到 1 度"）、制热 30.0..45.0（默认 45.0）——
+     * 上下限让"制冷目标低于水温、制热目标高于水温"恒成立，方向不会因为调参而变反。
+     * 自动模式不用这两个（冷源 / 热源仍是 control.h 的安全常量 15.0 / 45.0）。下一批参数从 0x11 续编。====== */
+    { 0x0F, "cool_tgt",    "制冷目标温度",     "°C", PARAM_TYPE_F32,
+      PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                       1.0f, 20.0f, 0.1f,  1.0f, 0 },
+    { 0x10, "heat_tgt",    "制热目标温度",     "°C", PARAM_TYPE_F32,
+      PF_RW|PF_SCREEN|PF_WEB|PF_PERSIST,                      30.0f, 45.0f, 0.1f, 45.0f, 0 },
     /* ====== H10 映射全表（v1.2 §2.5；所有权矩阵=模块 EEPROM 唯一真值，本地不持久）======
      * flags：PF_RW|PF_WEB|PF_M207（无 PF_SCREEN=屏不显红线；无 PF_PERSIST=不落本地 EEPROM）。
      * 值域/默认按《现行M207协议_v1.md》字典；危险参数加 PF_DANGER（网页二次确认）。
@@ -204,11 +213,15 @@ static param_desc_t s_params[] = {
 _Static_assert(sizeof(s_params) / sizeof(s_params[0]) <= PARAM_CAPACITY,
                "registry table exceeds PARAM_CAPACITY");
 
-/* 默认初值（与表 value 列同序；param_load_defaults 用）*/
-static const float s_defaults[PARAM_N_REGISTERED] = {
+/* 默认初值（与表 value 列同序；param_load_defaults 用）。
+ * 不写死长度（2026-12-10）：带 [PARAM_N_REGISTERED] 的声明在少写初值时会把缺的补零放过去——加 0x0F / 0x10
+ * 那次漏了两行，下面那条 _Static_assert 没响，后面所有参数的默认值整体错了一位（主机用例抓到的）。
+ * 由初始化器定长，少写 / 多写一个都是编译错误。*/
+static const float s_defaults[] = {
     25.0f, 25.0f, 37.5f, 36.5f, 0.2f, 0.0f, 40.0f, 0.0f,
     0.0f, 0.0f,                        /* m1：0x09 / 0x0A 手动输出，上电一律暂停 */
     36.5f, 36.5f, 36.5f, 36.5f,        /* WP-ZONE：0x0B..0x0E 分区目标温度，默认 36.5 */
+    1.0f, 45.0f,                       /* 2026-12-10：0x0F 制冷目标（1.0）/ 0x10 制热目标（45.0）*/
     0.4f, 40.0f, 0.1f, 30.0f, 15.0f, 1.0f, 0.0f, 5.0f, 9.0f, 100.0f, -20.0f,
     -10.0f, 120.0f, 8.0f, 1.0f, 0.01f,
     0.4f, 40.0f, 0.1f, 30.0f, 15.0f, 1.0f, 0.0f, 5.0f, 9.0f, 100.0f, -20.0f,

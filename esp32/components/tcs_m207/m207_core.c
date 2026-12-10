@@ -105,6 +105,58 @@ static uint8_t  s_q_head, s_q_tail;     /* head 仅生产者推进，tail 仅消
 static uint8_t  s_q_count;              /* 当前条数（判满用）*/
 static uint8_t  s_started;
 static uint8_t  s_online;
+
+/* ====== TEC 禁开闸（WP-ZONE 验收，2026-12-10）======
+ * 用途：用户不在现场、全程不许 TEC 出力的那一类测试。诊断档上电默认落下——任何让 TEC 输出的请求
+ * （m207_tec(ch, 1) 与 raw 帧里的 TCSW=<非 0>）在这里丢弃并计数，不建在途事务；"关"与其它参数写照常放行。
+ * 放开只有一条路：台架命令 tecgate 0；上电 / 复位后重新落下（m207_core_init）。
+ * 交付档 / 现场档不编译这一段（M207_TEC_GATE=0），行为与此前逐字节相同。
+ * M207_TEC_GATE_TEST 只给主机用例（tests/test_m207_gate.c）用：那份用例要能拨动闸。*/
+#if CONFIG_TCS_DIAG || defined(M207_TEC_GATE_TEST)
+#define M207_TEC_GATE 1
+static uint8_t  s_tec_gate = 1;
+static uint32_t s_tec_gate_blocked;
+#else
+#define M207_TEC_GATE 0
+#endif
+
+#if M207_TEC_GATE
+/* 被闸丢弃的"开"：计数 + 限频日志（控制可能每拍重来一次：前 3 次每次都打，之后每 200 次一行）。
+ * ch = 0 表示来自 raw 帧。计数在队列锁里加：控制任务与控制台任务都可能走到这里。*/
+static void tec_gate_block(uint8_t ch)
+{
+    M207_Q_LOCK();
+    s_tec_gate_blocked++;
+    uint32_t n = s_tec_gate_blocked;
+    M207_Q_UNLOCK();
+    if (n <= 3u || n % 200u == 0u)
+        M207_LOGW("TEC%u ON dropped by tecgate (#%lu): diagnostic build boots with TEC output "
+                  "inhibited; send 'tecgate 0' to allow", (unsigned)ch, (unsigned long)n);
+}
+
+/* raw 帧里有没有"把 TEC 打开"的写：TCn:TCSW=<非 0 数值>。协议里开 TEC 输出只有 TCSW 这一个开关。
+ * 参数名不分大小写地找（没核实过模块认不认小写——闸要按"可能认"来做）；数值前后的空格、前导 0 不影响。
+ * 没有数字（如 TCSW=? 查询、乱码）不算开：那种帧模块也不会照它出力。*/
+static int raw_opens_tec(const char *cmd)
+{
+    for (const char *p = cmd; *p; p++) {
+        if ((p[0] | 0x20) != 't' || (p[1] | 0x20) != 'c' || (p[2] | 0x20) != 's' ||
+            (p[3] | 0x20) != 'w' || p[4] != '=') continue;
+        const char *q = p + 5;
+        while (*q == ' ') q++;
+        int on = 0, digit = 0;
+        while (*q >= '0' && *q <= '9') {
+            digit = 1;
+            if (*q != '0') on = 1;
+            q++;
+        }
+        if (digit && on) return 1;
+        p = q - 1;                  /* 这一处不是"开"：从它后面接着找 */
+    }
+    return 0;
+}
+#endif
+
 static uint8_t  s_probing;           /* 0=常规轮询 FSM（含上电首联）1=离线探测 */
 static uint8_t  s_ever_online;
 static uint8_t  s_fail;
@@ -1267,6 +1319,10 @@ void m207_core_init(const m207_core_io_t *io)
     g_tcs.m207_online = 0;               /* 上电默认值 */
     g_tcs.m207_sensor_open = 0;
     s_started = 1;
+#if M207_TEC_GATE
+    s_tec_gate = 1;                  /* 上电默认落下（见文件头"TEC 禁开闸"）*/
+    s_tec_gate_blocked = 0;
+#endif
 
     /* F9 上电安全默认：双通道 TCSW=0（模块若在场，先钳到安全侧）。
      * 走安全关断旁路：头两拍各发一条，上线路顺序与抽取前相同；此时离线，不做读回确认。*/
@@ -1300,6 +1356,9 @@ int m207_tec(uint8_t ch, uint8_t on)
 {
     m207_msg_t m;
     if (ch != 1 && ch != 2) return -1;
+#if M207_TEC_GATE
+    if (on && s_tec_gate) { tec_gate_block(ch); return -3; }   /* 禁开闸：见文件头 */
+#endif
     if (!s_started || !s_online) { s_stat.wdrop++; return -2; }
     M207_Q_LOCK();
     if (on) s_lane[ch].hold = 0;         /* "开"是更新的请求：解除旁路里保持的关断（i3）*/
@@ -1393,6 +1452,9 @@ uint8_t m207_save_busy(void) { return s_save_active; }
 int m207_send_raw(const char *cmd)
 {
     if (!cmd || !*cmd) return -1;
+#if M207_TEC_GATE
+    if (s_tec_gate && raw_opens_tec(cmd)) { tec_gate_block(0); return -3; }   /* 禁开闸：raw 帧也拦 */
+#endif
     if (!s_started || !s_online) { s_stat.wdrop++; return -2; }
     m207_msg_t m;
     memset(&m, 0, sizeof(m));
@@ -1404,6 +1466,12 @@ int m207_send_raw(const char *cmd)
     if (m.cmd[n - 1] != '\r') m.cmd[n] = '\r';
     return m207_submit(&m);
 }
+
+#if M207_TEC_GATE
+int      m207_tec_gate_set(int on) { s_tec_gate = on ? 1u : 0u; return 0; }
+int      m207_tec_gate_get(void)   { return s_tec_gate; }
+uint32_t m207_tec_gate_blocked(void) { return s_tec_gate_blocked; }
+#endif
 
 uint8_t m207_online(void) { return s_online; }
 float m207_last_temp(uint8_t ch) { return (ch == 1 || ch == 2) ? s_temp[ch] : 0.0f; }

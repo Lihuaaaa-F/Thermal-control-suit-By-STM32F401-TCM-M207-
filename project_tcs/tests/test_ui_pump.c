@@ -252,14 +252,16 @@ int main(void)
     pump_fill(&in, 0, 0, TCS_PUMP_MODE_AUTO, TCS_PUMP_MODE_AUTO, 0);
     ui_pump_state(&in, &lv, &ps);
     CHECK(ui_pump_tap_block(&ps) == NULL, "tap: nothing blocks when the controller is up and healthy");
+    /* 2026-12-10（用户："泵也要能够在手动页面中手动开关"，急停后的安全态里也算）：超温 / 急停锁存下不再拦——
+     * 主控在安全态里放行泵的手动设置（进安全态那一拍两泵先强制运行，用户点过哪一路就以用户为准）。
+     * 原先这两条断言的是「安全态下不可操作」，翻转。阀键仍然拦（ui_valve_tap_block，见 test_ui_zone.c）。*/
     in.alarm = ALM_OVERTEMP;
     ui_pump_state(&in, &lv, &ps);
-    hint = ui_pump_tap_block(&ps);
-    CHECK(hint && strcmp(hint, "安全态下不可操作，请先解除报警") == 0, "tap: overtemp SAFE -> explain, do not send");
+    CHECK(ps.trip == 1 && ps.safe == 1, "tap: overtemp is still a certain SAFE (the state text keeps saying 'forced')");
+    CHECK(ui_pump_tap_block(&ps) == NULL, "tap: overtemp SAFE -> the pump keys still work (the user may switch them)");
     in.alarm = ALM_ESTOP;
     ui_pump_state(&in, &lv, &ps);
-    hint = ui_pump_tap_block(&ps);
-    CHECK(hint && strcmp(hint, "安全态下不可操作，请先解除报警") == 0, "tap: estop SAFE -> explain, do not send");
+    CHECK(ps.trip == 1 && ui_pump_tap_block(&ps) == NULL, "tap: estop SAFE -> the pump keys still work (the user may switch them)");
     /* 模块 / 探头 / 体温报警：不提前拦——主控收不收由主控定（未布防的台架上收；2026-12-08 真机帧发现
      * 原先在这里拦了，不接模块的台架上泵键点不动）。被拒时由 ui_pump_cmd_poll 说同一句话（见下）*/
     {

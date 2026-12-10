@@ -34,6 +34,10 @@ MODE_ALLOW = (
 ) + tuple((656 + 88 * z, y, 72, 64) for y in (208, 368) for z in range(4))   # 阀键（模拟开关）
 ESTOP = (768, 464, 216, 112)
 SHORT_KEYS = ((24, 8, 120, 40), (336, 8, 192, 40))       # 40 高的两处旧键
+# 调参页"返回"与第 1 行卡片之间只有 8px：行顶 56 是 v1.4 UI 规范 R 节定死的版面（四行 88 + 间距 16 + 底栏，
+# 上下都挪不出 8px）；点行卡片只是选中这一行，没有执行器动作。规范里没有"可点键间距 ≥ 16"的硬规定，那条是本工具
+# 自定的判据——版面照规范建的就登记在这里放行，要改间距得先改规范。
+NEAR_PAIRS = (((24, 8, 120, 40), (32, 56, 960, 88)),)
 # 每页可点键的个数（ui_button 建出来的都算：首页 2 张水箱卡 + 风扇卡 + 底栏 4 个；调参页 4 张行卡 + 8 个加减键 +
 # 底栏 3 个 + 返回；曲线 / 连接页只有返回；手动页 返回 + 体温读数 + 2 个信息块 + 6 个 TEC 键 + 6 个泵键 + 8 个阀键 +
 # 风扇 + 切换 + 急停；自动页 返回 + 2 个信息块 + 8 个加减键 + 切换 + 急停）
@@ -62,8 +66,14 @@ def check(label, rects):
         if x < 0 or y < 0 or x + w > 1024 or y + h > 600:
             bad.append("出屏：(x %d, y %d, %d×%d, kind %d)" % (x, y, w, h, k))
     keys = [r for r in rects if r[4] == 1]
+    # 登记表每条是 (x, y, w, h, kind) 五元组；下面的例外表 / 白名单 / 急停是四元组——比对一律取前四个。
+    # 原来拿五元组直接 in 四元组表，永远对不上：40 高的两处旧键、白名单里的键、急停键全被报成问题
+    #（2026-12-10 第一次上真机跑才发现——22 条里有 15 条是这么来的，把"自动页第二块水箱信息块画错了行"那条真问题淹没了）。
+    def r4(r):
+        return tuple(r[:4])
+
     for r in keys:
-        if r[3] < 64 and r not in SHORT_KEYS:
+        if r[3] < 64 and r4(r) not in SHORT_KEYS:
             bad.append("可点键高 %d < 64：(x %d, y %d, %d×%d)" % (r[3], r[0], r[1], r[2], r[3]))
     for i in range(len(keys)):
         for j in range(i + 1, len(keys)):
@@ -71,7 +81,8 @@ def check(label, rects):
             if inside(a, b) or inside(b, a):
                 continue
             dx, dy = gap(a, b)
-            if dx < 16 and dy < 16:
+            pair = (r4(a), r4(b))
+            if dx < 16 and dy < 16 and pair not in NEAR_PAIRS and pair[::-1] not in NEAR_PAIRS:
                 bad.append("两个可点键间距不足 16：(x %d, y %d, %d×%d) 与 (x %d, y %d, %d×%d)（水平 %d、垂直 %d）"
                            % (a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], dx, dy))
     n = WANT_KEYS.get(label)
@@ -81,10 +92,10 @@ def check(label, rects):
         for r in keys:
             if any(inside(r, a) for a in sc.ACTUATOR_RECTS):
                 continue
-            if r in MODE_ALLOW or r == ESTOP:
+            if r4(r) in MODE_ALLOW or r4(r) == ESTOP:
                 continue
             bad.append("模式页上这个可点键既不在禁区里、也不在白名单里：(x %d, y %d, %d×%d)" % r[:4])
-        if ESTOP not in keys:
+        if not any(r4(r) == ESTOP for r in keys):
             bad.append("模式页上找不到急停键 %r" % (ESTOP,))
     return bad
 
@@ -108,12 +119,18 @@ def main():
         return [tuple(raw[i:i + 5]) for i in range(0, len(raw), 5)]
 
     out, bad = {}, []
+    # 调参页的子页号跨进页保留（不是每次进页都从第 1 页开始）：进页后现读，不是要的那页才翻。取法同 frame_matrix。
+    a_tune_page = sc.static_of(mb.ELF, "tui_tune_next_page", "s_page")
+
+    def tune_page():
+        return mb.pr_read("b32", a_tune_page, 1)[0]
+
     try:
         ui_inject.release(mb)
         plan = []
         cmd(CMD_HOME)
         plan += [("home", [CMD_HOME], None)]
-        plan += [("tune_p1", [CMD_TUNE], None), ("tune_p2", [CMD_TUNE_PAGE], None)]
+        plan += [("tune_p1", [CMD_TUNE], None), ("tune_p2", [CMD_TUNE], None)]
         plan += [("chart", [CMD_CHART], None), ("conn", [CMD_CONN], None)]
         plan += [("mode_manual", [CMD_HOME, CMD_MODE], dict(LINK_UP, mode=0))]
         plan += [("mode_auto", [CMD_HOME, CMD_MODE], dict(LINK_UP, mode=1))]
@@ -122,6 +139,12 @@ def main():
                 ui_inject.freeze(mb, **freeze)
             for c in cmds:
                 cmd(c)
+            if label.startswith("tune_"):
+                want = 0 if label == "tune_p1" else 1
+                if tune_page() != want:
+                    cmd(CMD_TUNE_PAGE)
+                if tune_page() != want:
+                    raise SystemExit("调参页没停在要查的子页上（要 %d，读到 %d）" % (want + 1, tune_page() + 1))
             rects = read_rects()
             out[label] = rects
             probs = check(label, rects)

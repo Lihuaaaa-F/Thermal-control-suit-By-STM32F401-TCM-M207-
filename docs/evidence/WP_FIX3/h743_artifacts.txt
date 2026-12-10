@@ -1,0 +1,5 @@
+# 屏端四档从零构建的产物（提交 820a223；构建后未再动源码）
+PROD   tcs_main.bin    737388 B  md5 51ebae46b416a9ed1020d0f161ddf1e9  sha256 cd519fe31a25477a  []
+BENCH  tcs_main.bin    756300 B  md5 018e39ed88cec978d75d5c7d1f4f5f75  sha256 368120882d4668ba  []
+SIM    tcs_main.bin    756300 B  md5 018e39ed88cec978d75d5c7d1f4f5f75  sha256 368120882d4668ba  []
+SIMWG  tcs_main.bin    795444 B  md5 c8ceb37da57b42405921933e2140daf9  sha256 ee968b86bf196c02  []

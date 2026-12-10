@@ -1,0 +1,24 @@
+=== [PROD] 从零构建：rm -rf build-matrix/PROD && cmake && build
+[PROD] exit=0 error=0 warning=4 FLASH: 737388 2; DTCMRAM: 97000 128; AXIRAM: 205952 320
+=== [BENCH] 从零构建：rm -rf build-matrix/BENCH && cmake && build
+[BENCH] exit=0 error=0 warning=4 FLASH: 756300 2; DTCMRAM: 102640 128; AXIRAM: 205952 320
+=== [SIM] 从零构建：rm -rf build-matrix/SIM && cmake && build
+[SIM] exit=0 error=0 warning=4 FLASH: 756300 2; DTCMRAM: 102640 128; AXIRAM: 205952 320
+=== [SIMWG] 从零构建：rm -rf build-matrix/SIMWG && cmake && build
+[SIMWG] exit=0 error=0 warning=4 FLASH: 795444 2; DTCMRAM: 102680 128; AXIRAM: 205952 320
+[prod-clean] PASS（交付（PROD）档产物不得含调试/台架钩子）
+[prod-clean] PASS（台架档产物必须含钩子）
+[prod-clean] PASS（台架档产物必须含钩子）
+[prod-clean] PASS（台架档产物必须含钩子）
+PROD ELF vs PROD 镜像      采样点 3，不相等 0
+PROD ELF vs BENCH 镜像     采样点 3，不相等 3
+BENCH ELF vs PROD 镜像     采样点 3，不相等 3
+BENCH ELF vs BENCH 镜像    采样点 3，不相等 0
+自测：PASS（同源 0 处不符；异源至少 1 处不符）
+nm_addr 缺钩子时的提示正确（提到烧台架档）
+================ build_matrix 汇总 ================
+可复现构建：未做（加 --twice）
+交付档干净核对：PASS
+ESP32：未做（加 --esp32 / --diag / --site）
+build_matrix: PASS
+exit=0

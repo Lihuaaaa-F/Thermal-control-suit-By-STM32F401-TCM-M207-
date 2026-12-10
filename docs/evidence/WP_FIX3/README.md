@@ -1,6 +1,7 @@
 # WP_FIX3 证据（2026-12-10 晚；用户三条：M207 数据"经常未知" / 自动模式两路 TEC 同向 / 急停恢复后泵自开）
 
 结果与结论见 `docs/results/WP_FIX3_结果.md`；规格见 `docs/现行规格说明书_v1.5.md` §15。**这一轮没有上机**（设备没碰），下面都是主机侧与旧固件日志的证据。
+代码在提交 `820a223`；本目录里标 "（`820a223` 之后）" 的文件是那次提交之后补进来的（构建输出、变异输出、`run_all` 输出——它们记录的正是那个提交的源码）。
 
 ## 第 1 条：M207 电学量"未知"
 
@@ -12,25 +13,48 @@
 | `m207p.py` `m207oor.py` | 上面两份统计的生成脚本（只读，吃串口日志） |
 | `exp_elec_sched.c` | 主机仿真：假模块的应答到达拍 / 丢包率 / 电流坏值比例可设，跑与 `test_m207_core` 同一套源文件，量 1000 s 里"数据龄超过判据 → 未知"的时间占比 |
 | `exp_elec.sh` | 用**当前工作树**的 `m207_core.c` 编并跑（改后） |
-| `exp_old.sh` | 用 `git show HEAD:` 取出的 `m207_core.c` / `m207_service.h` 编并跑（改前）。**提交之后要复现"改前"，把脚本里的 `HEAD` 换成提交号 `b3d0b5e`** |
+| `exp_old.sh` | 用修改前（提交 `b3d0b5e`）的 `m207_core.c` / `m207_service.h` 编并跑（改前）；提交号可以当参数给 |
 | `exp_table_before.txt` / `exp_table_after.txt` | 改前 / 改后的原始输出（每个场景两行：帧数与计数、刷新间隔 / 龄峰 / 未知占比与段数） |
 | `exptab.py` | 把原始输出整理成一张表 |
 
 日志出处：`docs/evidence/WP_UCON/` 那一轮（2026-12-10，诊断档 `webtest dump`，提交 `b3d0b5e` 的驱动）的设备串口日志，177 分钟；完整日志没有入库（3.2 MB），入库的是上面三份摘录。
 
-复现实验（主机，不入门禁）：
+复现实验（主机，不进门禁）：
 
 ```bash
 cp docs/evidence/WP_FIX3/exp_elec_sched.c esp32/tests/        # 它要 include tests/m207_tb.h
 bash docs/evidence/WP_FIX3/exp_elec.sh                          # 改后（当前工作树）
-bash docs/evidence/WP_FIX3/exp_old.sh                           # 改前（HEAD 的 m207 驱动）
+bash docs/evidence/WP_FIX3/exp_old.sh                           # 改前（b3d0b5e 的 m207 驱动）
 rm esp32/tests/exp_elec_sched.c                                 # 用完删掉，别留在 tests/ 里（审计按磁盘枚举）
 ```
 
-实验台自己踩过的坑（都在源文件头部注释里）：被推后的应答每拍又被再推后、槽位标记没清、场景表填错列、未知段数用了累计计数、第一行 printf 多传一个参数——所以看结论前先看"场景真的生效了"的计数器（电流坏值条数、丢帧数）。
+实验台自己踩过的坑（都在源文件注释里）：被推后的应答每拍又被再推后、槽位标记没清、场景表填错列、未知段数用了累计计数、第一行 printf 多传一个参数——
+所以看结论前先看"场景真的生效了"的计数器（电流坏值条数、丢帧数）。前两版的表里"未知段数"恒为 1、三个计数栏错位一格，`exp_table_*.txt` 是改正后的版本。
+
+## 判别性（变异，`820a223` 之后跑；`.log` 被 .gitignore 挡住，所以存成 `.txt`）
+
+`mutation_<名字>.txt` = `esp32/tests/mutation_<名字>.py` 的完整输出（9 个）+ `mutation_ui_model.txt`（屏端）。每个文件最后一行是 `ALL AS EXPECTED`。
+
+## 主机门禁（`820a223` 之后跑）
+
+| 文件 | 是什么 |
+|---|---|
+| `esp32_run_all.txt` | 主控主机套件 `esp32/tests/run_m207_tests.sh` 的输出（ALL GREEN） |
+| `screen_run_all.txt` | 屏端 `project_tcs/tests/run_all.sh` 的输出（ALL GREEN；它里面也会跑一遍主控套件与浏览器门禁） |
+| `zone_web_check.json`、`zone_web_mobile_top.png`、`zone_web_mobile_zones_active.png` | 网页真浏览器检查（模拟台 + 无头 Chrome）的结果与两张截图；后一张是自动模式、既要冷又要热时的分区面板 |
+| `web_replay_check.txt`、`web_replay/` | 真机转储回放（71 PASS / 0 FAIL）的结果与 8 张截图 |
+
+## 七档从零构建（提交 `820a223` 之后）
+
+| 文件 | 是什么 |
+|---|---|
+| `final_h743_matrix.txt` | 屏端 PROD / BENCH / SIM / SIMWG：`project_tcs/tools/build_matrix.sh` 的输出 |
+| `final_esp32_matrix.txt` | 主控默认 / 诊断 / 现场三档：同一脚本加 `--esp32-only --diag --site` |
+| `h743_artifacts.txt`、`esp32_artifacts.txt` | 各档产物的哈希（给以后核对"板子上烧的是不是这一版"用；这一轮没烧） |
+
+这一轮构建时限制过并行度（`CMAKE_BUILD_PARALLEL_LEVEL=3`、`IDF_BUILD_JOBS=3`），因为机器空闲内存只有 1 GB 出头；对结果没有影响。
 
 ## 第 2、3 条：自动模式两路同向 / 泵延停起算
 
 没有单独的证据文件：判别力在用例与变异里（`esp32/tests/test_zone_sim.c`、`test_control_esp32.c`、`test_control_manual.c`、`test_pump_pure.c`；
-`mutation_zone_sim.py` Z35–Z40、`mutation_control.py` ZC 系列、`mutation_pump_policy.py` P01–P08），输出见结果文档。
-网页的真浏览器检查输出与截图在 `project_tcs/build/web_zone/`（`web_zone_check.py` 每次重跑会覆盖）。
+`mutation_zone_sim.py` Z35–Z40、`mutation_control.py` ZC 系列、`mutation_pump_policy.py` P01–P08），输出在上面那 10 个 `mutation_*.txt` 里。

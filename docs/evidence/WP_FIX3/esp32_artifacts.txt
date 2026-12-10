@@ -1,0 +1,7 @@
+# 主控三档从零构建的产物（提交 820a223；构建后未再动源码）
+default  ota_data_initial.bin       8192 B  sha256 7d2c7ac4888bfd75  md5 84d04c9d6cc8ef35bf825d51a5277699
+default  tcs_wireless.bin        1078304 B  sha256 77b0dea8afd338aa  md5 dfd5c1887c8477d541c3579d2947667e
+diag     ota_data_initial.bin       8192 B  sha256 7d2c7ac4888bfd75  md5 84d04c9d6cc8ef35bf825d51a5277699
+diag     tcs_wireless.bin        1209792 B  sha256 1fa15cc2d92e2b40  md5 d35465f9713bbb6b5d5235abac9f0997
+site     ota_data_initial.bin       8192 B  sha256 7d2c7ac4888bfd75  md5 84d04c9d6cc8ef35bf825d51a5277699
+site     tcs_wireless.bin        1194272 B  sha256 b8ab4c44a4231116  md5 87a182af6d637947ea398bb2791c1477

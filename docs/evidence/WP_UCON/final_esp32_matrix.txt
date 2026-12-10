@@ -1,0 +1,15 @@
+=== [esp32-default] 从零构建（配置取自 sdkconfig.matrix.seed，原文件不动）
+[esp32-default] exit=0 error=0 warning=0
+=== [esp32-diag] 从零构建（配置取自 sdkconfig.matrix.diagbase，原文件不动）
+[esp32-diag] exit=0 error=0 warning=0
+=== [esp32-site] 从零构建（配置取自 sdkconfig.site，原文件不动）
+[esp32-site] exit=0 error=0 warning=0
+[prod-clean] PASS（交付（PROD）档产物不得含调试/台架钩子；ESP32 命令集=无台架命令）
+[prod-clean] PASS（交付（PROD）档产物不得含调试/台架钩子；ESP32 命令集=全部台架命令）
+[prod-clean] PASS（交付（PROD）档产物不得含调试/台架钩子；ESP32 命令集含 linkloop,linkmute,mstat,water,webtest）
+[esp32] 干净核对 PASS（默认档无台架命令；诊断档 / 现场档命令集相符）
+================ build_matrix 汇总 ================
+可复现构建：未做（--esp32-only）
+交付档干净核对：未做（--esp32-only）
+ESP32：见上（日志在 esp32/build-matrix-*.log）
+build_matrix: PASS

@@ -1,0 +1,24 @@
+runs=8  ws frames=19  http bodies=4  bytes(crc ok)=31235  bad=0
+  F0001 t=reg    7582 B
+  F0002 t=log    3607 B
+  F0003 t=st      495 B
+  F0004 t=log    3607 B
+  F0005 t=log      86 B
+  F0006 t=st      495 B
+  F0007 t=pong     32 B
+  F0008 t=st      495 B
+  F0009 t=st      495 B
+  F0010 t=pv       74 B
+  F0011 t=st      495 B
+  F0012 t=pv       77 B
+  F0013 t=st      495 B
+  F0014 t=err      68 B
+  F0015 t=err      88 B
+  F0016 t=st      495 B
+  F0017 t=ack      32 B
+  F0018 t=log      92 B
+  F0019 t=st      494 B
+  H/api/linkstats   248 B
+  H/api/log  3607 B
+  H/api/registry  7582 B
+  H/api/status   494 B

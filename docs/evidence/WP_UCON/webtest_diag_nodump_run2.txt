@@ -1,0 +1,59 @@
+webtest base=http://192.168.4.1
+/              HTTP 200  4730 bytes  OK
+/index.html    HTTP 200  4730 bytes  OK
+/style.css     HTTP 200  5862 bytes  OK
+/app.js        HTTP 200  26137 bytes  OK
+/chart.js      HTTP 200  4980 bytes  OK
+/api/status    HTTP 200  498 bytes  OK
+/api/registry  HTTP 200  7582 bytes  OK
+/api/log       HTTP 200  3502 bytes  OK
+/api/linkstats HTTP 200  253 bytes  OK
+webtest: 9/9 PASS (HTTP)
+ws loopback 192.168.4.1:80
+I (8487673) tcs_ws: ws client fd=58
+handshake: 101 Switching Protocols             OK
+reg numbers carry no float32 tail              OK
+first frames in order: reg, log, st            OK
+current hyst / body_cold read back from reg    OK
+ping -> pong carries ref                       OK
+WS PING frame -> PONG frame with the same payload OK
+I (8488163) tcs_ws: ws set id=0x05 v=0.200 rv=0 -> 0.200
+set (same value) -> pv ok=1 with my ref        OK
+I (8488413) tcs_ws: ws set id=0x03 v=36.500 rv=-2 -> 37.500
+set (rejected by constraint) -> pv ok=0 err=-2 OK
+set id=65537 -> err bad_set (not truncated)    OK
+cmd 11 (screen-only) -> err bad_cmd            OK
+I (8489163) tcs_ws: ws cmd=9 rv=0 -> state=0 alarm=0x0000
+cmd 9 (ack, nothing latched) -> ack with ref   OK
+CLOSE -> server answers CLOSE                  OK
+client table empty after CLOSE                 OK
+W (8489543) httpd_uri: httpd_uri: uri handler execution failed
+plain GET /ws -> 400 (not registered as a WS client) OK
+I (8489553) tcs_ws: ws client fd=58
+clients 1..3 handshakes accepted               FAIL
+client table lists all three                   OK
+W (8492563) httpd_txrx: httpd_sock_err: error in send : 104
+W (8492563) httpd_ws: httpd_ws_send_frame_async: Failed to send WS payload
+W (8492573) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492573) httpd_txrx: httpd_sock_err: error in recv : 104
+W (8492573) httpd_ws: httpd_ws_get_frame_type: Failed to read header byte (socket FD invalid), closing socket now
+I (8492583) tcs_ws: ws client fd=57
+W (8492583) httpd_txrx: httpd_sock_err: error in send : 104
+W (8492583) httpd_ws: httpd_ws_send_frame_async: Failed to send WS header
+W (8492583) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492593) httpd_txrx: httpd_sock_err: error in send : 128
+W (8492593) httpd_ws: httpd_ws_send_frame_async: Failed to send WS header
+W (8492593) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492603) httpd_txrx: httpd_sock_err: error in send : 128
+W (8492603) httpd_ws: httpd_ws_send_frame_async: Failed to send WS header
+W (8492603) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492603) httpd_txrx: httpd_sock_err: error in recv : 104
+W (8492603) httpd_ws: httpd_ws_get_frame_type: Failed to read header byte (socket FD invalid), closing socket now
+W (8492603) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492613) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492613) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+W (8492613) httpd: httpd_queue_work: ctrl socket queue full, work not queued
+client table empty after abrupt disconnects    OK
+ws loopback: 16/17 PASS
+webtest: HTTP 9/9, WS 16/17 -> HAS FAILURES
+Command returned non-zero error code: 0xffffffff (ESP_FAIL)

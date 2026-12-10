@@ -1,0 +1,10 @@
+[16:06:00] 已跟踪文件有改动的行数（应为 0）：0
+[16:06:00] 屏端四档从零构建开始
+[16:10:14]    rc=0  [PROD] exit=0 error=0 warning=4 FLASH: 737300 2; DTCMRAM: 97000 128; AXIRAM: 205952 320;[BENCH] exit=0 error=0 warning=4 FLASH: 756204 2; DTCMRAM: 102640 128; AXIRAM: 205952 320;[SIM] exit=0 error=0 warning=4 FLASH: 756204 2; DTCMRAM: 102640 128; AXIRAM: 20595
+[16:10:14]    交付档干净核对：PASS;build_matrix: PASS;
+PROD bin md5=abd63fd0137b3da55ca5beb0ad7849c1
+BENCH bin md5=f3c725459f64db6d2026847b34f868fd
+SIM bin md5=f3c725459f64db6d2026847b34f868fd
+SIMWG bin md5=4b554ba015500b8f215c8d99c24d6e7e
+[16:10:14] 结束 rc=0
+[16:10:14] 台账已放回

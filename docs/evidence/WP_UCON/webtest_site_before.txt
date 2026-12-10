@@ -1,0 +1,2 @@
+Unrecognized command
+tc1=15.89 tc2=14.73 body=16.37(ok=1) fan=0% p1=0/auto p2=0/auto warn=0 mode=0 m207=1 alarm=0x0000 armed=1 state=0 sim=0 latch=0x00 heap=8476484 up=128s rst=11 prst=11 pup=28s palm=0x0000 plat=0x00 pseq=16 nvalm=0x0004 cd=0

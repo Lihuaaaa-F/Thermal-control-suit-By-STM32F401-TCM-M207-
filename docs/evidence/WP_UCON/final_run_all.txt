@@ -1,0 +1,596 @@
+[toolchain] gcc not found, using MSVC cl (vcvars64)
+test_m207_parse: PASS=35 FAIL=0
+[m207] PASS
+test_m207_golden: corpus=16 fail=0
+===================
+test_m207_golden: PASS
+[m207golden] PASS
+test_param_registry: PASS=102 FAIL=0
+[registry] PASS
+test_control: PASS=101 FAIL=0
+[control] PASS
+test_post: PASS=81 FAIL=0
+[post] PASS
+test_site_logic: PASS=119 FAIL=0
+[site_logic] PASS
+test_proto_tcs: PASS=46 FAIL=0
+[proto_comm] PASS
+fuzz_m207: fed=46935 parsed=430 (seed 0x5EED2026) - no crash, invariants hold
+[fuzz] PASS
+[map_regression]
+  map_regression done
+[real_vs_ghost]
+  real_vs_ghost done
+[ghost_between_real]
+  ghost_between_real done
+[flip_instant]
+  flip_instant done
+[multipoint]
+  multipoint done
+[takeover]
+  takeover done
+[lift_grace]
+  lift_grace done
+[badsample]
+  badsample done
+[insession_jump]
+  insession_jump done
+[inject_exempt]
+  inject_exempt done
+[chained]
+  chained done
+[raw_inject_chain]
+  raw_inject_chain done
+[read_ops_fail]
+  read_ops_fail done
+[read_ops_property]
+  read_ops_property done
+[probe_online]
+  probe_online done
+[tp_link_poll]
+  tp_link_poll done
+[tp_link_timeline]
+  tp_link_timeline done
+    online at 460 ms
+[tp_link_stuck_bus]
+  tp_link_stuck_bus done
+[tp_link_replug]
+  tp_link_replug done
+===================
+test_touch_session: PASS=10497 FAIL=0
+[touchsession] PASS
+qr encoded ver<=6 size=25
+test_qr: PASS=5 FAIL=0
+[qr] PASS
+test_ui_model: PASS=212 FAIL=0
+[uimodel] PASS
+test_link_info: PASS=30 FAIL=0
+[linkinfo] PASS
+[env] python=C:\Users\ShiyuFang\AppData\Local\Programs\Python\Python312\python.exe（来源：默认候选顺序（TCS_PYBIN=未设置））
+test_ws_client: PASS=13 FAIL=0
+[mut-estop] PASS（mutation_estop_gate: 20 个变异体，0 个异常（活下来 / 编译失败 / 锚点过期））
+qr_verify decoded: ['http://192.168.4.1']
+qr_verify PASS
+test_tmp117: PASS
+[tmp117] PASS
+[m207_adv] dict size: 199
+===================
+test_m207_adv: PASS
+[env] python=C:\Users\ShiyuFang\AppData\Local\Programs\Python\Python312\python.exe（来源：默认候选顺序（TCS_PYBIN=未设置））
+[A] 扫描范围：界面 9 个 .c；参数表 2 份（param_registry.c(H743)、param_registry.c(ESP32)）
+[A] 字面量 642 条 / 字符 374 个 → 24px 链缺 0 个
+[B] lv48（fallback=NULL）缺 0 个: 无
+[B] lv96（fallback=NULL）缺 0 个: 无
+[B] lv20（fallback=NULL）缺非 ASCII 0 个
+[C] 诊断页字符集：{'CP24CORE': 265, 'CP24EXT': 192, 'CP32CORE': 138, 'CP32EXT': 121, 'CP48CORE': 12, 'CP96CORE': 12, 'CP20CORE': 96}
+      tcs_font_lv24.c        字号 28  收窄 100 字  "25.0"= 55.0px "°C"= 26.0px "M207"= 70.0px  已是期望
+      tcs_font_lv32.c        字号 38  收窄  96 字  "25.0"= 72.0px "°C"= 34.0px "M207"= 91.0px  已是期望
+      tcs_font_lv_ext.c      字号 28  收窄   0 字  "25.0"=  0.0px "°C"=  0.0px "M207"=  0.0px  已是期望
+      tcs_font_lv_ext32.c    字号 38  收窄   4 字  "25.0"=  0.0px "°C"=  0.0px "M207"=  0.0px  已是期望
+      font_metrics: PASS
+[E] tcs_font_lv24（24px）：口径正确
+[E] tcs_font_lv_ext（24px）：口径正确
+[E] tcs_font_lv32（32px）：口径正确
+[E] tcs_font_lv_ext32（32px）：口径正确
+
+FONT_AUDIT_LVGL: PASS — 字面量全覆盖，三档无 fallback 字体白名单齐全，字形度量为比例步进，四张 24/32px 表为 regen_font_cells 口径
+[text_budget] PASS（查了 146 项、调用点 178 处、预算行 93；字库 24px 链 457 字 / 32px 链 259 字；余量不足 8px 的 18 项；屏上兜底的 1 项）
+  tight tui.c:150 ui_pill_set(b) → s_pmod：「模块在线」138px / 可用 138px
+  tight tui.c:229 ui_text24(b->detail)：「连上后立即送达 · 数据停在 00s 前」371px / 可用 378px
+  tight tui.c:264 ui_lab_set(s_bn.detail) → s_bn_detail：「连上后立即送达 · 数据停在 00s 前」371px / 可用 378px
+  tight tui_p0.c:268 ui_text24("设定")：「设定」48px / 可用 48px
+  tight tui_p1.c:229 ui_aux20(p->unit)：「°C」21px / 可用 28px
+  tight tui_p2.c:94 ui_text32("温控曲线")：「温控曲线」128px / 可用 128px
+  tight tui_p4_mode.c:362 ui_lab_set(ui_pump_name(tank_hot, ch)) → r->name：「冷水泵」72px / 可用 72px
+  tight tui_p4_mode.c:363 ui_lab_set(ui_pump_state_text(s, ch)) → r->state：「强关告警」96px / 可用 96px
+  tight tui_p4_mode.c:385 ui_chip_set(c.text) → q->cold：「冷阀关」72px / 可用 72px
+  tight tui_p4_mode.c:387 ui_chip_set(c.text) → q->hot：「冷阀关」72px / 可用 72px
+  tight tui_p4_mode.c:415 ui_lab_set(ui_tank_name(in->tank_hot, ch)) → t->name：「冷水箱」72px / 可用 72px
+  tight tui_p4_mode.c:420 ui_lab_set("功率未知") → t->power：「000.0 W 99.99 V · 99.99 A」332px / 可用 336px
+  tight tui_p4_mode.c:421 ui_lab_set("未知") → t->pump：「强关告警」96px / 可用 100px
+  tight tui_p4_mode.c:426 ui_lab_set(ui_tank_name(in->tank_hot, ch)) → t->name：「冷水箱」72px / 可用 72px
+  tight tui_p4_mode.c:440 ui_lab_set(v) → t->power：「000.0 W 99.99 V · 99.99 A」332px / 可用 336px
+  tight tui_p4_mode.c:445 ui_lab_set(ui_pump_state_text(&ps, ch)) → t->pump：「强关告警」96px / 可用 100px
+  tight tui_p4_mode.c:543 ui_text24("分区阀")：「分区阀」72px / 可用 72px
+  tight tui_p4_mode.c:555 ui_text24("目标")：「目标」48px / 可用 48px
+  clip tui.c:154 ui_pill_set(a) → s_pctrl：「主控断开 0000分」234px 放不下时屏上换成「主控断开」（96px / 可用 190px）
+[text_budget] SELFTEST PASS
+web_gz: PASS (4 个资源与 .gz 一致)
+  PASS D1 桌面宽度不出横条  [1265/1280]
+  PASS D2 桌面宽度下分区行单行排布（四列）
+  PASS D3 分区行内文字不溢出  []
+  PASS D4 单行高度 < 80px  [52,61,61,53]
+  PASS L1 窄屏不出横条  [390/390]
+  PASS L2 分区行内文字不溢出  []
+  PASS L3 分区面板触控目标 ≥ 44px  []
+  PASS L4 窄屏下分区行是两列（阀另起一行）
+  PASS Z0 四个分区：腋下 / 前胸 / 后背 / 手臂，体温 36.5、目标 36.5
+  PASS Z0 "模拟值"标签可见，提示是手动模式的口径  [手动模式：分区体温用 − / ＋ 调（模拟值，30.0–42.0 °C），阀点一下切换；切到自动后由规则接管。]
+  PASS G0 手动模式：冷水箱的设定 = 制冷目标温度（默认 1.0）、热水箱 = 制热目标温度（默认 45.0）  [设定 1.0 °C / 设定 45.0 °C]
+  PASS G0 参数页自动出现这两个参数（0x0F / 0x10，带 − / ＋）
+  PASS Z1 分区 1 加 16 步：36.5 → 38.1（页面与 st 一致）  [[38.1,36.5,36.5,36.5]]
+  PASS Z1 发出的是命令 24（分区 1 加）
+  PASS Z2 手动模式切阀：st.valve bit0 = 1、按钮高亮为"● 冷水阀"  [1 ● 冷水阀]
+  PASS Z2 阀开 → 这一泵转（自动判据含阀）  [1]
+  PASS Z3 切到自动：状态 1（制冷），冷阀开，TEC1 / 风扇 / 泵 1 开  [[1,1,1,1,1,1]]
+  PASS Z3 自动模式下阀按钮禁用
+  PASS Z3 自动模式：设定 = 主控的安全常量（冷源 15.0、热源 45.0）  [设定 15.0 °C / 设定 45.0 °C]
+  PASS Z3 自动模式下点风扇：提示"自动模式下不能手动开关风扇"，不发命令  [自动模式下不能手动开关风扇]
+  PASS Z3 自动模式下点阀不发命令
+  PASS Z3 提示改成自动模式的口径  [自动模式：每 0.5 秒比较分区体温与目标——高]
+  PASS Z4 一冷一热：状态 4，热阀（bit4）开，TEC2 也开  [[4,33,1,1]]
+  PASS Z4 设备页"控制状态"显示"制冷 + 制热"
+  PASS Z5 中间带保持：分区 1 = 37.5 时冷阀仍开  [37.5 valve=33]
+  PASS Z6 退回手动：TEC / 风扇关，阀保持原状  [[0,0,0,0,33]]
+  PASS Z6 回到手动后阀又能点
+  PASS Z7 目标 + 走 set（参数 0x0D）：36.5 → 36.6  [36.6]
+  PASS Z8 分区 4 减到下限 30.0，减键禁用  [30]
+  PASS Z8 已在下限那一下：主控回 1，页面提示"没有变化"  [「x」没有变化：分区体温已是 30 °C（范围端点）]
+  PASS Z9 体温恢复默认：四个分区回 36.5，阀不动  [[[36.5,36.5,36.5,36.5],33]]
+  PASS N0 开机默认左冷右热：冷水箱 / 热水箱、冷水泵 / 热水泵、图例
+  PASS N1 TEC1 设成制热：这一路改叫热水箱 / 热水泵 / 热水阀  [热水箱 | 热水泵 | ● 热水阀]
+  PASS N2 TEC1 回到暂停：沿用上一次的名字（热水箱）；它的设定跟着改成制热目标（45.0）  [热水箱 设定 45.0 °C]
+  PASS N2b 进自动模式：名字按规则固定左冷右热（不沿用"TEC1 = 热水箱"的记忆），设定是 15.0 / 45.0  [冷水箱 | 热水箱 | 设定 15.0 °C]
+  PASS N2c 退回手动：名字回到记忆——记忆跟最后一次真实方向走（自动模式里 TEC1 真的在制冷）→ 冷水箱，设定是制冷目标  [冷水箱 | 设定 1.0 °C]
+  PASS N3 TEC1 回到制冷：冷水箱，设定回到制冷目标  [设定 1.0 °C]
+  PASS G1 改了制冷 / 制热目标温度（0x0F → 6.5、0x10 → 40.0）：冷水箱 / 热水箱的设定跟着变  [设定 6.5 °C / 设定 40.0 °C]
+  PASS G2 制冷目标越界（25）被主控钳到上限 20.0，加键禁用  [设定 20.0 °C]
+  PASS N4 日志里有阀的输出沿，且没有旧名字  [● 热水阀2 开 | ● 冷水阀1 开]
+  PASS S1 急停确认页写明分区阀全关  [TEC 将全部停止、风扇全开、分区阀全关，设备切到手动模式。确认安全后点「解除」才能恢复控制。]
+  PASS S2 急停后：安全态、阀全关、风扇全速  [[3,0,1]]
+  PASS S3 安全态下阀 / 目标 / 恢复默认不可点
+  PASS S4 安全态下分区体温 − / ＋ 仍可点（主控照常接受，与屏幕同口径）
+  PASS S4 安全态下加分主体温：主控接受  [36.6]
+  PASS S5 安全态（手动模式）：风扇开关与两泵的键可点；TEC 方向键、切模式仍不可点
+  PASS S5 安全态下点风扇：关了，过了重申仍是关，键上写"关"（主控以用户为准）  [0 风扇○ 关]
+  PASS S6 安全态下把 1 号泵设成"关"：它停了；没动的 2 号泵仍被强制运行  [[0,1,2,0]]
+  PASS S6 泵"回自动"= 交还给规则（安全态的规则是强制运行）：1 号泵重新被强制开  [1 0]
+  PASS X1 页面没有 NaN / undefined
+  PASS X2 检查期间页面没有脚本异常  []
+  PASS X0 页面无异常（异常 / console.error / error 级日志）
+[zone_web] ALL PASS → D:\Espressif\ws\tcs\project_tcs\build\web_zone（zone_web_mobile_top.png / zone_web_mobile_zones.png / zone_web_mobile_zones_active.png / zone_web_desktop.png / zone_web_check.json）
+[rtt_count] PASS (16 个调用点，必需点齐全，区间 [16,24])
+[audit] PASS (报告与代码一致: 334 files, 0 uncovered, 1 unclassified)
+[env] CJSON_DIR=/d/Espressif/frameworks/esp-idf-v5.5.5/components/json/cJSON（来源：默认值）
+cJSON.c
+test_ws_json_escape.c
+正在生成代码...
+  正在创建库 tests_ws_json.lib 和对象 tests_ws_json.exp
+test_ws_json_escape: W2 转义向量（真实 IDF cJSON 源）
+  vec[双引号] OK
+  vec[反斜杠] OK
+  vec[控制字符] OK
+  vec[UTF8中文] OK
+  vec[极值数值] OK
+  vec[pv.src] OK
+  vec[混合长串] OK
+test_ws_json_escape: PASS=1060 FAIL=0
+[card_paths] 70 checked, 0 bad 
+[vendor_sha] PASS (5 files)
+[fmt_gate] PASS (%f=0 %l=0)
+[card_surface] PASS (7 cards)
+[card_lines] PASS（3 张卡 / 162 行，文件、行号、接口名逐行对得上）
+src_bytes: PASS（无 NUL / 无孤立 CR）
+test_m207_proto: PASS=66 FAIL=0
+[m207proto] PASS
+fuzz_m207: fed=46935 parsed=430 (seed 0x5EED2026) - no crash, invariants hold
+[fuzz_esp32] PASS
+test_m207_golden: corpus=16 fail=0
+===================
+test_m207_golden: PASS
+[m207golden] PASS
+test_tmp117_pure: PASS=15 FAIL=0
+[tmp117pure] PASS
+test_fan_pure: PASS=142 FAIL=0
+[fanpure] PASS
+test_pump: PASS=22 FAIL=0
+[pumppure] PASS
+test_zone_sim: PASS=82 FAIL=0
+[zonepure] PASS
+test_tmp117_core: PASS=68 FAIL=0
+[tmp117core] PASS
+test_tmp117_core: PASS=73 FAIL=0
+[tmp117sim] PASS
+test_tcs_proto: PASS=100 FAIL=0
+[tcsproto] PASS
+   R7-02c 急停后 0~3000ms 掉电重启 31 次：带回自动模式 0 次，确认后 TEC 被开 0 次
+test_control: PASS=515 FAIL=0
+[control] PASS
+   L04 急停  ：屏断链 5s 末 estop 判定 0 次，tripped=1，锁存=0x08，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 超温  ：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x09，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 模块失联：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x0C，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 体温失联：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x0A，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 读数卡死：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x18，状态=3，TEC1/TEC2 命令=0/0，模式=0
+test_control_manual: PASS=286 FAIL=0
+[ctlmanual] PASS
+  golden tx: corpus=97 firmware=97 missing=0 extra=0
+test_m207_core: PASS=96 FAIL=0
+[m207core] PASS
+m207gate: PASS=47 FAIL=0
+[m207gate] PASS
+test_m207_queue: PASS=53 FAIL=0
+[m207queue] PASS
+test_m207_link: PASS=19 FAIL=0
+[m207link] PASS
+test_m207_lb: PASS=54 FAIL=0
+[m207lb] PASS
+test_m207_status: PASS=40 FAIL=0
+[m207status] PASS
+test_m207_elec: PASS=62 FAIL=0
+[m207elec] PASS
+test_m207_force: PASS=74 FAIL=0
+[m207force] PASS
+test_m207_sim: PASS=14 FAIL=0
+[m207sim] PASS
+   R7-02c 急停后 0~3000ms 掉电重启 31 次：带回自动模式 0 次，确认后 TEC 被开 0 次
+test_control: PASS=522 FAIL=0
+[ctlstat] PASS
+[LPBK] 开机自环自测在主机上的结果：
+[I] tcs_link: [LPBK] frame loopback PASS (controller decoded 1 frame, screen dropped own echo)
+[I] tcs_link: [LPBK] dup dedup PASS (dup=1)
+[I] tcs_link: [LPBK] bad-crc drop PASS
+[I] tcs_link: [LPBK] ARQ retransmit PASS (4 copies rx by screen: 1 delivered + 3 dedup'd)
+[I] tcs_link: [LPBK] RESULT pass=4 fail=0 PASS
+  [B] 屏 0x12 紧跟本端 0x11 之后到达：rx_f+1 echo+0 权威写入回调+1
+  [A1] 立即回送：echo+1 权威写入回调+0
+  [A2] 发出 252 ms 后同一帧再次回送：echo+2 dup+0 权威写入回调+0
+  [A3] 回声第一次到就晚了 251 ms：echo+3 权威写入回调+0
+  [A4] 回声 Len 被改（多 1 字节，CRC 正确），发出 1 ms 后到：echo+4 权威写入回调+0
+  [D] 本端 6 种帧的回送：echo+6 rx_f+0 dup+0 alive=0
+  [E] ACK 回声（晚到 80ms）之后 800ms：出站帧累计发出 3 次，echo+1
+  [E] 对端 ACK 到达 700ms 后：出站帧累计发出 3 次
+  [F] 屏方向的 0x11（tc1_set=5.0）：权威写入回调+0 wdir+1 rx_f+0
+  [G] ACK 确认了本端不会发的 0x12：wdir+1 echo+0 rx_f+0
+  [H] 屏的 0x10/0x14/0x15：rx_f+3 命令回调+1 alive=1 注册表条目=1
+  [I] 本端累计发出 31 帧，其中不带方向位 / 方向表不允许本端发的：0
+  [L] 回环 20s（t=32606，TX 7967 字节）：本端发出 146 帧（20=98 21=0 11=25 22=7 13=16 90=0），echo+146 rx_f+0 dup+0 retry+12 权威写入回调+0 arq_ok=0
+  [M] ARQ 判死之后对端 STATUS 到达：arq_ok=1 alive=1
+  [N] 版本不符：verg=1 peer_ver=5 hint=0x0080 tc1_act=25.5 alive=1
+  [N] 版本恢复：verg=1 peer_ver=4 hint=0x0000 tc1_act=26.0 alarms=0x0000
+test_link_dir: PASS=89 FAIL=0
+[linkdir] PASS
+test_link_peer: PASS=22 FAIL=0
+[linkpeer] PASS
+test_comm_burst: PASS=7 FAIL=0
+[commburst] PASS
+test_tcs_core: PASS=102 FAIL=0
+[tcscore] PASS
+test_ota_pure: PASS=29 FAIL=0
+[otapure] PASS
+      J3 最坏 st 实测 585 字节
+test_web_status: PASS=300 FAIL=0
+[webstatus] PASS
+test_web_hardening: PASS=35 FAIL=0
+[webhard] PASS
+[gate] M12-F-13 boot loopback test: no write frames on the wire; no uninitialized buffer in logs
+  ok   found lb_run_suite and m207_lb_boottest
+  ok   the write-to-read-only-param test frame (TC1:TCACTTEMP=25.5) is gone from m207_service.c
+  ok   no TCACTTEMP=<number> write frame in the boot-test section
+  ok   the jumper probe frame is a query (TC1:TCACTTEMP?)
+  ok   lb_run_suite sets line[0]=NUL before reading the echo (got==0 never prints stack garbage)
+  ok   wire frames come from the core table and are judged by m207_lb_echo_ok
+  ok   the echo check does not depend on numeric parsing
+[gate] M12-F-14 unexpected counter: accessor exists; console perf line prints the number
+  ok   core provides m207_stats_unexpected()
+  ok   declared in m207_service.h
+  ok   console perf line calls m207_stats_unexpected()
+  ok   console perf line format has unexpected=%u
+  ok   console perf line format no longer carries the literal rx?unexpected
+  ok   console perf printf: 15 conversion specs vs 15 args (must match)
+  ok   [M207P] periodic line has unexpected=%u
+  ok   [M207P] ESP_LOGI: 18 conversion specs vs 18 args (must match)
+[gate] X03-F-11 perf prints per-task stack high-water marks (DIAG/SIM only)
+  ok   perf calls uxTaskGetStackHighWaterMark()
+  ok   perf resolves task handles by name (no cross-component handle tables to keep in sync)
+  ok   perf covers tcs_snap
+  ok   perf covers tcs_link
+  ok   perf covers ctrl_svc
+  ok   perf covers m207_svc
+  ok   perf covers tcs_ws
+  ok   the hwm print sits inside #if CONFIG_TCS_DIAG || CONFIG_TCS_SIM (delivery build has no such line)
+[gate] M12-F-16 m207_service_start: no ESP_ERROR_CHECK; every step checked; cleanup on failure
+  ok   found m207_service_start
+  ok   m207_service_start has no ESP_ERROR_CHECK (a peripheral fault must not abort)
+  ok   uart_driver_install return value is checked
+  ok   uart_param_config return value is checked
+  ok   uart_set_pin return value is checked
+  ok   a failure after the driver is installed uninstalls it (UART2 is not left occupied)
+  ok   s_started is set only after the service task exists
+  ok   start failure returns -1 (the caller can see it)
+[gate] M13-F-09 fan pin comments agree with the code: fan = GPIO42, 48/38 are the RGB clear pins only
+  ok   FAN_GPIO is 42
+  ok   fan_service.h header comment names GPIO42 as the fan pin
+  ok   fan_service.h has no comment calling GPIO48 the fan pin
+  ok   fan_service.c has no comment calling GPIO48 the fan pin
+  ok   48 / 38 are still cleared at boot (on-board WS2812 on v1.0 / v1.1 boards)
+  ok   LEDC channel is bound to FAN_GPIO, not a literal pin number
+[gate] M12-F-12 protocol copies are byte-identical: project_tcs m207.[ch] pure region == esp32 m207_proto.[ch]
+  ok   pure-logic regions found on both sides (.c)
+  ok   .c pure region is byte-identical (H743 4924 chars vs ESP32 4924 chars)
+  ok   declaration regions found on both sides (.h)
+  ok   .h declaration region is byte-identical (H743 2271 chars vs ESP32 2271 chars)
+  ok   shared function m207_lineasm_reset is inside the compared region
+  ok   shared function m207_lineasm_feed is inside the compared region
+  ok   shared function m207_parse_line is inside the compared region
+  ok   shared function m207_mod_name is inside the compared region
+  ok   shared function m207_map_format is inside the compared region
+[gate] M08-F-11 gedge: the polling loop yields every round; ms is capped at 2000
+  ok   cmd_gedge found in tcs_console.c
+  ok   ms is capped at 2000 (the old 5000 outlived the 3 s task watchdog)
+  ok   cmd_gedge yields (vTaskDelay / vTaskDelayUntil / taskYIELD) somewhere in the function
+  ok   the polling while-loop body is found
+  ok   the polling loop body yields on every round (otherwise the same-core idle task starves)
+  ok   the loop is bounded by esp_timer, not by a bare counter
+===================
+test_m207_gates: PASS
+[m1gates] PASS (屏链路断开 3 秒 = 急停的接线：控制节拍 → 纯判定 → 急停路径；对端帧时刻在方向闸门之后；协议 ver3：主控快照带输出方向、电学量与 TEC 开关的命令 / 回显 / 是否可信，屏端落镜像并对未知的一路画未知)
+[gate] X03-F-12 OTA copy: one instance at a time; copy buffer on the heap; busy -> 409
+  ok   app_ota_trigger takes the gate first and reports ESP_ERR_INVALID_STATE when busy
+  ok   app_ota_trigger returns esp_err_t (it used to return void)
+  ok   the gate is an atomic_bool compare-and-swap (main/ota_pure.c)
+  ok   ota_copy_task has no static shared buffer
+  ok   copy buffer comes from the heap and is freed
+  ok   every exit that does not restart releases the gate (leave: label)
+  ok   single exit point for all non-restart paths
+  ok   POST /api/ota answers 409 when another OTA is in progress
+  ok   POST /api/ota no longer claims started:true unconditionally
+  ok   WS {"t":"ota"} answers server_busy when another OTA is in progress
+[gate] M08-F-12 OTA image length: segment chain followed with bounds checks; no out-of-bounds header indexing
+  ok   main.c no longer reads one 256-byte header buffer
+  ok   main.c takes the length from ota_image_len (main/ota_pure.c)
+  ok   segment header and segment data are bounds-checked before every read
+  ok   checksum block / SHA-256 fit is checked; hash presence taken from header byte 23
+[gate] M08-F-13 every restart path (reset / OTA copy / OTA rollback) persists params first
+  ok   cmd_reset persists params (once) before esp_restart, and restarts even if it fails
+  ok   ota_copy_task persists params (once) before esp_restart, and restarts even if it fails
+  ok   app_ota_trigger rollback persists params (once) before esp_restart, and restarts even if it fails
+[gate] M14-F-13 POST /api/ota: m taken with httpd_query_key_value and matched exactly; otherwise 400
+  ok   no strstr(q, "m=1")
+  ok   m is taken by key and judged by web_ota_mode_value
+  ok   missing or malformed m -> 400
+[gate] i3 WS {"t":"ota","m":�}: m judged by web_ota_mode_json (exact 0 / 1); otherwise err bad_m
+  ok   ws ota takes m through web_ota_mode_json
+  ok   no cJSON valueint on the ws ota path (it truncated 1.5 to 1 = rollback)
+  ok   malformed m -> err code bad_m (neither mode triggers)
+  ok   the ws path uses the json variant, not the query-string one
+[gate] R7-07 OTA / rollback: both TEC commands must be off before the trigger
+  ok   /api/ota checks web_ota_outputs_stopped(control_tec_cmd(1), control_tec_cmd(2)) before app_ota_trigger
+  ok   /api/ota answers 409 with reason=outputs_on (not started, no restart)
+  ok   the WS ota frame checks web_ota_outputs_stopped(...) before app_ota_trigger
+  ok   the WS ota frame answers code=outputs_on
+[gate] M14-F-11 WS control frames: httpd answers PING/CLOSE itself (route flag), app handler never sees them
+  ok   the /ws route is a websocket route
+  ok   /ws leaves control frames to httpd (PING -> PONG, CLOSE -> CLOSE); if set back to true nothing answers PING (the app does not implement it)
+  ok   /ws registers clients in ws_post_handshake_cb (without it: 101 but no data, 2026-11-24)
+  ok   the app handler does not build its own PONG/CLOSE frames (would duplicate httpd's answer)
+  ok   on-device selftest checks PING -> PONG with the same payload (webtest)
+[gate] M14-F-12 WS client table: table full -> server_busy + close; capacities agree with httpd and lwip
+  ok   ws_register answers server_busy and closes the session when the table is full
+  ok   WS_MAX_CLIENTS and WS_HTTPD_MAX_SOCKETS are declared in websocket.h
+  ok   WS_MAX_CLIENTS (4) + 2 slots for plain HTTP <= WS_HTTPD_MAX_SOCKETS (7)
+  ok   WS_HTTPD_MAX_SOCKETS (7) + 3 httpd-internal sockets <= CONFIG_LWIP_MAX_SOCKETS (10)
+  ok   both capacity rules are compile-time assertions in websocket.c
+  ok   web_start sets max_open_sockets explicitly to the asserted value
+[gate] M10-F-06 AP password never reaches the serial log; the canon says it is not a secret and NVS is unencrypted
+  ok   softap.c logs the AP-up line
+  ok   softap.c has no pass=%s log
+  ok   the AP-up log line prints pass=***
+  ok   no log call in softap.c passes the password variable as an argument
+  ok   canon spec found (docs: xianxing guigeshuomingshu, highest version)
+  ok   canon: the AP password is not a secret; NVS is not encrypted
+  ok   canon: production encryption is listed as a follow-up item that needs the production line
+[gate] R9-01/R9-04 alarm ack from the web is refused while the screen link is down (code=link_down)
+  ok   handle_cmd found in websocket.c
+  ok   handle_cmd sends a link_down refusal
+  ok   the refusal is placed before control_apply_cmd_src (nothing is cleared, nothing is persisted)
+  ok   the refusal only covers TCS_CMD_ALARM_ACK
+  ok   the refusal uses the same 3 s link-loss threshold as the estop guard
+  ok   websocket.c includes link_loss_guard.h (single source for the threshold)
+  ok   the refusal message says the estop can only be confirmed on the screen
+[gate] web cmd whitelist: 1..10 plus pump tri-state 12..17 plus zone 20..36; 11 / 18 / 19 stay out
+  ok   handle_cmd found in websocket.c
+  ok   handle_cmd admits exactly 1..10, 12..17 and 20..36; 11 / 18 / 19 fall through every range
+  ok   no json_int_range admits 11 (screen-only overtemp stop) or 18/19 (fan switches, undecided)
+  ok   the bad_cmd message states all three admitted ranges (1..10\u300112..17 \u6216 20..36)
+  ok   pump log branch is keyed on the protocol constants, not bare literals
+  ok   the zone-reset log branch is keyed on the protocol constant
+  ok   accepted commands (incl. pumps) leave a web_cmd event log entry
+  ok   handle_cmd still runs to its own push_ack / log line (braces balance after the last edit)
+  ok   index.html data-c commands stay within 1..10 + 12..17 + 20..36 (no 11, no 18/19)
+[gate] WP-ZONE: zone panel wired, names follow the TEC direction, state 4 has a label
+  ok   gather() takes zone temps / valves / flags from control_zone_view (the same snapshot the screen gets)
+  ok   index.html carries no old tank/pump names (WP-ZONE rename)
+  ok   app.js carries no old tank/pump names (WP-ZONE rename)
+  ok   websocket.c carries no old tank/pump names (WP-ZONE rename)
+  ok   web_status.c carries no old tank/pump names (WP-ZONE rename)
+  ok   index.html has id="zones" (zone panel / dynamic names)
+  ok   index.html has id="btn-zone-reset" data-c="36" (zone panel / dynamic names)
+  ok   index.html has data-c="12" (zone panel / dynamic names)
+  ok   index.html has data-c="17" (zone panel / dynamic names)
+  ok   index.html has id="name-tc1" (zone panel / dynamic names)
+  ok   index.html has id="name-tc2" (zone panel / dynamic names)
+  ok   index.html has id="name-pump1" (zone panel / dynamic names)
+  ok   index.html has id="name-pump2" (zone panel / dynamic names)
+  ok   app.js builds and renders the zone panel; tank names follow tec_dir
+  ok   zone names and target parameter ids match param_registry.c (0x0B..0x0E)
+  ok   the device page has a label for state 4 (cooling + heating at the same time)
+  ok   the web remembers the last real direction and boots left-cold / right-hot (same rule as web_tank_prefix)
+  ok   web_tank_prefix uses the same rule (only real directions update; default left-cold / right-hot)
+===================
+test_web_gates: PASS
+[m207host] PASS
+test_m207_fw_adv: 96 frames through the firmware, 69 checks
+===================
+test_m207_fw_adv: PASS
+layout: nvs@0x9000/24K, otadata@0xF000/8K, ota_0@0x20000/3072K, ota_1@0x320000/3072K, coredump@0x620000/256K
+check_layout: PASS
+version: protocol/tcs_version.h = 1.5.0 (fw_ver BCD 0x010500)
+version NOTE: README.md 里的版本串与头文件不同（定下最终版本号后统一）: v1.1.0, v1.1.0.md, v1.2.0
+version NOTE: docs/现行规格说明书_v1.2.md 里的版本串与头文件不同（定下最终版本号后统一）: v1.1.0, v1.2.0
+version_check: PASS
+test_link_contract (X01-F-05)
+  ok   TCS_MAX_TXQ = 16 (expect 16)
+  ok   MAX_TXQ = 16 follows TCS_MAX_TXQ = 16
+  ok   MAX_TXQ = 16 (expect 16)
+  ok   MAX_TXQ = 16 >= COMM_MAX_PENDING(8) + 8
+  ok   tx_queue = 16 frames (expect 16)
+test_link_contract: PASS=5 FAIL=0
+[linkcontract] PASS
+test_snap_time (M11-F-13 / M08-F-07)
+[1] 修复前后对照
+      ms @2^31us: new=2147483 old=4292819813
+  ok   修复前的 ms 在 2^31 处跳到约 4.29e9（红）
+  ok   修复后的 ms @2^31us = 2147483（2147483，连续）
+  ok   跨 2^31 前后 ms 连续（差 1ms）
+  ok   修复前的 int32 差为负（红）：-2147479648
+  ok   修复后的间隔 = 2147487648 us（2^31+4000）
+[2] ms 字段：49.7 天回绕正常，35.8 分钟 / 71.6 分钟不跳变
+  ok   ms(0) = 0
+  ok   ms(199999us) = 199（截断）
+  ok   ms(2148s) = 2148000
+      ms @2^32us: new=4294967 old=0
+  ok   修复前的 ms 在 71.6 分钟处跳回 0（红）
+  ok   修复后的 ms @2^32us = 4294967（4294967，连续）
+  ok   跨 71.6 分钟前后 ms 连续（差 1000ms）
+  ok   ms @49.7 天回绕到 0（32 位字段本身的回绕）
+  ok   ms(50 days) 与模 2^32 的结果一致
+[3] 间隔计算（无符号语义）
+  ok   普通间隔 = 3500
+  ok   now < t0 时按模 2^32 解释（4294963796）
+  ok   跨 2^32 微秒的间隔 = 500 us
+[4] 节拍迟到（M08-F-07）
+  ok   准时醒来 late = 0ms
+  ok   晚 3 个 tick = 30 ms（30）
+  ok   晚一个完整周期 = 200ms
+  ok   跨 uint32 tick 回绕 = 50 ms（50）
+  ok   极大差值钳到 UINT32_MAX
+test_snap_time: PASS=21 FAIL=0
+[snaptime] PASS
+test_link_ack: PASS=20 FAIL=0
+[linkack] PASS
+esp32-tests: ALL GREEN
+[irq_handler] PASS (3 个 IRQ 被引用，0 个没有处理函数)
+[prodlink] PASS（test_prod_link_only: PASS=36 FAIL=0）
+[sbrk_bound]
+  sbrk_bound done (room=8192 bytes)
+[sdram_span]
+  sdram_span done (span=3686400 bytes, 900 probes)
+[sdram_fault_detection]
+  sdram_fault_detection done
+[sdram_old_pattern_blind_spots]
+  sdram_old_pattern_blind_spots done
+test_drv_pure: PASS=69 FAIL=0
+[drvpure] PASS
+  [tx budget] H743 longest frame = REGISTRY_ENTRY 104 B = 4514 us @230400 8N1 (budget 8000 us/beat)
+test_link_dir(H743): PASS=154 FAIL=0
+[linkdir] PASS
+test_link_send: PASS=30 FAIL=0
+[link_send] PASS
+[mut-link] PASS（mutation_link_dir: 24 个变异体，0 个异常（活下来 / 编译失败 / 锚点过期））
+proto_sync: OK (单一源 + 2 包装一致，无重复定义；方向表与两端收发分支一致；两端闸门相同；屏端 ISR 不碰 comm 层；对外报的协议版本取自 TCS_PROTO_VER)
+test_link_follow_prod: PASS=30 FAIL=0
+[linkfollow_prod] PASS
+[mut-follow] PASS（mutation_link_follow: 8 个变异体，0 个异常（活下来 / 编译失败 / 锚点过期））
+test_m207_txq: PASS=30 FAIL=0
+[m207txq] PASS
+[mut-txq] PASS（mutation_m207_txq: 6 个变异体，0 个异常（活下来 / 编译失败 / 锚点过期））
+[estop_yield] PASS (主循环最先看屏急停入口；4 个阻塞循环体内让位；7 条登记的例外)
+test_audit_ring: PASS=46 FAIL=0
+[auditring] PASS
+test_audit_ring: PASS=46 FAIL=0
+[auditring_prod] PASS
+[mut-audit] PASS（mutation_audit_ring: 7 个变异体，0 个异常（活下来 / 编译失败 / 锚点过期））
+test_perf_hist: PASS=29 FAIL=0
+[perfhist] PASS
+[mut-perf] PASS（mutation_perf_hist: 5 个变异体，0 个异常（活下来 / 编译失败 / 锚点过期））
+test_proto_m1: PASS=78 FAIL=0
+[proto_m1] PASS
+[histbody] PASS（test_hist_body: PASS=70 FAIL=0）
+test_ui_known: PASS=19 FAIL=0
+[ui_known] PASS
+test_ui_svc: PASS=15 FAIL=0
+[ui_svc] PASS
+test_ui_mismatch: PASS=18 FAIL=0
+[ui_mismatch] PASS
+test_ui_pump: PASS=91 FAIL=0
+[ui_pump] PASS
+test_ui_zone: PASS=108 FAIL=0
+[ui_zone] PASS
+proto_ref selftest: OK
+[tautology] SELFTEST PASS（5 个样例）
+[tautology] PASS（0 处）
+[assert_count] PASS（29 个测试可执行行：13157 条断言 + 46951 例语料样本，均不低于基线）
+[golden_corpus] tests/m207_golden.csv: 16 条
+[golden_corpus] tests/m207_golden_rx.csv: 16 条
+test_tap_guard: 模式页执行器禁区（site_common.tap_guarded）
+test_tap_guard: PASS=278 FAIL=0
+[tap_guard_gate] PASS（20 个 site 工具，0 处违规）
+[tap_guard_gate][selftest] PASS（12 个样本）
+[build_scripts] PASS（3 条判据：GLOB CONFIGURE_DEPENDS / build_bench 无条件配置 / proto_sync 第 9 项）
+test_link_contract (X01-F-05)
+  ok   TCS_MAX_TXQ = 16 (expect 16)
+  ok   MAX_TXQ = 16 follows TCS_MAX_TXQ = 16
+  ok   MAX_TXQ = 16 (expect 16)
+  ok   MAX_TXQ = 16 >= COMM_MAX_PENDING(8) + 8
+  ok   tx_queue = 16 frames (expect 16)
+test_link_contract: PASS=5 FAIL=0
+[linkcontract] PASS
+  ok   protocol/tcs_proto.h defines TCS_MAX_TXQ
+  ok   TCS_MAX_TXQ = 16 (expect 16)
+  ok   protocol header documents the 8 pending + 8 periodic-frames capacity model
+  ok   protocol header has no stale 'registry 8 entries' model
+  ok   project_tcs/App/comm/comm.h: MAX_TXQ follows TCS_MAX_TXQ (no local literal)
+  ok   project_tcs/App/comm/comm.h: static assert MAX_TXQ == TCS_MAX_TXQ
+  ok   project_tcs/App/comm/comm.h: static assert MAX_TXQ >= COMM_MAX_PENDING + 8
+  ok   project_tcs/App/comm/comm.h: includes tcs_proto.h before MAX_TXQ
+  ok   project_tcs/App/comm/comm.h: no stale 'registry 8 entries' capacity comment
+  ok   project_tcs/App/comm/comm.h: no numeric MAX_TXQ literal
+  ok   esp32/components/tcs_link/comm.h: MAX_TXQ follows TCS_MAX_TXQ (no local literal)
+  ok   esp32/components/tcs_link/comm.h: static assert MAX_TXQ == TCS_MAX_TXQ
+  ok   esp32/components/tcs_link/comm.h: static assert MAX_TXQ >= COMM_MAX_PENDING + 8
+  ok   esp32/components/tcs_link/comm.h: includes tcs_proto.h before MAX_TXQ
+  ok   esp32/components/tcs_link/comm.h: no stale 'registry 8 entries' capacity comment
+  ok   esp32/components/tcs_link/comm.h: no numeric MAX_TXQ literal
+test_link_contract: PASS=16 FAIL=0
+test_link_ack: PASS=36 FAIL=0
+[linkack] PASS
+test_snap_fresh: PASS=17 FAIL=0
+[snapfresh] PASS
+  ok   main.c: snap_apply found
+  ok   main.c: snap_apply calls tcs_link_fresh_apply(&s_fresh, s->fresh_ms, s->badge)
+  ok   main.c: 0x21 TCS_D_BADGE updates the badge mirror
+  ok   link_snap.h: declares tcs_link_fresh_copy
+  ok   main.c: implements tcs_link_fresh_copy
+  ok   link_snap.h: fresh_ms is stored verbatim (0xFFFF stays a sentinel)
+  ok   main.c: protocol badge is not wired into the local POST badge
+check_snap_fresh: PASS=7 FAIL=0
+[gate] M02-F-07 PD5 belongs to USART2_TX only: keypad driver is gone and nothing re-claims PD5
+  ok   no keypad driver file under App/ (none)
+  ok   no keypad_init/scan/poll call anywhere in the tree (none)
+  ok   Core/Src/main.c readable
+  ok   USART2 init configures PD5 explicitly as GPIO_AF7_USART2
+  ok   no App/ code reconfigures GPIOD pin 5 as a plain GPIO (none)
+===================
+check_keypad_pd5: PASS
+===================
+run_all: ALL GREEN

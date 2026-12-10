@@ -106,6 +106,7 @@ class Sim:
         self.fan_user, self.pump_user = None, [None, None]      # 安全态里用户动过的风扇 / 泵（None = 没动过，镜像 control.c 的 s_fan_manual_valid / s_pump_user）
         self.zone, self.valve = [36.5] * 4, 0        # WP-ZONE：四个分区的模拟体温（上电 36.5）与阀（上电全关）
         self.tankdir, self.eval_t, self.auto_on, self.was_auto = [0, 0], 0, [False, False], False
+        self.auto_phase = 0                              # 自动模式的相位：0 待机 / 1 两路都制冷 / 2 两路都制热（两路同向）
         self.alarm = self.latch = self.armed = 0
         self.fault = dict.fromkeys(FAULTS, 0)
         self.fault["screen"] = 1                       # 默认：屏幕在线
@@ -148,10 +149,11 @@ class Sim:
 
     def tec_dir(self):
         """st 的 tec_dir（低半字节 TEC1、高半字节 TEC2；0 暂停 / 1 制冷 / 2 制热），镜像 control_tec_dir：
-        自动模式下开着的那一路方向由规则定（冷源制冷、热源制热），没开是暂停；手动模式看参数 9 / 10。"""
+        自动模式下规则开着的那一路方向 = 当前相位（两路 TEC 同向：都在制冷或都在制热），没开是暂停；
+        手动模式看参数 9 / 10。"""
         d = []
         for ch in (0, 1):
-            d.append((0 if not self.tec[ch] else (1 if ch == 0 else 2)) if self.mode() else int(self.pv(9 + ch)) & 0x0F)
+            d.append((0 if not self.tec[ch] else self.auto_phase) if self.mode() else int(self.pv(9 + ch)) & 0x0F)
         return d[0] | (d[1] << 4)
 
     def tank(self, ch):
@@ -264,9 +266,10 @@ class Sim:
             self._goto(0)
 
     def _rule(self):
-        """WP-ZONE：自动模式每 500ms 评估一次（镜像 control.c 的 auto_evaluate + zone_sim.c 的 zone_sim_auto）。
+        """WP-ZONE：自动模式每 500ms 评估一次（镜像 control.c 的 auto_evaluate + zone_sim.c 的 zone_sim_auto / zone_sim_phase）。
         某区实际 > 目标 + 1.5：该区冷水阀（1 号泵）开、热水阀关；实际 < 目标 − 1.0：热水阀（2 号泵）开、冷水阀关；
-        中间保持。有区要冷 → TEC1 制冷；有区要热 → TEC2 制热；风扇跟 TEC；两路都开时状态是 4。自动模式固定左冷右热。"""
+        中间保持。两路 TEC 同向（2026-12-10 晚，用户："只能一起加热或制冷，不能一正一反"）：冷阀有开着的 → 制冷相位，
+        热阀全关；否则热阀有开着的 → 制热相位；两路 TEC 一起开 / 关，状态是 1 / 2，冷热都要时制冷优先（不再有 4）。"""
         now = self.ms()
         if now - self.eval_t < 500:
             return
@@ -287,13 +290,19 @@ class Sim:
             elif t < tgt - 1.0:
                 c, h = 0, 1
             v |= c << z | h << (4 + z)
-        self._valves(v)
         cool, heat = any((v >> z) & 1 for z in range(4)), any((v >> (4 + z)) & 1 for z in range(4))
-        self.auto_on = [cool, heat]
-        self._tec(0, cool)                            # 规则接管的输出：进自动的第一拍就把手动开着的输出换成规则的
-        self._tec(1, heat)
-        self._fan(cool or heat)
-        self._goto(4 if cool and heat else 1 if cool else 2 if heat else 0)
+        if cool:                                       # 两路同向：冷阀有开着的 → 只制冷，热阀全关；否则热阀有开着的 → 只制热
+            v &= 0x0F
+            phase = 1
+        else:
+            phase = 2 if heat else 0
+        self._valves(v)
+        self.auto_phase = phase
+        self.auto_on = [phase != 0, phase != 0]
+        self._tec(0, phase != 0)                       # 规则接管的输出：进自动的第一拍就把手动开着的输出换成规则的
+        self._tec(1, phase != 0)
+        self._fan(phase != 0)
+        self._goto(phase)
 
     def _control(self):                               # 控制后半：手动 = 输出保持人工值；自动 = 分区规则
         if self.state == 3:

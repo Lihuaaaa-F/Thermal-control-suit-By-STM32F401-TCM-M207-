@@ -89,8 +89,10 @@ esp32/tests/m207_tb.h
 esp32/tests/mutation_control.py
 esp32/tests/mutation_control_manual.py
 esp32/tests/mutation_core.py
+esp32/tests/mutation_m207_elec.py
 esp32/tests/mutation_m207_force.py
 esp32/tests/mutation_m207_gate.py
+esp32/tests/mutation_pump_policy.py
 esp32/tests/mutation_web.py
 esp32/tests/mutation_zone_sim.py
 esp32/tests/shim_h7/m207.h

@@ -4,7 +4,7 @@
 
 用 web_mock.py 起一个模拟台 + headless Chrome（CDP），在 390px 手机视口里逐项点一遍：
   名字跟 TEC 方向走、分区体温加减、手动 / 自动模式下的阀、目标温度、范围端点提示、恢复默认、
-  一冷一热（状态 4）、中间带保持、急停后阀全关、安全态下各键的可点性、日志里的阀沿、
+  既要冷又要热（两路 TEC 同向：制冷优先，2026-12-10）、中间带保持、急停后阀全关、安全态下各键的可点性、日志里的阀沿、
   窄屏不出横条、触控目标 ≥ 44px、桌面宽度下分区行单行排布、页面无异常。
 它证明的是"前端对契约（WS_PROTOCOL.md）的理解与交互没有错"——模拟台与 headless 浏览器都不是真机，
 传输层与手机浏览器另由现场检查覆盖。
@@ -58,6 +58,11 @@ async () => {
   T('L3 分区面板触控目标 ≥ 44px', small.length === 0, small.join(','));
   T('L4 窄屏下分区行是两列（阀另起一行）', qa('.zone-row').every((r) => getComputedStyle(r).gridTemplateColumns.split(' ').length === 2));
 
+  // ---- N 名字（开机默认；Z 段之后还会按最后一次真实方向再看一次）----
+  T('N0 开机默认左冷右热：冷水箱 / 热水箱、冷水泵 / 热水泵、图例', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
+    && txt('[data-testid="name-tec1"]') === '冷水箱 TEC' && txt('[data-testid="name-pump1"]') === '冷水泵' && txt('[data-testid="name-pump2"]') === '热水泵'
+    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '热水箱');
+
   // ---- Z 分区面板 ----
   T('Z0 四个分区：腋下 / 前胸 / 后背 / 手臂，体温 36.5、目标 36.5', qa('.zone-row').map((r) => r.querySelector('.zone-name').textContent).join() === '腋下,前胸,后背,手臂'
     && qa('.zbig').every((e) => e.textContent === '36.5') && qa('.ztgt').every((e) => e.textContent === '36.5'));
@@ -77,12 +82,21 @@ async () => {
   T('Z2 阀开 → 这一泵转（自动判据含阀）', st().pump1 === 1, st().pump1);
   q('[data-testid="sw-mode"]').click(); await sleep(200);
   q('[data-testid="modal-ok"]').click(); await sleep(1800);
-  T('Z3 切到自动：状态 1（制冷），冷阀开，TEC1 / 风扇 / 泵 1 开', st().mode === 1 && st().state === 1 && st().valve === 1 && st().tec1 === 1 && st().fan === 1 && st().pump1 === 1,
-    JSON.stringify([st().mode, st().state, st().valve, st().tec1, st().fan, st().pump1]));
+  T('Z3 切到自动：制冷相位（状态 1），冷阀开，TEC1 / TEC2 / 风扇 / 两个泵都开（两路 TEC 同向，不会一冷一热）',
+    st().mode === 1 && st().state === 1 && st().valve === 1 && st().tec1 === 1 && st().tec2 === 1 && st().fan === 1 && st().pump1 === 1 && st().pump2 === 1,
+    JSON.stringify([st().mode, st().state, st().valve, st().tec1, st().tec2, st().fan, st().pump1, st().pump2]));
   T('Z3 自动模式下阀按钮禁用', qa('.valve').every((b) => b.disabled));
-  // 2026-12-10：自动模式设定是主控的安全常量（冷源 15、热源 45），不看参数；点风扇只提示、不发命令
-  T('Z3 自动模式：设定 = 主控的安全常量（冷源 15.0、热源 45.0）', /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 45\.0/.test(txt('[data-testid="sub-tc2"]')),
-    txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]'));
+  // 2026-12-10：自动模式设定是主控的安全常量（15 / 45），不看参数；点风扇只提示、不发命令
+  // 2026-12-10 晚（两路 TEC 同向）：制冷相位两块都叫冷水箱、都是 15.0；制热相位两块都叫热水箱、都是 45.0
+  T('Z3 自动模式：两路都在制冷 → 两块都叫冷水箱（图例同），设定都是主控的安全常量 15.0',
+    txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '冷水箱' && txt('[data-testid="name-tec2"]') === '冷水箱 TEC'
+    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '冷水箱'
+    && /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 15\.0/.test(txt('[data-testid="sub-tc2"]')),
+    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="sub-tc1"]'), txt('[data-testid="sub-tc2"]')].join(' / '));
+  T('Z3 自动模式下泵与阀按两路的角色叫（两块水箱同名之后不能都随水箱叫）：1 号冷水泵、2 号热水泵',
+    txt('[data-testid="name-pump1"]') === '冷水泵' && txt('[data-testid="name-pump2"]') === '热水泵'
+    && txt('[data-testid="zone-1-valve1"]') === '● 冷水阀' && txt('[data-testid="zone-1-valve2"]') === '○ 热水阀',
+    [txt('[data-testid="name-pump1"]'), txt('[data-testid="name-pump2"]'), txt('[data-testid="zone-1-valve1"]'), txt('[data-testid="zone-1-valve2"]')].join(' / '));
   {
     const n0f = frames(40).length;
     q('[data-testid="sw-fan"]').click(); await sleep(400);
@@ -96,15 +110,16 @@ async () => {
   T('Z3 提示改成自动模式的口径', /^自动模式/.test(txt('[data-testid="zone-hint"]')), txt('[data-testid="zone-hint"]').slice(0, 24));
   for (let i = 0; i < 11; i++) { q('[data-testid="zone-2-minus"]').click(); await sleep(90); }
   await sleep(1500);
-  T('Z4 一冷一热：状态 4，热阀（bit4）开，TEC2 也开', st().state === 4 && st().valve === 0x21 && st().tec2 === 1, JSON.stringify([st().state, st().valve, st().tec1, st().tec2]));
+  T('Z4 既要冷又要热：两路 TEC 同向、制冷优先——状态仍是 1，要热那个区的热阀（bit4）不开，TEC2 也是制冷（不会一正一反）',
+    st().state === 1 && st().valve === 0x01 && st().tec1 === 1 && st().tec2 === 1, JSON.stringify([st().state, st().valve, st().tec1, st().tec2]));
   window.TCS.setTab('device'); await sleep(400);
-  T('Z4 设备页"控制状态"显示"制冷 + 制热"', /制冷 \+ 制热/.test(q('#view-device').innerText));
+  T('Z4 设备页"控制状态"显示"制冷"（不再是"制冷 + 制热"）', /制冷/.test(q('#view-device').innerText) && !/制冷 \+ 制热/.test(q('#view-device').innerText));
   window.TCS.setTab('overview'); await sleep(300);
   for (let i = 0; i < 6; i++) { q('[data-testid="zone-1-minus"]').click(); await sleep(90); }
   await sleep(1500);
   T('Z5 中间带保持：分区 1 = 37.5 时冷阀仍开', st().zone[0] === 37.5 && (st().valve & 1) === 1, st().zone[0] + ' valve=' + st().valve);
   q('[data-testid="sw-mode"]').click(); await sleep(900);
-  T('Z6 退回手动：TEC / 风扇关，阀保持原状', st().mode === 0 && st().tec1 === 0 && st().tec2 === 0 && st().fan === 0 && st().valve === 0x21,
+  T('Z6 退回手动：TEC / 风扇关，阀保持原状', st().mode === 0 && st().tec1 === 0 && st().tec2 === 0 && st().fan === 0 && st().valve === 0x01,
     JSON.stringify([st().mode, st().tec1, st().tec2, st().fan, st().valve]));
   T('Z6 回到手动后阀又能点', qa('.valve').every((b) => !b.disabled));
   q('[data-testid="zone-3-tgt-plus"]').click(); await sleep(700);
@@ -116,32 +131,37 @@ async () => {
   window.TCS.send({ t: 'cmd', c: 23 }, 'x'); await sleep(700);
   T('Z8 已在下限那一下：主控回 1，页面提示"没有变化"', /没有变化/.test(txt('[data-testid="toast"]')) && /30/.test(txt('[data-testid="toast"]')), txt('[data-testid="toast"]'));
   q('[data-testid="zone-reset"]').click(); await sleep(900);
-  T('Z9 体温恢复默认：四个分区回 36.5，阀不动', st().zone.every((z) => z === 36.5) && st().valve === 0x21, JSON.stringify([st().zone, st().valve]));
+  T('Z9 体温恢复默认：四个分区回 36.5，阀不动', st().zone.every((z) => z === 36.5) && st().valve === 0x01, JSON.stringify([st().zone, st().valve]));
 
-  // ---- N 名字跟各自 TEC 的方向走 ----
-  T('N0 开机默认左冷右热：冷水箱 / 热水箱、冷水泵 / 热水泵、图例', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
-    && txt('[data-testid="name-tec1"]') === '冷水箱 TEC' && txt('[data-testid="name-pump1"]') === '冷水泵' && txt('[data-testid="name-pump2"]') === '热水泵'
-    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '热水箱');
+  // ---- N 名字：手动模式跟各自 TEC 的方向走；自动模式跟相位走（两路同向，2026-12-10 晚）----
+  T('N0 自动制冷相位之后回到手动：两路都真的制冷过 → 都叫冷水箱 / 冷水泵（各自方向的记忆）', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '冷水箱'
+    && txt('[data-testid="name-tec1"]') === '冷水箱 TEC' && txt('[data-testid="name-pump1"]') === '冷水泵' && txt('[data-testid="name-pump2"]') === '冷水泵'
+    && txt('[data-testid="legend-tc1"]') === '冷水箱' && txt('[data-testid="legend-tc2"]') === '冷水箱');
   window.TCS.send({ t: 'set', id: 9, v: 2 }, 'TEC1 手动输出'); await sleep(800);
-  T('N1 TEC1 设成制热：这一路改叫热水箱 / 热水泵 / 热水阀', txt('[data-testid="name-tc1"]') === '热水箱' && txt('[data-testid="name-tec1"]') === '热水箱 TEC'
+  T('N1 TEC1 设成制热：这一路改叫热水箱 / 热水泵 / 热水阀（TEC2 没动，仍是冷水箱）', txt('[data-testid="name-tc1"]') === '热水箱' && txt('[data-testid="name-tec1"]') === '热水箱 TEC'
     && txt('[data-testid="name-pump1"]') === '热水泵' && txt('[data-testid="legend-tc1"]') === '热水箱' && txt('[data-testid="zone-1-valve1"]') === '● 热水阀'
-    && txt('[data-testid="name-tc2"]') === '热水箱' && txt('[data-testid="name-pump2"]') === '热水泵',
-    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-pump1"]'), txt('[data-testid="zone-1-valve1"]')].join(' | '));
+    && txt('[data-testid="name-tc2"]') === '冷水箱' && txt('[data-testid="name-pump2"]') === '冷水泵',
+    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-pump1"]'), txt('[data-testid="zone-1-valve1"]'), txt('[data-testid="name-tc2"]')].join(' | '));
   window.TCS.send({ t: 'set', id: 9, v: 0 }, 'TEC1 手动输出'); await sleep(800);
   T('N2 TEC1 回到暂停：沿用上一次的名字（热水箱）；它的设定跟着改成制热目标（45.0）',
     txt('[data-testid="name-tc1"]') === '热水箱' && /设定 45\.0/.test(txt('[data-testid="sub-tc1"]')), txt('[data-testid="name-tc1"]') + ' ' + txt('[data-testid="sub-tc1"]'));
   q('[data-testid="sw-mode"]').click(); await sleep(200); q('[data-testid="modal-ok"]').click(); await sleep(1800);
-  T('N2b 进自动模式：名字按规则固定左冷右热（不沿用"TEC1 = 热水箱"的记忆），设定是 15.0 / 45.0',
-    st().mode === 1 && txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
-    && /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 45\.0/.test(txt('[data-testid="sub-tc2"]')),
-    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="sub-tc1"]')].join(' | '));
+  T('N2b 进自动模式：名字按相位走，不沿用"TEC1 = 热水箱"的记忆——分区 1 的冷阀还开着 → 制冷相位，两块都叫冷水箱、设定都是 15.0',
+    st().mode === 1 && st().tec1 === 1 && st().tec2 === 1 && txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '冷水箱'
+    && /设定 15\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 15\.0/.test(txt('[data-testid="sub-tc2"]')),
+    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="sub-tc1"]'), txt('[data-testid="sub-tc2"]')].join(' | '));
   q('[data-testid="sw-mode"]').click(); await sleep(900);
-  T('N2c 退回手动：名字回到记忆——记忆跟最后一次真实方向走（自动模式里 TEC1 真的在制冷）→ 冷水箱，设定是制冷目标',
-    st().mode === 0 && txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '热水箱'
-    && /设定 6\.5|设定 1\.0/.test(txt('[data-testid="sub-tc1"]')), [txt('[data-testid="name-tc1"]'), txt('[data-testid="sub-tc1"]')].join(' | '));
+  T('N2c 退回手动：名字回到记忆——记忆跟最后一次真实方向走（自动模式里两路都在制冷）→ 都是冷水箱，设定都是制冷目标',
+    st().mode === 0 && txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="name-tc2"]') === '冷水箱'
+    && /设定 1\.0/.test(txt('[data-testid="sub-tc1"]')) && /设定 1\.0/.test(txt('[data-testid="sub-tc2"]')),
+    [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="sub-tc1"]'), txt('[data-testid="sub-tc2"]')].join(' | '));
   window.TCS.send({ t: 'set', id: 9, v: 1 }, 'TEC1 手动输出'); await sleep(800);
   T('N3 TEC1 回到制冷：冷水箱，设定回到制冷目标', txt('[data-testid="name-tc1"]') === '冷水箱' && txt('[data-testid="zone-1-valve1"]') === '● 冷水阀'
     && /设定 1\.0/.test(txt('[data-testid="sub-tc1"]')), txt('[data-testid="sub-tc1"]'));
+  window.TCS.send({ t: 'set', id: 10, v: 2 }, 'TEC2 手动输出'); await sleep(800);
+  T('N3b TEC2 设成制热：这一路改叫热水箱 / 热水泵，设定是制热目标（45.0）',
+    txt('[data-testid="name-tc2"]') === '热水箱' && txt('[data-testid="name-pump2"]') === '热水泵' && /设定 45\.0/.test(txt('[data-testid="sub-tc2"]')),
+    [txt('[data-testid="name-tc2"]'), txt('[data-testid="name-pump2"]'), txt('[data-testid="sub-tc2"]')].join(' | '));
   // 调参页改目标温度：水箱卡的设定跟着变（主控把这两个参数写进 M207 的设定温度）
   window.TCS.send({ t: 'set', id: 15, v: 6.5 }, '制冷目标温度'); await sleep(800);
   window.TCS.send({ t: 'set', id: 16, v: 40 }, '制热目标温度'); await sleep(800);
@@ -340,7 +360,7 @@ def main():
         shot("zone_web_desktop.png")
         metrics(390, 844, True)
         time.sleep(0.5)
-        # 交互检查分两段：前一段走到"自动模式、一冷一热、两个阀开着"，拍一张工作状态下的面板，再接着跑完
+        # 交互检查分两段：前一段走到"自动模式、既要冷又要热（两路同向：制冷优先）、只有冷阀开着"，拍一张工作状态下的面板，再接着跑完
         _k = TEST_JS.index("  for (let i = 0; i < 6; i++)")
         _part_a = "(" + TEST_JS[:_k] + "  return R;\n})()"            # 前半段自己补上 return 与函数结尾
         results += evaluate(_part_a, True)   # 表达式是个函数：要调用它，awaitPromise 才等得到结果

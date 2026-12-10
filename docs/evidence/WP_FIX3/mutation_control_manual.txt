@@ -1,0 +1,65 @@
+[current] PASS=286 FAIL=0
+[mut] A01 制冷取的是制热目标参数                              CAUGHT by 9 checks, e.g. M02 TEC1 cool: target = cool_tgt (1.0) + TCSW=1
+[mut] A02 每拍重发（不管参数变没变）                            CAUGHT by 14 checks, e.g. M02 pause: only TCSW=0, no target
+[mut] A03 暂停不发关                                    CAUGHT by 2 checks, e.g. M02 pause: only TCSW=0, no target
+[mut] A04 联动不强制开风扇                                 CAUGHT by 4 checks, e.g. M07 TEC running -> fan on
+[mut] A05 停止沿不看联动记号、一律写用户原来的选择                     CAUGHT by 2 checks, e.g. M07 fan still on after both paused (user's choice was on)
+[mut] A06 用户动过风扇不撤联动记号（停止沿又替他复原）                   CAUGHT by 1 checks, e.g. M07 the user toggled during the linkage -> the fan stays on after both paused
+[mut] A07 模块回读关断后参数不置回暂停（下次会被当成还在输出）               CAUGHT by 3 checks, e.g. M11 module reports off -> param back to pause
+[mut] A08 清零时不清参数                                  CAUGHT by 11 checks, e.g. M06 switching to auto clears both manual params
+[mut] A09 安全态下也放行手动输出                              CAUGHT by 3 checks, e.g. M09 manual param rejected while estop latched
+[mut] A10 非手动模式也放行手动输出                             CAUGHT by 3 checks, e.g. M05 manual param rejected in auto mode
+[mut] A11 风扇偏好不看联动（解除后风扇回不到用户的选择）                  CAUGHT by 3 checks, e.g. M07 user's fan choice remembered (off)
+[mut] A12 已下发方向取错通道                                CAUGHT by 11 checks, e.g. M02 TEC1 applied = cool
+[mut] A13 运行中调参不改写模块设定（调了要等下次启动才生效）                CAUGHT by 6 checks, e.g. M17 retarget while cooling: one TCADJTEMP write, no TCSW
+[mut] A14 目标没被模块受理也当成已下发（不再重试）                     CAUGHT by 3 checks, e.g. M17 a rejected retarget keeps the old applied target
+[mut] A15 启动时不记已下发的目标（之后每拍都重写模块设定）                 CAUGHT by 3 checks, e.g. M02 pause: only TCSW=0, no target
+[mut] A16 启动用的还是安全常量（不读参数）                         CAUGHT by 5 checks, e.g. M02 TEC1 cool: target = cool_tgt (1.0) + TCSW=1
+[mut] A17 风扇本来就开着也记成联动开的（停止时替用户关掉）                 CAUGHT by 2 checks, e.g. M07 user's fan choice remembered (on)
+[mut] B01 满不多不少 3 秒不触发（差一拍）                        CAUGHT by 4 checks, e.g. L01 3.0 s -> estop
+[mut] B02 从未连上过也触发                                 CAUGHT by 22 checks, e.g. L01 never connected -> no estop
+[mut] B04 已在安全态照样触发                                CAUGHT by 9 checks, e.g. L01 estop already latched -> no repeat
+[mut] B05 触发后不记已触发                                 survives as expected (等价：tripped 只作诊断（R8-04 之后不参与判定）；少这一次赋值不改变任何返回/门控，下一拍 already_safe 分支也会把它置 1)
+[mut] B06 链路恢复后不重新武装                               survives as expected (等价：tripped 不参与判定；链路恢复后的重新武装由 already_safe=0 决定（L01 / B09 / B11 覆盖）)
+[mut] B07 already_safe 认任何安全态（回到修前：会自愈的安全态里断链不锁急停） CAUGHT by 7 checks, e.g. L01b [R8-04] overtemp alone is not already safe (it can be acknowledged)
+[mut] B08 already_safe 恒为 0（急停锁着时断链照样重复触发）         CAUGHT by 8 checks, e.g. L01b estop latched -> already safe (no repeat)
+[mut] B09 already_safe 恒为 1（断链永远不触发急停）             CAUGHT by 32 checks, e.g. L01b nothing latched -> not already safe
+[mut] B10 already_safe 只认超温（急停锁着时断链会再触发一次）         CAUGHT by 9 checks, e.g. L01b [R8-04] overtemp alone is not already safe (it can be acknowledged)
+[mut] B11 记了“这次断开处理过”就永不重新武装（R8-04 回退：锁存被确认掉后屏仍断着，再也不锁急停） CAUGHT by 7 checks, e.g. L01 [R8-04] the latch was cleared while the link is still lost -> trigger again
+[mut] C01 手动分支不驱动两路输出                              CAUGHT by 42 checks, e.g. M02 TEC1 cool: target = cool_tgt (1.0) + TCSW=1
+[mut] C02 进安全态不清零                                  CAUGHT by 2 checks, e.g. M08 entering SAFE clears both manual params
+[mut] C03 急停不登记清零                                  survives as expected (等价：急停后下一拍锁存块会进 enter_safe，那里同样清零（C02 把这道防线单独删掉必须被抓）)
+[mut] C04 切到自动不登记清零                                CAUGHT by 3 checks, e.g. M06 switching to auto clears both manual params
+[mut] C05 节拍顶不执行登记的清零                              CAUGHT by 3 checks, e.g. M06 switching to auto clears both manual params
+[mut] C06 写前校验对两路手动参数一律放行                          CAUGHT by 6 checks, e.g. M05 manual param rejected in auto mode
+[mut] C07 输出方向不看规则开着的那一路（屏把自动输出报成不是本页设的）           CAUGHT by 1 checks, e.g. M06 snapshot: both TECs report cool by the rule (same direction)
+[mut] C08 通道关着也报方向                                 CAUGHT by 7 checks, e.g. M01 boot: snapshot direction = pause
+[mut] C09 模式页设的 TEC2 也走自愈复原                        CAUGHT by 1 checks, e.g. M08 outputs NOT restored after self-recovery
+[mut] C10 记风扇时不取用户的选择                              CAUGHT by 1 checks, e.g. M08 fan back to user's choice (off) after leaving SAFE
+[mut] C11 水温长窗口那一行不生效（回到 30 秒就判）                   CAUGHT by 3 checks, e.g. M13 frozen water: no trip before 10 min (manual heat keeps running)
+[mut] C12 水温卡死窗口无限长（永不判）                           CAUGHT by 3 checks, e.g. L04 stuck row: precondition SAFE (STUCK, no estop)
+[mut] C13 模块离线时快照仍报上一次的输出方向（屏会把它当成当前状态）            CAUGHT by 1 checks, e.g. M16 module offline: snapshot direction is PAUSE, not the last direction
+[mut] D01 越界不拒绝（退回钳制）                              CAUGHT by 5 checks, e.g. M04 3 rejected
+[mut] D02 内核清回暂停也过校验（自动 / 安全态下清不掉）                 CAUGHT by 11 checks, e.g. M06 switching to auto clears both manual params
+[mut] D03 内核清回暂停也过钩子（2026-12-10 重锚：原锚点是旧版换行写法，WP-ZONE 之前就过期了） CAUGHT by 11 checks, e.g. M06 switching to auto clears both manual params
+[mut] D04 拒绝原因码不透传                                 CAUGHT by 4 checks, e.g. M05 manual param rejected in auto mode
+[mut] D05 上电默认不是暂停                                 CAUGHT by 13 checks, e.g. M01 boot: both manual params default to pause
+[mut] D06 手动输出参数被持久化（2026-12-10 重锚：F3 之后这一行多了 PF_WEB） CAUGHT by 1 checks, e.g. M01 TEC1: not persisted
+[mut] E01 自动模式照样受理关风扇（回到修前）                        CAUGHT by 5 checks, e.g. M07b fan off is refused while the auto output drives TEC2
+[mut] E02 不再每拍重申"自动模式有输出时风扇开"                      CAUGHT by 2 checks, e.g. M07b the next tick re-asserts the fan (auto HEAT)
+[mut] F01 急停的进入沿不清先前的手动设定（急停前风扇是关的，急停后也不开）         CAUGHT by 6 checks, e.g. M18 a fresh estop turns the fan and pumps on again
+[mut] F02 故障类安全态的进入沿不清先前的手动设定                      CAUGHT by 1 checks, e.g. M08 SAFE: the entry edge opens the fan although the user had it off
+[mut] F03 安全态的重申不看用户的手动设定（每 500ms 把风扇改回开）          CAUGHT by 4 checks, e.g. M18 the SAFE re-assert keeps the user's choices
+[mut] F04 安全态那一拍不先按安全侧开风扇                          CAUGHT by 13 checks, e.g. M08 SAFE: the entry edge opens the fan although the user had it off
+[mut] F05 解除后不带出用户在安全态里的风扇设定                       CAUGHT by 1 checks, e.g. M18 after ack: the fan stays on (the user turned it on in SAFE; before the estop it was off)
+[mut] F06 手动风扇不记"用户动过"                             CAUGHT by 4 checks, e.g. M18 the SAFE re-assert keeps the user's choices
+[mut] F07 手动风扇记错状态                                 CAUGHT by 4 checks, e.g. M18 the SAFE re-assert keeps the user's choices
+[mut] F08 进安全态的进入沿不清泵的用户记号（上一次急停里关掉的泵，下一次急停不强制开）   CAUGHT by 2 checks, e.g. M18 a fresh estop turns the fan and pumps on again
+[mut] F09 安全态里不记泵的用户设定                             CAUGHT by 4 checks, e.g. M18 the SAFE re-assert keeps the user's choices
+[mut] F10 泵"回自动"不清用户记号（安全态里回自动的泵仍然停着）              CAUGHT by 1 checks, e.g. M18 AUTO in SAFE hands pump1 back to the rule (forced on); pump2, still set to off, stays off
+[mut] F11 安全态不再拒 TEC 命令                            CAUGHT by 1 checks, e.g. M18 TEC commands are still refused in SAFE (safety red line)
+[mut] F12 安全态把风扇切换也拒了（回到修前：屏上点了没反应）                CAUGHT by 6 checks, e.g. M18 the user turns the fan off in SAFE
+[mut] F13 安全态把泵命令也拒了（回到修前）                         CAUGHT by 7 checks, e.g. M18 the user turns both pumps off in SAFE
+[mut] F14 手动入口的风扇在安全态被吞（命令入口放行了也没用）                CAUGHT by 3 checks, e.g. M18 the user turns the fan off in SAFE
+mutation_control_manual: ALL AS EXPECTED
+exit=0

@@ -124,8 +124,11 @@ MUTATIONS = [
      [("    return err ? 2 : 0;", "    return 0;"),
       ("        return clamped ? 1 : side_effects(p, 1);", "        return clamped ? 1 : 0;")]),
     # ---- param_registry.c：参数存储故障可见（X04-F-07）----
-    ("C45 落盘失败不计数", "param_registry.c",
-     [("        s_persist_fail++;", "        ;")]),
+    # 2026-12-10：落盘失败有两处计数（序列化失败 / commit 失败）。用例 E1 走的是 commit 失败那一处，
+    # 序列化失败那一处没有用例能造出来——锚点带上下文，只改有判别力的这一处。
+    ("C45 落盘失败不计数（commit 失败那一处）", "param_registry.c",
+     [("        REG_LOCK();\n        s_persist_fail++;\n        s_armed_at_ms = now_ms ? now_ms : 1u;",
+       "        REG_LOCK();\n        ;\n        s_armed_at_ms = now_ms ? now_ms : 1u;")]),
     ("C46 首次上电也报 EEPROM 报警", "param_registry.c",
      [("    return (load_not_found || deser_ok) ? 0u : 1u;", "    return 1u;")]),
     # ---- param_registry.c：反序列化校验（M10-F-04）----
@@ -149,7 +152,7 @@ MUTATIONS = [
     ("C56 镜像被拒仍算完好", "param_registry.c",
      [("    s_image_ok = (uint8_t)(cross_bad || nsk) ? 0u : 1u;", "    s_image_ok = 1;")]),
     ("C57 落盘成功后镜像不恢复为完好", "param_registry.c",
-     [("    s_image_ok = 1;                     /* 这次写进去的镜像是通过校验的值 */", "    ;")]),
+     [("        s_image_ok = 1;                 /* 这次写进去的镜像是通过校验的值 */", "        ;")]),
 ]
 
 

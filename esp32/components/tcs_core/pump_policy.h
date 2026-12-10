@@ -4,6 +4,9 @@
  * 每通道独立三态：AUTO(0) / FORCE_ON(1) / FORCE_OFF(2)。
  * 优先级：SAFE/急停 > FORCE_ON > FORCE_OFF > AUTO。
  * AUTO：TEC 开 → 泵开；TEC 关 → 继续 30s（延停）后关。
+ * 延停只从"TEC 由开变关"的那一步起算，计真实时间（强开 / 强关 / 安全态期间照走）——没有 TEC 工作过
+ * 就不延停：安全态强制开之后、或手动"开"切回"自动"，TEC 没在转、也不在延停窗内 → 立即停
+ * （用户 2026-12-10：急停恢复后泵不该自己开着，没有 TEC 在工作泵就不该开）。
  * FORCE_OFF 且对应 TEC 在运行 → warn=1（只告警，不拦 TEC——用户 2026-12-07 裁决）。
  */
 #ifndef TCS_PUMP_POLICY_H
@@ -25,8 +28,9 @@ typedef struct {
     uint8_t  mode;           /* PUMP_MODE_* */
     uint8_t  out;            /* 上一次策略输出 0/1 */
     uint8_t  warn;           /* FORCE_OFF 且 TEC 运行 */
-    uint8_t  lag_active;     /* AUTO 延停计时中 */
+    uint8_t  lag_active;     /* 延停计时中（TEC 由开变关起 30s；与模式无关，照走）*/
     uint32_t lag_since_ms;   /* 延停起点（lag_active=1 有效）*/
+    uint8_t  tec_prev;       /* 上一步收到的 tec_on：只在它 1→0 的那一步起算延停 */
 } pump_ch_t;
 
 void    pump_ch_init(pump_ch_t *p);

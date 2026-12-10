@@ -1,0 +1,43 @@
+[current] PASS=100 FAIL=0
+[mut] Z01 加减：减也当成加                                         CAUGHT by 5 checks, e.g. step: -0.1 on zone 0
+[mut] Z02 加减：不夹上端（能加过 42.0）                                CAUGHT by 4 checks, e.g. step: 42.0 + 0.1 stays 42.0, reports the endpoint
+[mut] Z03 加减：不夹下端（能减过 30.0）                                CAUGHT by 2 checks, e.g. step: 30.0 - 0.1 stays 30.0, reports the endpoint
+[mut] Z04 加减：到端点不报告（屏端会把夹住当成功）                             CAUGHT by 5 checks, e.g. step: 42.0 + 0.1 stays 42.0, reports the endpoint
+[mut] Z05 加减：分区下标不设防                                       CAUGHT by 3 checks, e.g. step: zone -1 rejected
+[mut] Z06 加减：方向不设防                                         CAUGHT by 3 checks, e.g. step: direction 2 rejected
+[mut] Z07 步长不是 0.1                                         CAUGHT by 4 checks, e.g. step: +0.1 on zone 0 only
+[mut] Z08 上电：阀不全关                                          CAUGHT by 24 checks, e.g. init: every valve closed
+[mut] Z09 回默认：顺手把阀也关了                                      CAUGHT by 1 checks, e.g. reset: valves are left alone
+[mut] Z10 阀切换：只会开不会关                                       CAUGHT by 4 checks, e.g. valve: toggling again closes it
+[mut] Z11 阀切换：泵不设防                                         CAUGHT by 2 checks, e.g. valve: pump 0 rejected
+[mut] Z12 阀切换：分区不设防                                        CAUGHT by 3 checks, e.g. valve: zone 4 rejected
+[mut] Z13 全关：没关                                            CAUGHT by 1 checks, e.g. valve: close-all
+[mut] Z14 有阀开：两路都看泵1 的那 4 位                                CAUGHT by 2 checks, e.g. any: only pump1 has an open valve
+[mut] Z15 有阀开：泵不合法也照读                                      CAUGHT by 1 checks, e.g. any: a bad pump never reads as open
+[mut] Z16 自动：太热的边界写成 ≥（刚好 +1.5 就开冷阀）                       CAUGHT by 4 checks, e.g. auto: actual == target + 1.5 does not open the cold valve
+[mut] Z17 自动：太冷的边界写成 ≤（刚好 −1.0 就开热阀）                       CAUGHT by 2 checks, e.g. auto: actual == target - 1.0 does not open the hot valve
+[mut] Z18 自动：太热时只开冷阀、不关热阀                                  CAUGHT by 4 checks, e.g. auto: a zone that turns hot closes its hot valve and opens the cold one
+[mut] Z19 自动：太冷时只开热阀、不关冷阀                                  CAUGHT by 7 checks, e.g. auto: a zone that turns cold closes its cold valve and opens the hot one
+[mut] Z20 自动：太热 / 太冷开的是同一边的阀                               CAUGHT by 17 checks, e.g. auto: actual > target + 1.5 opens the cold valve
+[mut] Z21 自动：中间带不保持（把两个阀都关掉）                               CAUGHT by 7 checks, e.g. auto: inside the band the valves hold
+[mut] Z22 自动：只判分区 0                                        CAUGHT by 13 checks, e.g. auto: actual < target - 1.0 opens the hot valve
+[mut] Z23 自动：目标不夹下限                                        CAUGHT by 2 checks, e.g. auto: a target below 30.0 is judged as 30.0
+[mut] Z24 自动：目标不夹上限                                        CAUGHT by 1 checks, e.g. auto: a target above 42.0 is judged as 42.0
+[mut] Z25 自动：返回值里冷热报反                                      CAUGHT by 12 checks, e.g. auto: actual > target + 1.5 opens the cold valve
+[mut] Z26 自动：空目标不设防                                        CAUGHT by 0 checks, e.g. ?
+[mut] Z27 热阈值不是 +1.5                                       CAUGHT by 16 checks, e.g. auto: actual > target + 1.5 opens the cold valve
+[mut] Z28 冷阈值不是 −1.0                                       CAUGHT by 10 checks, e.g. auto: actual < target - 1.0 opens the hot valve
+[mut] Z29 换算：目标直接截尾不四舍五入                                   CAUGHT by 1 checks, e.g. tenths: 36.46 rounds to 365
+[mut] Z30 换算：目标不夹下限                                        CAUGHT by 3 checks, e.g. tenths: below the range clamps to 30.0
+[mut] Z31 换算：目标不夹上限                                        CAUGHT by 1 checks, e.g. tenths: above the range clamps to 42.0
+[mut] Z32 换算：NaN 不设防                                       survives as expected (等价（平台相关）：本机 lroundf(NaN) 回 LONG_MIN，被下面的夹限压成下限，结果与设防后相同；ARM 上不保证，设防保留)
+[mut] Z33 标志：不说体温是模拟值                                      CAUGHT by 1 checks, e.g. flags: the snapshot flag says the values are simulated
+[mut] Z34 体温：十分之一度换算写错                                     CAUGHT by 1 checks, e.g. temp: tenths -> °C
+[mut] Z35 相位：冷阀开着也不进制冷（回待机，两路都不开）                          CAUGHT by 8 checks, e.g. phase: cold and hot open -> cooling, hot valves closed
+[mut] Z36 相位：制冷时不关热阀（两路又能一冷一热）                             CAUGHT by 6 checks, e.g. phase: cold and hot open -> cooling, hot valves closed
+[mut] Z37 相位：制冷时关掉的是冷阀                                     CAUGHT by 8 checks, e.g. phase: cold and hot open -> cooling, hot valves closed
+[mut] Z38 相位：热阀优先于冷阀（冷热都要时去制热）                             CAUGHT by 6 checks, e.g. phase: cold and hot open -> cooling, hot valves closed
+[mut] Z39 相位：只有热阀开着也回待机（要热的区永远等不到）                         CAUGHT by 6 checks, e.g. phase: only a hot valve open -> heating, valves untouched
+[mut] Z40 相位：空指针不设防                                        CAUGHT by 0 checks, e.g. ?
+mutation_zone_sim: ALL AS EXPECTED
+exit=0

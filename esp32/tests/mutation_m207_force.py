@@ -51,8 +51,11 @@ MUTATIONS = [
      [(_ON_CLEAR, "    ;"), (_ECHO_CLEAR, "            ;")], ""),
     ("F08 force 的“开”也走这条通道（置成保持的关断）",
      [("    if (on) return m207_tec(ch, 1);", "    if (0) return m207_tec(ch, 1);")], ""),
+    # 2026-12-10：同一句在 TC1 / TC2 两条超温路径里各有一处（顺序相反）。用例 F7 走的是 TC1 那一条，
+    # 锚点带上下一行，只改有判别力的这一处；TC2 那一条目前没有用例（见结果文档的挂账）。
     ("F09 N-01 超温路径的服务层关断不走安全关断通道",
-     [("                (void)m207_tec_force(1, 0);", "                m207_lane_set(1, 0);")], ""),
+     [("                (void)m207_tec_force(1, 0);\n                (void)m207_tec_force(2, 0);",
+       "                m207_lane_set(1, 0);\n                (void)m207_tec_force(2, 0);")], ""),
     ("F10 复联时保持的关断被排进普通队列（不再先于队列帧）",
      [("            s_lane[ch].pending = 1;\n            s_lane[ch].on = 0u;\n            M207_Q_UNLOCK();",
        "            s_lane[ch].hold = 0;\n            M207_Q_UNLOCK();")], ""),

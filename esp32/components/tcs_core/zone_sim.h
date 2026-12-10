@@ -7,7 +7,9 @@
  *   某区 实际 > 目标 + 1.5°C → 该区冷阀开、热阀关；
  *   某区 实际 < 目标 − 1.0°C → 该区热阀开、冷阀关；
  *   中间保持（两个阀都不动）。
- * 有区要冷 → 冷源那一路 TEC 制冷 + 泵开；有区要热 → 热源那一路 TEC 制热 + 泵开（接线在 control.c）。
+ * 规则摆完阀后再过一道"两路同向"（zone_sim_phase，用户 2026-12-10："自动模式两个 TEC 只能一起加热或制冷，
+ * 不能一正一反"）：冷阀有开着的 → 制冷相位（热阀全关），否则热阀有开着的 → 制热相位，都没有 → 待机。
+ * 制冷相位两路 TEC 都制冷 15.0、制热相位两路都制热 45.0；两路永不一冷一热（接线在 control.c）。
  *
  * 模拟体温只放内存：上电一律 36.5°C，范围 30.0..42.0，步长 0.1°C。阀也只放内存：上电全关。
  * 阀是模拟的开关，没有实物；它只会经"泵自动 = TEC 在转 或 该路有阀开"让泵真的转。
@@ -40,6 +42,10 @@ extern "C" {
 #define ZONE_COLD_DT      10      /* 实际 < 目标 − 1.0°C → 热阀开、冷阀关 */
 #define ZONE_PUMP_COLD    1       /* 冷源那一路：泵1 / TEC1（阀字节 bit0-3）*/
 #define ZONE_PUMP_HOT     2       /* 热源那一路：泵2 / TEC2（阀字节 bit4-7）*/
+/* 自动模式的相位（两路 TEC 同向）：与 zone_sim_auto 返回值的位同值，便于对照 */
+#define ZONE_PHASE_IDLE   0u      /* 没有阀开着：两路 TEC 都关 */
+#define ZONE_PHASE_COOL   1u      /* 制冷相位：只有冷阀可能开着，两路 TEC 都制冷 */
+#define ZONE_PHASE_HEAT   2u      /* 制热相位：只有热阀可能开着，两路 TEC 都制热 */
 
 typedef struct {
     uint16_t t[ZONE_N];        /* 分区 0..3 的模拟体温，十分之一度，恒在 ZONE_T_MIN..ZONE_T_MAX */
@@ -153,6 +159,23 @@ static inline uint8_t zone_sim_auto(zone_sim_t *z, const int16_t target[ZONE_N])
     if (tcs_valve_any(v, ZONE_PUMP_COLD)) want |= 1u;
     if (tcs_valve_any(v, ZONE_PUMP_HOT))  want |= 2u;
     return want;
+}
+
+/* 两路 TEC 同向（用户 2026-12-10："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）。
+ * 在 zone_sim_auto 之后调，按摆完的阀定这一拍的相位，并把阀收成同一个方向：
+ *   冷阀有开着的 → 热阀全关，回 ZONE_PHASE_COOL；
+ *   否则热阀有开着的 → 回 ZONE_PHASE_HEAT（这时冷阀一定都关着）；
+ *   都没有 → ZONE_PHASE_IDLE（阀不动）。
+ * 冷热都要时制冷优先：过热比过冷危险，要热的区等冷阀都关了再轮到。只碰 z->valve。z 为空回待机。*/
+static inline uint8_t zone_sim_phase(zone_sim_t *z)
+{
+    if (!z) return ZONE_PHASE_IDLE;
+    if (tcs_valve_any(z->valve, ZONE_PUMP_COLD)) {
+        z->valve = (uint8_t)(z->valve & 0x0Fu);   /* 制冷相位：热阀（bit4-7）全关 */
+        return ZONE_PHASE_COOL;
+    }
+    if (tcs_valve_any(z->valve, ZONE_PUMP_HOT)) return ZONE_PHASE_HEAT;
+    return ZONE_PHASE_IDLE;
 }
 
 /* 参数表里的目标温度（°C）→ 十分之一度并夹到范围内（四舍五入；NaN 当 0，夹成下限）*/

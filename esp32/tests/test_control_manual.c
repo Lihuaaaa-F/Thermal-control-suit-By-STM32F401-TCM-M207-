@@ -260,14 +260,14 @@ int main(void)
           "M06 manual applied state cleared");
     CHECK(bc_has(PARAM_ID_TEC1_MANUAL) && bc_has(PARAM_ID_TEC2_MANUAL),
           "M06 clearing is broadcast to the screen (0x11 mirror follows)");
-    /* 自动规则接管：分区 1 要冷 → 冷源那一路（TEC1）制冷；热源那一路（TEC2）保持暂停 */
+    /* 自动规则接管：分区 1 要冷 → 制冷相位，两路 TEC 一起制冷（2026-12-10 晚：两路同向） */
     g_tcs.body_sensor_ok = 1;
     control_test_zone_set(0, 381u);           /* 分区 1 实际 38.1 > 目标 36.5 + 1.5 → 冷阀开（旧用例是体温 38.0）*/
     tick(); tick();
     CHECK(control_state() == CTRL_COOL, "M06 auto rule takes over (zone 1 too hot -> COOL)");
     CHECK(has_temp(1, TEC_COOL_TARGET_C) && has_sw(1, 1), "M06 the rule drives TEC1 cool");
-    CHECK(control_tec_dir(1) == TEC_DIR_COOL && control_tec_dir(2) == TEC_DIR_PAUSE,
-          "M06 snapshot: TEC1 cool by the rule, TEC2 pause");
+    CHECK(control_tec_dir(1) == TEC_DIR_COOL && control_tec_dir(2) == TEC_DIR_COOL,
+          "M06 snapshot: both TECs report cool by the rule (same direction)");
 
     /* ====== M07 风扇联动与恢复 ====== */
     enter_manual();

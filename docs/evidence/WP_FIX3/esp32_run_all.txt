@@ -1,0 +1,299 @@
+test_m207_proto: PASS=66 FAIL=0
+[m207proto] PASS
+fuzz_m207: fed=46935 parsed=430 (seed 0x5EED2026) - no crash, invariants hold
+[fuzz_esp32] PASS
+test_m207_golden: corpus=16 fail=0
+===================
+test_m207_golden: PASS
+[m207golden] PASS
+test_tmp117_pure: PASS=15 FAIL=0
+[tmp117pure] PASS
+test_fan_pure: PASS=142 FAIL=0
+[fanpure] PASS
+test_pump: PASS=38 FAIL=0
+[pumppure] PASS
+test_zone_sim: PASS=100 FAIL=0
+[zonepure] PASS
+test_tmp117_core: PASS=68 FAIL=0
+[tmp117core] PASS
+test_tmp117_core: PASS=73 FAIL=0
+[tmp117sim] PASS
+test_tcs_proto: PASS=100 FAIL=0
+[tcsproto] PASS
+   R7-02c 急停后 0~3000ms 掉电重启 31 次：带回自动模式 0 次，确认后 TEC 被开 0 次
+test_control: PASS=537 FAIL=0
+[control] PASS
+   L04 急停  ：屏断链 5s 末 estop 判定 0 次，tripped=1，锁存=0x08，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 超温  ：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x09，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 模块失联：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x0C，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 体温失联：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x0A，状态=3，TEC1/TEC2 命令=0/0，模式=0
+   L04 读数卡死：屏断链 5s 末 estop 判定 1 次，tripped=1，锁存=0x18，状态=3，TEC1/TEC2 命令=0/0，模式=0
+test_control_manual: PASS=286 FAIL=0
+[ctlmanual] PASS
+  golden tx: corpus=97 firmware=97 missing=0 extra=0
+test_m207_core: PASS=96 FAIL=0
+[m207core] PASS
+m207gate: PASS=47 FAIL=0
+[m207gate] PASS
+test_m207_queue: PASS=53 FAIL=0
+[m207queue] PASS
+test_m207_link: PASS=19 FAIL=0
+[m207link] PASS
+test_m207_lb: PASS=54 FAIL=0
+[m207lb] PASS
+test_m207_status: PASS=40 FAIL=0
+[m207status] PASS
+test_m207_elec: PASS=99 FAIL=0
+[m207elec] PASS
+test_m207_force: PASS=74 FAIL=0
+[m207force] PASS
+test_m207_sim: PASS=14 FAIL=0
+[m207sim] PASS
+   R7-02c 急停后 0~3000ms 掉电重启 31 次：带回自动模式 0 次，确认后 TEC 被开 0 次
+test_control: PASS=544 FAIL=0
+[ctlstat] PASS
+[LPBK] 开机自环自测在主机上的结果：
+[I] tcs_link: [LPBK] frame loopback PASS (controller decoded 1 frame, screen dropped own echo)
+[I] tcs_link: [LPBK] dup dedup PASS (dup=1)
+[I] tcs_link: [LPBK] bad-crc drop PASS
+[I] tcs_link: [LPBK] ARQ retransmit PASS (4 copies rx by screen: 1 delivered + 3 dedup'd)
+[I] tcs_link: [LPBK] RESULT pass=4 fail=0 PASS
+  [B] 屏 0x12 紧跟本端 0x11 之后到达：rx_f+1 echo+0 权威写入回调+1
+  [A1] 立即回送：echo+1 权威写入回调+0
+  [A2] 发出 252 ms 后同一帧再次回送：echo+2 dup+0 权威写入回调+0
+  [A3] 回声第一次到就晚了 251 ms：echo+3 权威写入回调+0
+  [A4] 回声 Len 被改（多 1 字节，CRC 正确），发出 1 ms 后到：echo+4 权威写入回调+0
+  [D] 本端 6 种帧的回送：echo+6 rx_f+0 dup+0 alive=0
+  [E] ACK 回声（晚到 80ms）之后 800ms：出站帧累计发出 3 次，echo+1
+  [E] 对端 ACK 到达 700ms 后：出站帧累计发出 3 次
+  [F] 屏方向的 0x11（tc1_set=5.0）：权威写入回调+0 wdir+1 rx_f+0
+  [G] ACK 确认了本端不会发的 0x12：wdir+1 echo+0 rx_f+0
+  [H] 屏的 0x10/0x14/0x15：rx_f+3 命令回调+1 alive=1 注册表条目=1
+  [I] 本端累计发出 31 帧，其中不带方向位 / 方向表不允许本端发的：0
+  [L] 回环 20s（t=32606，TX 7967 字节）：本端发出 146 帧（20=98 21=0 11=25 22=7 13=16 90=0），echo+146 rx_f+0 dup+0 retry+12 权威写入回调+0 arq_ok=0
+  [M] ARQ 判死之后对端 STATUS 到达：arq_ok=1 alive=1
+  [N] 版本不符：verg=1 peer_ver=5 hint=0x0080 tc1_act=25.5 alive=1
+  [N] 版本恢复：verg=1 peer_ver=4 hint=0x0000 tc1_act=26.0 alarms=0x0000
+test_link_dir: PASS=89 FAIL=0
+[linkdir] PASS
+test_link_peer: PASS=22 FAIL=0
+[linkpeer] PASS
+test_comm_burst: PASS=7 FAIL=0
+[commburst] PASS
+test_tcs_core: PASS=102 FAIL=0
+[tcscore] PASS
+test_ota_pure: PASS=29 FAIL=0
+[otapure] PASS
+      J3 最坏 st 实测 585 字节
+test_web_status: PASS=300 FAIL=0
+[webstatus] PASS
+test_web_hardening: PASS=35 FAIL=0
+[webhard] PASS
+[gate] M12-F-13 boot loopback test: no write frames on the wire; no uninitialized buffer in logs
+  ok   found lb_run_suite and m207_lb_boottest
+  ok   the write-to-read-only-param test frame (TC1:TCACTTEMP=25.5) is gone from m207_service.c
+  ok   no TCACTTEMP=<number> write frame in the boot-test section
+  ok   the jumper probe frame is a query (TC1:TCACTTEMP?)
+  ok   lb_run_suite sets line[0]=NUL before reading the echo (got==0 never prints stack garbage)
+  ok   wire frames come from the core table and are judged by m207_lb_echo_ok
+  ok   the echo check does not depend on numeric parsing
+[gate] M12-F-14 unexpected counter: accessor exists; console perf line prints the number
+  ok   core provides m207_stats_unexpected()
+  ok   declared in m207_service.h
+  ok   console perf line calls m207_stats_unexpected()
+  ok   console perf line format has unexpected=%u
+  ok   console perf line format no longer carries the literal rx?unexpected
+  ok   console perf printf: 15 conversion specs vs 15 args (must match)
+  ok   [M207P] periodic line has unexpected=%u
+  ok   [M207P] ESP_LOGI: 18 conversion specs vs 18 args (must match)
+[gate] X03-F-11 perf prints per-task stack high-water marks (DIAG/SIM only)
+  ok   perf calls uxTaskGetStackHighWaterMark()
+  ok   perf resolves task handles by name (no cross-component handle tables to keep in sync)
+  ok   perf covers tcs_snap
+  ok   perf covers tcs_link
+  ok   perf covers ctrl_svc
+  ok   perf covers m207_svc
+  ok   perf covers tcs_ws
+  ok   the hwm print sits inside #if CONFIG_TCS_DIAG || CONFIG_TCS_SIM (delivery build has no such line)
+[gate] M12-F-16 m207_service_start: no ESP_ERROR_CHECK; every step checked; cleanup on failure
+  ok   found m207_service_start
+  ok   m207_service_start has no ESP_ERROR_CHECK (a peripheral fault must not abort)
+  ok   uart_driver_install return value is checked
+  ok   uart_param_config return value is checked
+  ok   uart_set_pin return value is checked
+  ok   a failure after the driver is installed uninstalls it (UART2 is not left occupied)
+  ok   s_started is set only after the service task exists
+  ok   start failure returns -1 (the caller can see it)
+[gate] M13-F-09 fan pin comments agree with the code: fan = GPIO42, 48/38 are the RGB clear pins only
+  ok   FAN_GPIO is 42
+  ok   fan_service.h header comment names GPIO42 as the fan pin
+  ok   fan_service.h has no comment calling GPIO48 the fan pin
+  ok   fan_service.c has no comment calling GPIO48 the fan pin
+  ok   48 / 38 are still cleared at boot (on-board WS2812 on v1.0 / v1.1 boards)
+  ok   LEDC channel is bound to FAN_GPIO, not a literal pin number
+[gate] M12-F-12 protocol copies are byte-identical: project_tcs m207.[ch] pure region == esp32 m207_proto.[ch]
+  ok   pure-logic regions found on both sides (.c)
+  ok   .c pure region is byte-identical (H743 4924 chars vs ESP32 4924 chars)
+  ok   declaration regions found on both sides (.h)
+  ok   .h declaration region is byte-identical (H743 2271 chars vs ESP32 2271 chars)
+  ok   shared function m207_lineasm_reset is inside the compared region
+  ok   shared function m207_lineasm_feed is inside the compared region
+  ok   shared function m207_parse_line is inside the compared region
+  ok   shared function m207_mod_name is inside the compared region
+  ok   shared function m207_map_format is inside the compared region
+[gate] M08-F-11 gedge: the polling loop yields every round; ms is capped at 2000
+  ok   cmd_gedge found in tcs_console.c
+  ok   ms is capped at 2000 (the old 5000 outlived the 3 s task watchdog)
+  ok   cmd_gedge yields (vTaskDelay / vTaskDelayUntil / taskYIELD) somewhere in the function
+  ok   the polling while-loop body is found
+  ok   the polling loop body yields on every round (otherwise the same-core idle task starves)
+  ok   the loop is bounded by esp_timer, not by a bare counter
+===================
+test_m207_gates: PASS
+[m1gates] PASS (屏链路断开 3 秒 = 急停的接线：控制节拍 → 纯判定 → 急停路径；对端帧时刻在方向闸门之后；协议 ver3：主控快照带输出方向、电学量与 TEC 开关的命令 / 回显 / 是否可信，屏端落镜像并对未知的一路画未知)
+[gate] X03-F-12 OTA copy: one instance at a time; copy buffer on the heap; busy -> 409
+  ok   app_ota_trigger takes the gate first and reports ESP_ERR_INVALID_STATE when busy
+  ok   app_ota_trigger returns esp_err_t (it used to return void)
+  ok   the gate is an atomic_bool compare-and-swap (main/ota_pure.c)
+  ok   ota_copy_task has no static shared buffer
+  ok   copy buffer comes from the heap and is freed
+  ok   every exit that does not restart releases the gate (leave: label)
+  ok   single exit point for all non-restart paths
+  ok   POST /api/ota answers 409 when another OTA is in progress
+  ok   POST /api/ota no longer claims started:true unconditionally
+  ok   WS {"t":"ota"} answers server_busy when another OTA is in progress
+[gate] M08-F-12 OTA image length: segment chain followed with bounds checks; no out-of-bounds header indexing
+  ok   main.c no longer reads one 256-byte header buffer
+  ok   main.c takes the length from ota_image_len (main/ota_pure.c)
+  ok   segment header and segment data are bounds-checked before every read
+  ok   checksum block / SHA-256 fit is checked; hash presence taken from header byte 23
+[gate] M08-F-13 every restart path (reset / OTA copy / OTA rollback) persists params first
+  ok   cmd_reset persists params (once) before esp_restart, and restarts even if it fails
+  ok   ota_copy_task persists params (once) before esp_restart, and restarts even if it fails
+  ok   app_ota_trigger rollback persists params (once) before esp_restart, and restarts even if it fails
+[gate] M14-F-13 POST /api/ota: m taken with httpd_query_key_value and matched exactly; otherwise 400
+  ok   no strstr(q, "m=1")
+  ok   m is taken by key and judged by web_ota_mode_value
+  ok   missing or malformed m -> 400
+[gate] i3 WS {"t":"ota","m":�}: m judged by web_ota_mode_json (exact 0 / 1); otherwise err bad_m
+  ok   ws ota takes m through web_ota_mode_json
+  ok   no cJSON valueint on the ws ota path (it truncated 1.5 to 1 = rollback)
+  ok   malformed m -> err code bad_m (neither mode triggers)
+  ok   the ws path uses the json variant, not the query-string one
+[gate] R7-07 OTA / rollback: both TEC commands must be off before the trigger
+  ok   /api/ota checks web_ota_outputs_stopped(control_tec_cmd(1), control_tec_cmd(2)) before app_ota_trigger
+  ok   /api/ota answers 409 with reason=outputs_on (not started, no restart)
+  ok   the WS ota frame checks web_ota_outputs_stopped(...) before app_ota_trigger
+  ok   the WS ota frame answers code=outputs_on
+[gate] M14-F-11 WS control frames: httpd answers PING/CLOSE itself (route flag), app handler never sees them
+  ok   the /ws route is a websocket route
+  ok   /ws leaves control frames to httpd (PING -> PONG, CLOSE -> CLOSE); if set back to true nothing answers PING (the app does not implement it)
+  ok   /ws registers clients in ws_post_handshake_cb (without it: 101 but no data, 2026-11-24)
+  ok   the app handler does not build its own PONG/CLOSE frames (would duplicate httpd's answer)
+  ok   on-device selftest checks PING -> PONG with the same payload (webtest)
+[gate] M14-F-12 WS client table: table full -> server_busy + close; capacities agree with httpd and lwip
+  ok   ws_register answers server_busy and closes the session when the table is full
+  ok   WS_MAX_CLIENTS and WS_HTTPD_MAX_SOCKETS are declared in websocket.h
+  ok   WS_MAX_CLIENTS (4) + 2 slots for plain HTTP <= WS_HTTPD_MAX_SOCKETS (7)
+  ok   WS_HTTPD_MAX_SOCKETS (7) + 3 httpd-internal sockets <= CONFIG_LWIP_MAX_SOCKETS (10)
+  ok   both capacity rules are compile-time assertions in websocket.c
+  ok   web_start sets max_open_sockets explicitly to the asserted value
+[gate] M10-F-06 AP password never reaches the serial log; the canon says it is not a secret and NVS is unencrypted
+  ok   softap.c logs the AP-up line
+  ok   softap.c has no pass=%s log
+  ok   the AP-up log line prints pass=***
+  ok   no log call in softap.c passes the password variable as an argument
+  ok   canon spec found (docs: xianxing guigeshuomingshu, highest version)
+  ok   canon: the AP password is not a secret; NVS is not encrypted
+  ok   canon: production encryption is listed as a follow-up item that needs the production line
+[gate] R9-01/R9-04 alarm ack from the web is refused while the screen link is down (code=link_down)
+  ok   handle_cmd found in websocket.c
+  ok   handle_cmd sends a link_down refusal
+  ok   the refusal is placed before control_apply_cmd_src (nothing is cleared, nothing is persisted)
+  ok   the refusal only covers TCS_CMD_ALARM_ACK
+  ok   the refusal uses the same 3 s link-loss threshold as the estop guard
+  ok   websocket.c includes link_loss_guard.h (single source for the threshold)
+  ok   the refusal message says the estop can only be confirmed on the screen
+[gate] web cmd whitelist: 1..10 plus pump tri-state 12..17 plus zone 20..36; 11 / 18 / 19 stay out
+  ok   handle_cmd found in websocket.c
+  ok   handle_cmd admits exactly 1..10, 12..17 and 20..36; 11 / 18 / 19 fall through every range
+  ok   no json_int_range admits 11 (screen-only overtemp stop) or 18/19 (fan switches, undecided)
+  ok   the bad_cmd message states all three admitted ranges (1..10\u300112..17 \u6216 20..36)
+  ok   pump log branch is keyed on the protocol constants, not bare literals
+  ok   the zone-reset log branch is keyed on the protocol constant
+  ok   accepted commands (incl. pumps) leave a web_cmd event log entry
+  ok   handle_cmd still runs to its own push_ack / log line (braces balance after the last edit)
+  ok   index.html data-c commands stay within 1..10 + 12..17 + 20..36 (no 11, no 18/19)
+[gate] WP-ZONE: zone panel wired, names follow the TEC direction, state 4 has a label
+  ok   gather() takes zone temps / valves / flags from control_zone_view (the same snapshot the screen gets)
+  ok   index.html carries no old tank/pump names (WP-ZONE rename)
+  ok   app.js carries no old tank/pump names (WP-ZONE rename)
+  ok   websocket.c carries no old tank/pump names (WP-ZONE rename)
+  ok   web_status.c carries no old tank/pump names (WP-ZONE rename)
+  ok   index.html has id="zones" (zone panel / dynamic names)
+  ok   index.html has id="btn-zone-reset" data-c="36" (zone panel / dynamic names)
+  ok   index.html has data-c="12" (zone panel / dynamic names)
+  ok   index.html has data-c="17" (zone panel / dynamic names)
+  ok   index.html has id="name-tc1" (zone panel / dynamic names)
+  ok   index.html has id="name-tc2" (zone panel / dynamic names)
+  ok   index.html has id="name-pump1" (zone panel / dynamic names)
+  ok   index.html has id="name-pump2" (zone panel / dynamic names)
+  ok   app.js builds and renders the zone panel; tank names follow tec_dir
+  ok   zone names and target parameter ids match param_registry.c (0x0B..0x0E)
+  ok   the device page has a label for state 4 (cooling + heating at the same time)
+  ok   the web remembers the last real direction and boots left-cold / right-hot (same rule as web_tank_prefix)
+  ok   web_tank_prefix uses the same rule (only real directions update; default left-cold / right-hot)
+===================
+test_web_gates: PASS
+[m207host] PASS
+test_m207_fw_adv: 96 frames through the firmware, 69 checks
+===================
+test_m207_fw_adv: PASS
+layout: nvs@0x9000/24K, otadata@0xF000/8K, ota_0@0x20000/3072K, ota_1@0x320000/3072K, coredump@0x620000/256K
+check_layout: PASS
+version: protocol/tcs_version.h = 1.5.0 (fw_ver BCD 0x010500)
+version NOTE: README.md 里的版本串与头文件不同（定下最终版本号后统一）: v1.1.0, v1.1.0.md, v1.2.0
+version NOTE: docs/现行规格说明书_v1.2.md 里的版本串与头文件不同（定下最终版本号后统一）: v1.1.0, v1.2.0
+version_check: PASS
+test_link_contract (X01-F-05)
+  ok   TCS_MAX_TXQ = 16 (expect 16)
+  ok   MAX_TXQ = 16 follows TCS_MAX_TXQ = 16
+  ok   MAX_TXQ = 16 (expect 16)
+  ok   MAX_TXQ = 16 >= COMM_MAX_PENDING(8) + 8
+  ok   tx_queue = 16 frames (expect 16)
+test_link_contract: PASS=5 FAIL=0
+[linkcontract] PASS
+test_snap_time (M11-F-13 / M08-F-07)
+[1] 修复前后对照
+      ms @2^31us: new=2147483 old=4292819813
+  ok   修复前的 ms 在 2^31 处跳到约 4.29e9（红）
+  ok   修复后的 ms @2^31us = 2147483（2147483，连续）
+  ok   跨 2^31 前后 ms 连续（差 1ms）
+  ok   修复前的 int32 差为负（红）：-2147479648
+  ok   修复后的间隔 = 2147487648 us（2^31+4000）
+[2] ms 字段：49.7 天回绕正常，35.8 分钟 / 71.6 分钟不跳变
+  ok   ms(0) = 0
+  ok   ms(199999us) = 199（截断）
+  ok   ms(2148s) = 2148000
+      ms @2^32us: new=4294967 old=0
+  ok   修复前的 ms 在 71.6 分钟处跳回 0（红）
+  ok   修复后的 ms @2^32us = 4294967（4294967，连续）
+  ok   跨 71.6 分钟前后 ms 连续（差 1000ms）
+  ok   ms @49.7 天回绕到 0（32 位字段本身的回绕）
+  ok   ms(50 days) 与模 2^32 的结果一致
+[3] 间隔计算（无符号语义）
+  ok   普通间隔 = 3500
+  ok   now < t0 时按模 2^32 解释（4294963796）
+  ok   跨 2^32 微秒的间隔 = 500 us
+[4] 节拍迟到（M08-F-07）
+  ok   准时醒来 late = 0ms
+  ok   晚 3 个 tick = 30 ms（30）
+  ok   晚一个完整周期 = 200ms
+  ok   跨 uint32 tick 回绕 = 50 ms（50）
+  ok   极大差值钳到 UINT32_MAX
+test_snap_time: PASS=21 FAIL=0
+[snaptime] PASS
+test_link_ack: PASS=20 FAIL=0
+[linkack] PASS
+esp32-tests: ALL GREEN
+exit=0

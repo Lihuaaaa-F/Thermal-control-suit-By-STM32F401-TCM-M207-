@@ -30,6 +30,8 @@ static ui_link_view_t s_lv;
 /* WP-ZONE（2026-12-09）：水箱名字的记忆（bit0 = TEC1 叫热水箱，bit1 = TEC2）。
  * 上电还没出现过方向：左卡冷水箱、右卡热水箱；之后由 ui_tank_remember 按两路的冷 / 热方向改写。 */
 static uint8_t s_tank_hot = UI_TANK_BOOT_HOT;
+/* 自动模式的相位记忆（两路 TEC 同向）：哪一路在制冷两块都叫冷水箱、哪一路在制热都叫热水箱；见 ui_model.h */
+static uint8_t s_tank_auto_hot = UI_TANK_AUTO_HOT;
 #if TCS_PROFILE >= 1
 volatile uint32_t g_ui_inj_on;              /* 台架 / 仿真档：冻结输入（说明见 tui.h）*/
 /* 主机按字段偏移写这一份。故意不用 const：冻结分支真的读它，链接器才不会把它当无引用数据回收掉
@@ -537,13 +539,15 @@ static void input_refresh(void)
         s_in.heat_tgt = param_get(PARAM_ID_HEAT_TGT);
     }
     s_lv = ui_link_view(&s_in);
-    /* 水箱名字：记忆每拍跟着真实方向走（ui_tank_remember；自动模式里规则开着的那一路也是真实方向）；
-     * 显示用 ui_tank_hot_show——自动模式固定左冷右热（规则定的），手动模式用记忆 */
+    /* 水箱名字：两份记忆各记各的——手动用的那份每拍更新，跟着各自的真实方向走（ui_tank_remember）；自动模式
+     * 用的那份只在自动模式里记相位（ui_tank_auto_remember：两路 TEC 同向），手动时怎么用都不带偏它。
+     * 显示用 ui_tank_hot_show：自动模式 = 相位，手动 = 记忆 */
     {
         ui_mode_state_t ms;
         ui_mode_state(&s_in, &s_lv, &ms);
         s_tank_hot = ui_tank_remember(s_tank_hot, ms.dir[0], ms.dir[1]);
-        s_in.tank_hot = ui_tank_hot_show(s_tank_hot, s_in.mode != 0u);
+        s_tank_auto_hot = ui_tank_auto_tick(s_tank_auto_hot, s_in.mode != 0u, ms.dir[0], ms.dir[1]);
+        s_in.tank_hot = ui_tank_hot_show(s_tank_hot, s_in.mode != 0u, s_tank_auto_hot);
     }
 }
 

@@ -1,0 +1,13 @@
+[current] PASS=74 FAIL=0
+[mut] F01 force 离线不记保持位（拔线后的安全关断又丢了）                       CAUGHT by 4 checks, e.g. F3 the held shutdown goes out first, before the queue is released, even though the command says on
+[mut] F02 force 离线时把槽置成待发（发进没人听的线路，发完即清）                   CAUGHT by 1 checks, e.g. F3 nothing is sent while the module is away: the request is only held
+[mut] F03 复联不看保持位                                          CAUGHT by 4 checks, e.g. F3 the held shutdown goes out first, before the queue is released, even though the command says on
+[mut] F04 复联读回显不读命令意图（晚到的 TCSW=1 应答让关断漏发）                  CAUGHT by 5 checks, e.g. F2 command OFF + late ON echo: the shutdown is still resent first
+[mut] F05 读回到关不解除保持                                        survives as expected (等价：解除保持另有一道——该通道更新的“开”（m207_tec 的 on 分支）同样解除；两道一起删见 F07)
+[mut] F06 更新的“开”不解除保持（复联会把用户刚开的通道关掉）                       CAUGHT by 2 checks, e.g. F5 a stale held shutdown does not turn off a channel the user just turned on (read-back only)
+[mut] F07 两道解除都删掉（保持位一旦置上永不清）                              CAUGHT by 2 checks, e.g. F5 a stale held shutdown does not turn off a channel the user just turned on (read-back only)
+[mut] F08 force 的“开”也走这条通道（置成保持的关断）                        CAUGHT by 2 checks, e.g. F4 'on' still goes out through the queue
+[mut] F09 N-01 超温路径的服务层关断不走安全关断通道                          CAUGHT by 2 checks, e.g. F7 the service-layer shutdown is resent first on reconnect
+[mut] F10 复联时保持的关断被排进普通队列（不再先于队列帧）                         CAUGHT by 11 checks, e.g. F1 the very first frame after reconnect is the TC1 shutdown
+mutation_m207_force: ALL AS EXPECTED
+exit=0

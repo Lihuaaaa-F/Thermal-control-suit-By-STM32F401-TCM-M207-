@@ -1,10 +1,13 @@
 /**
  * control.c — 联动控制状态机实现（任务书 §3.6）
  *
- * 自动模式迁移表（WP-ZONE，2026-12-10，老师新要求起）：
- *   每 500ms：四个分区的模拟体温 对 各自目标（参数 0x0B..0x0E）→ 冷热阀（zone_sim.h 的纯逻辑）
- *   有区要冷 → 冷源那一路（TEC1）设 15.0 + TCSW=1 + 泵1；有区要热 → 热源那一路（TEC2）设 45.0 + TCSW=1 + 泵2
- *   两路各自独立，可以同时开：IDLE / COOL / HEAT / COOL_AND_HEAT；都不要 → 两路关
+ * 自动模式迁移表（WP-ZONE，2026-12-10，老师新要求；当晚按用户"两个 TEC 只能一起加热或制冷，
+ * 不能一正一反"改成两路同向）：
+ *   每 500ms：四个分区的模拟体温 对 各自目标（参数 0x0B..0x0E）→ 冷热阀（zone_sim.h 的纯逻辑）→ 相位
+ *   冷阀有开着的 → 制冷相位：TEC1、TEC2 都设 15.0 + TCSW=1（两泵随 TEC 开），热阀全关
+ *   没有冷阀、热阀有开着的 → 制热相位：两路都设 45.0 + TCSW=1；都没有 → 两路关
+ *   冷热都要时制冷优先（要热的区等冷阀都关了再轮到）；两路永不一冷一热：IDLE / COOL / HEAT
+ *   制冷 ↔ 制热换向：两路先关、再按新方向开（auto_stop_both）
  *   风扇全自动：有自动输出就开，都没有就关（自动模式下没有风扇键，网页的切换被拒）
  *   泵自动 = 该路 TEC 在转 或 该路至少一个阀开着（手动页点开阀，泵也会转）
  *   任意 : 传感器丢失 / M207 失联 → SAFE（TCSW=0 + 风扇开 + 两泵强制开 + ALM）；阀保持原状
@@ -105,6 +108,8 @@ static zone_sim_t s_zone;
  * 只有控制任务（auto_release / auto_channel）改。*/
 static uint8_t s_auto_on[2];
 static uint8_t s_auto_engaged;       /* 1 = 已经做过"进自动模式的第一拍"（两路全关、交给规则）*/
+/* 自动模式当前的相位（ZONE_PHASE_*）：0 待机 / 1 两路都在制冷 / 2 两路都在制热。只有控制任务改。*/
+static uint8_t s_auto_phase;
 
 /* ====== 2026-12-10（用户要求：手动模式下所有情况都能手动控制风扇与泵）======
  * 急停 / 故障进安全态的那一拍，风扇和两泵仍按安全侧先开（带走余热）；之后用户在屏上点一下，
@@ -513,15 +518,14 @@ static void pump_tick(uint32_t now)
     }
 }
 
-/* 安全态 / 急停强制两泵运行：同时把策略 out 置 1，退出安全态后自动模式才能
- * 从"泵仍在转"起算延停（否则会立即停）。幂等：锁存期间每 500ms 重申时会再进来。*/
+/* 安全态 / 急停强制两泵运行。延停不在这里动：它由 pump_ch_step 按"TEC 由开变关"的那一步起算、
+ * 安全态期间照走（2026-12-10，用户：急停恢复后泵不该自己开着）——TEC 本来就没在转，解除后两泵立即停；
+ * 急停切断了正在跑的 TEC，解除后只补完剩余的延停。幂等：锁存期间每 500ms 重申时会再进来。*/
 static void pumps_force_on(void)
 {
     for (int i = 0; i < 2; i++) {
         if (s_pump_user[i]) continue;             /* 2026-12-10：用户在安全态里动过这一路，以用户为准 */
         s_pump[i].out = 1;
-        s_pump[i].lag_active = 0;
-        s_pump[i].lag_since_ms = 0;
         out_pump_ch((uint8_t)(i + 1), 1);
     }
 }
@@ -1065,7 +1069,7 @@ static uint8_t commissioned(void)
 
 /* 自动模式的状态机，按 CTRL_EVAL_MS 节拍（任务本身的节拍见 control_service.c，比这密）。
  * control_poll 每拍调用；leave_safe 退出当拍也调一次，输出不必等到下一个评估周期。
- * 判据（WP-ZONE，2026-12-10）：分区模拟体温对分区目标 → 冷热阀 → 冷源 / 热源两路各自的开与关，
+ * 判据（WP-ZONE，2026-12-10）：分区模拟体温对分区目标 → 冷热阀 → 相位（两路 TEC 同向）→ 两路的开与关，
  * 细则见文件头和 zone_sim.h。*/
 static uint8_t tec_is_on(uint8_t i)
 {
@@ -1074,10 +1078,9 @@ static uint8_t tec_is_on(uint8_t i)
 
 static ctrl_state_t auto_state_of(void)
 {
-    if (s_auto_on[0] && s_auto_on[1]) return CTRL_COOL_AND_HEAT;
-    if (s_auto_on[0]) return CTRL_COOL;
-    if (s_auto_on[1]) return CTRL_HEAT;
-    return CTRL_IDLE;
+    /* 两路同向（2026-12-10）：规则开着的那几路一定是同一个相位——都在制冷 → COOL，都在制热 → HEAT */
+    if (!s_auto_on[0] && !s_auto_on[1]) return CTRL_IDLE;
+    return (s_auto_phase == ZONE_PHASE_HEAT) ? CTRL_HEAT : CTRL_COOL;
 }
 
 /* 两路 TEC 里"开着"的都关、自动输出的记账清零、风扇关。三种场合：
@@ -1094,14 +1097,29 @@ static void auto_release(void)
         s_auto_on[i] = 0;
         if (tec_is_on((uint8_t)i)) out_tec_sw((uint8_t)(i + 1u), 0);
     }
+    s_auto_phase = ZONE_PHASE_IDLE;
     if (g_tcs.fan_on) out_fan(0);
     s_last_eval = s_poll_now_ms - CTRL_EVAL_MS;      /* 当拍就评估，不用再等半个周期 */
 }
 
-/* 一路的开与关。要开而没开 → 先设目标、后开：目标没被模块受理就不开（离线 / 忙时下一次评估重试）。
+/* 两路都关、自动输出的记账清零。相位换向（制冷 ↔ 制热）时用：先都关掉，下面再按新方向、新目标开——
+ * 不带着输出换向。风扇与评估节拍不动（风扇在 auto_evaluate 里本来就跟着输出走）。*/
+static void auto_stop_both(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        s_auto_on[i] = 0;
+        if (tec_is_on((uint8_t)i)) out_tec_sw((uint8_t)(i + 1u), 0);
+    }
+}
+
+/* 一路的开。要开而没开 → 先设目标、后开：目标没被模块受理就不开（离线 / 忙时下一次评估重试）。
  * 原先只保证入队顺序，(void) 丢掉返回值——目标没写进去，TCSW=1 照样发出，模块带着上一次的方向通电。
- * 不要了 → 关。已下发"开"、通道却被别处关了（安全态、模块复联重同步、网页旧命令）→ 如实记回"没开"，
- * 下一拍按"要开而没开"重新开（阀还开着，规则要它开）。*/
+ * 已下发"开"、通道却被别处关了（安全态、模块复联重同步、网页旧命令）→ 如实记回"没开"，
+ * 下一拍按"要开而没开"重新开（阀还开着，规则要它开）。
+ * 关不在这里（2026-12-10 两路同向起）：规则不要了 = 相位回待机，换向 = 相位变了——两种都在
+ * auto_evaluate 里由 auto_stop_both() 把两路一起关掉、记账清零，所以走到这里时 need = 0 的两路一定
+ * 已经是关着的（"规则开着"只在非零相位下出现）。*/
 static void auto_channel(uint8_t i, uint8_t need, float target_c)
 {
     uint8_t ch = (uint8_t)(i + 1u);
@@ -1111,16 +1129,14 @@ static void auto_channel(uint8_t i, uint8_t need, float target_c)
             out_tec_sw(ch, 1);
             s_auto_on[i] = 1;
         }
-    } else if (!need && s_auto_on[i]) {
-        out_tec_sw(ch, 0);
-        s_auto_on[i] = 0;
     }
 }
 
 static void auto_evaluate(uint32_t now_ms)
 {
     int16_t tgt[ZONE_N];
-    uint8_t want, fan;
+    uint8_t phase, fan, need;
+    float target;
     int i;
 
     if (!s_auto_engaged) {                  /* 进自动模式（含从安全态回到自动）的第一拍 */
@@ -1132,15 +1148,24 @@ static void auto_evaluate(uint32_t now_ms)
     s_last_eval += CTRL_EVAL_MS;
     if (now_ms - s_last_eval >= CTRL_EVAL_MS) s_last_eval = now_ms;   /* 长时间停摆后重新对齐 */
 
-    /* ① 分区规则 → 阀。目标每拍从参数表现取（调参页 / 网页改了，下一次评估就生效）*/
+    /* ① 分区规则 → 阀 → 相位。目标每拍从参数表现取（调参页 / 网页改了，下一次评估就生效）*/
     for (i = 0; i < ZONE_N; i++) tgt[i] = zone_target_tenths(param_get(PARAM_ID_ZONE_TGT(i)));
     ZONE_LOCK();
-    want = zone_sim_auto(&s_zone, tgt);
+    (void)zone_sim_auto(&s_zone, tgt);
+    phase = zone_sim_phase(&s_zone);
     ZONE_UNLOCK();
 
-    /* ② 冷源 / 热源两路各自的开与关（固定左冷右热：TEC1 制冷 15.0、TEC2 制热 45.0）*/
-    auto_channel(0, (uint8_t)(want & 1u), TEC_COOL_TARGET_C);
-    auto_channel(1, (uint8_t)((want >> 1) & 1u), TEC_HEAT_TARGET_C);
+    /* ② 两路 TEC 同向（用户 2026-12-10："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：
+     *    同一个相位、同一个目标——制冷相位两路都 15.0，制热相位两路都 45.0，待机两路都关。
+     *    制冷 ↔ 制热换向：两路先关、再按新方向开（auto_stop_both）。*/
+    if (phase != s_auto_phase) {
+        if (s_auto_phase != ZONE_PHASE_IDLE) auto_stop_both();
+        s_auto_phase = phase;
+    }
+    need = (uint8_t)(phase != ZONE_PHASE_IDLE);
+    target = (phase == ZONE_PHASE_HEAT) ? TEC_HEAT_TARGET_C : TEC_COOL_TARGET_C;
+    auto_channel(0, need, target);
+    auto_channel(1, need, target);
 
     /* ③ 风扇全自动：只在要变的时候下发，不每拍重发（每拍的重申在 control_poll）*/
     fan = (uint8_t)((s_auto_on[0] || s_auto_on[1]) ? 1u : 0u);
@@ -1498,11 +1523,10 @@ uint8_t control_tec_dir(uint8_t ch)
      * tec_known 位把这一路画成"未知"。M16；变异 C13。*/
     if (!(tec_known_now() & (uint8_t)(1u << (ch - 1u)))) return TEC_DIR_PAUSE;
     if (!on) return TEC_DIR_PAUSE;
-    /* WP-ZONE：自动模式两路都归分区规则——冷源那一路（TEC1）由规则开着 → 制冷；热源那一路（TEC2）
-     * 由规则开着 → 制热（固定左冷右热）。不是规则开的（网页 / 台架的旧命令）照旧报下面的 EXT。*/
+    /* WP-ZONE + 两路同向（2026-12-10）：自动模式规则开着的那一路，方向 = 当前相位（两路一起制冷或
+     * 一起制热）。不是规则开的（网页 / 台架的旧命令）照旧报下面的 EXT。*/
     if (g_tcs.mode != 0u) {
-        if (ch == 1u && s_auto_on[0]) return TEC_DIR_COOL;
-        if (ch == 2u && s_auto_on[1]) return TEC_DIR_HEAT;
+        if (s_auto_on[ch - 1u]) return (s_auto_phase == ZONE_PHASE_HEAT) ? TEC_DIR_HEAT : TEC_DIR_COOL;
     }
     d = control_manual_dir(ch);
     return (uint8_t)(d ? d : TEC_DIR_EXT);

@@ -3,7 +3,8 @@
  *
  * 覆盖：上电值与范围、加减 0.1 与端点夹住、回默认、阀切换与非法参数、全关、"该路有阀开"、
  * 自动规则（> 目标 + 1.5 开冷阀关热阀；< 目标 − 1.0 开热阀关冷阀；中间保持；四个分区各管各的；
- * 目标夹范围）、目标换算成十分之一度、标志字节。
+ * 目标夹范围）、目标换算成十分之一度、标志字节；
+ * 两路 TEC 同向（2026-12-10 晚，用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：zone_sim_phase。
  * 构建注册见 tests/run_m207_tests.sh（zonepure）。判别性：tests/mutation_zone_sim.py 把每条规则
  * 逐个改坏，本文件必须变红。
  */
@@ -25,6 +26,13 @@ static void set_all(zone_sim_t *z, int t)
 {
     int i;
     for (i = 0; i < ZONE_N; i++) z->t[i] = (uint16_t)t;
+}
+
+/* 主控每拍的顺序：先按规则摆阀，再收成同一个相位 */
+static uint8_t auto_ph(zone_sim_t *z, const int16_t *tgt)
+{
+    (void)zone_sim_auto(z, tgt);
+    return zone_sim_phase(z);
 }
 
 int main(void)
@@ -185,6 +193,52 @@ int main(void)
     keep = z;
     CHECK(zone_sim_auto(&z, NULL) == 0 && memcmp(&keep, &z, sizeof z) == 0, "auto: no targets -> nothing happens");
     CHECK(zone_sim_auto(NULL, tgt) == 0, "auto: NULL state -> nothing happens");
+
+    /* ====== 两路 TEC 同向（用户 2026-12-10）：zone_sim_phase 把摆完的阀收成同一个方向 ====== */
+    CHECK(ZONE_PHASE_IDLE == 0u && ZONE_PHASE_COOL == 1u && ZONE_PHASE_HEAT == 2u,
+          "phase: codes match the want bits of zone_sim_auto");
+    zone_sim_init(&z);
+    CHECK(zone_sim_phase(&z) == ZONE_PHASE_IDLE && z.valve == 0, "phase: nothing open -> idle");
+    z.valve = 0x10;                                     /* 只有热阀开着 */
+    CHECK(zone_sim_phase(&z) == ZONE_PHASE_HEAT && z.valve == 0x10, "phase: only a hot valve open -> heating, valves untouched");
+    z.valve = 0x21;                                     /* 冷热阀都开着（规则摆完、还没收）*/
+    CHECK(zone_sim_phase(&z) == ZONE_PHASE_COOL && z.valve == 0x01, "phase: cold and hot open -> cooling, hot valves closed");
+    z.valve = 0x02;
+    CHECK(zone_sim_phase(&z) == ZONE_PHASE_COOL && z.valve == 0x02, "phase: a cold valve open -> cooling");
+    z.valve = 0x80;
+    CHECK(zone_sim_phase(&z) == ZONE_PHASE_HEAT && z.valve == 0x80, "phase: a hot valve open -> heating");
+    z.valve = 0;
+    CHECK(zone_sim_phase(&z) == ZONE_PHASE_IDLE && z.valve == 0, "phase: back to idle");
+    CHECK(zone_sim_phase(NULL) == ZONE_PHASE_IDLE, "phase: NULL state -> idle");
+
+    /* 规则 + 相位连起来跑（目标 36.5；上面夹范围的用例改过 tgt，这里重摆）*/
+    for (i = 0; i < ZONE_N; i++) tgt[i] = 365;
+    zone_sim_init(&z);
+    set_all(&z, 365);
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_IDLE && z.valve == 0, "phase: all zones at target -> idle");
+    z.t[0] = 381;                                       /* 分区 0 太热 */
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_COOL && z.valve == 0x01, "phase: a zone too hot -> cooling, its cold valve open");
+    z.t[1] = 354;                                       /* 分区 1 太冷：与分区 0 的冷需求同时存在 */
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_COOL && z.valve == 0x01,
+          "phase: cold and heat wanted together -> cooling wins, the hot valve is NOT opened");
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_COOL && z.valve == 0x01,
+          "phase: the cold zone keeps asking every cycle and is still held off");
+    z.t[0] = 354;                                       /* 分区 0 也掉到太冷：它的冷阀关、热阀开 → 没有冷阀了 */
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_HEAT && z.valve == 0x30, "phase: no cold valve left -> heating, both hot valves open");
+    z.t[0] = 365; z.t[1] = 365;                         /* 都回中间带：热阀保持 → 仍是制热相位 */
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_HEAT && z.valve == 0x30, "phase: valves held inside the band keep the phase");
+    z.t[0] = 381;                                       /* 分区 0 又太热：冷阀开 → 切回制冷，热阀全关 */
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_COOL && z.valve == 0x01,
+          "phase: a zone turning hot switches back to cooling and closes every hot valve");
+    z.t[0] = 300;                                       /* 分区 0 掉到太冷：冷阀全关 → 轮到制热 */
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_HEAT && z.valve == 0x10, "phase: once no cold valve is left the cold zones get their heat");
+    /* 手动点开的热阀在中间带被规则保持 → 没有冷阀时就是制热相位；一有冷阀就被收掉 */
+    zone_sim_init(&z);
+    set_all(&z, 365);
+    z.valve = 0x10;
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_HEAT && z.valve == 0x10, "phase: a hot valve held open by hand means heating");
+    z.t[3] = 381;
+    CHECK(auto_ph(&z, tgt) == ZONE_PHASE_COOL && z.valve == 0x08, "phase: one zone turning hot closes the hand-opened hot valve");
 
     /* ====== 目标 °C → 十分之一度 ====== */
     CHECK(zone_target_tenths(36.5f) == 365, "tenths: 36.5 -> 365");

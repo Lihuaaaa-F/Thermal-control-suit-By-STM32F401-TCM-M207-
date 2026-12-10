@@ -329,22 +329,30 @@ ui_mode_cmd_result_t  ui_pump_cmd_poll(ui_pump_cmd_t *c, const ui_in_t *in, uint
  * 开机还没出现过方向时左卡冷水箱、右卡热水箱。泵随水箱叫冷水泵 / 热水泵。
  * hot 的 bit0 = TEC1（下标 0）叫热水箱，bit1 = TEC2（下标 1）。画在 tui_p0 / tui_p2 / tui_p4_mode。 */
 #define UI_TANK_BOOT_HOT  0x02u
-/* 自动模式下的名字：冷源 / 热源两路固定左冷右热（主控的分区规则就是 TEC1 制冷、TEC2 制热，见 control_tec_dir）。
- * 2026-12-10：手动时反着用过（TEC1 制热）再切自动，名字原先停在"热水箱 / 冷水箱"，要与固定左冷右热的
- * 设定温度对不上；现在进了自动模式直接按规则叫。记忆本身照旧跟着真实方向走（自动模式里规则开着的那一路
- * 也是真实方向），回到手动仍按记忆显示（ui_tank_remember）。网页 app.js 的 namesForMode 是同一条规则。*/
+/* 自动模式待机时的名字：两路的角色——冷源那一路（TEC1）冷水箱、热源那一路（TEC2）热水箱。
+ * 2026-12-10 晚（用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：自动模式两路同向，
+ * 所以两块水箱的名字是同一个相位——都在制冷 → 都叫冷水箱；都在制热 → 都叫热水箱；都没开（待机）→
+ * 停在最后一个相位，还没出现过相位就是这份（左冷右热）。相位记忆与手动记忆（ui_tank_remember）各记各的：
+ * 手动时反着用过再切自动，不会被手动那次带偏；设定温度跟着显示的名字走（ui_tank_target），永远对得上。
+ * 网页 app.js 的 namesForMode / tankTarget 是同一条规则。*/
 #define UI_TANK_AUTO_HOT  0x02u
 /* 喂进这一拍两路的方向（ui_mode_state_t.dir，主控在线且可信时才是冷 / 热），返回更新后的记忆 */
 uint8_t     ui_tank_remember(uint8_t hot, ui_tec_dir_t dir1, ui_tec_dir_t dir2);
-/* 这一刻该显示的名字：自动模式 = UI_TANK_AUTO_HOT，手动模式 = 记忆（hot）。tui.c 每拍先 remember、再问它 */
-uint8_t     ui_tank_hot_show(uint8_t hot, uint8_t auto_mode);
+/* 自动模式的相位记忆：哪一路在制冷 → 0x00（两块都叫冷水箱）；哪一路在制热 → 0x03；其余不动 */
+uint8_t     ui_tank_auto_remember(uint8_t auto_hot, ui_tec_dir_t dir1, ui_tec_dir_t dir2);
+/* tui.c 每拍调这一个：自动模式才记相位，手动模式原样返回（手动时反着用过再切自动，名字不被带偏） */
+uint8_t     ui_tank_auto_tick(uint8_t auto_hot, uint8_t auto_mode, ui_tec_dir_t dir1, ui_tec_dir_t dir2);
+/* 这一刻该显示的名字：自动模式 = 相位记忆（auto_hot），手动模式 = 记忆（hot）。
+ * tui.c 每拍先 remember / auto_tick、再问它 */
+uint8_t     ui_tank_hot_show(uint8_t hot, uint8_t auto_mode, uint8_t auto_hot);
 const char *ui_tank_name(uint8_t hot, int ch);       /* "冷水箱" / "热水箱" */
 const char *ui_pump_name(uint8_t hot, int ch);       /* "冷水泵" / "热水泵" */
 
 /* 主页每张水箱卡的"设定"（2026-12-10，用户要求"调参数应该直接改变 M207 对应的参数"）：
- * 这一层水箱当前的目标温度——主控写进 M207 设定温度的那个值。
- *   自动模式：冷源那一路（TEC1）= UI_TGT_AUTO_COOL、热源那一路（TEC2）= UI_TGT_AUTO_HEAT（主控的安全常量）；
- *   手动模式：按水箱身份取参数——叫热水箱取 heat_tgt、叫冷水箱取 cool_tgt（in->cool_tgt / heat_tgt）。
+ * 这一层水箱当前的目标温度——主控写进 M207 设定温度的那个值。按这一块**显示的名字**取：
+ *   叫热水箱 / 冷水箱（in->tank_hot，自动模式 = 相位、手动模式 = 记忆，见 ui_tank_hot_show）；
+ *   自动模式的值 = UI_TGT_AUTO_HEAT / UI_TGT_AUTO_COOL（主控的安全常量，两路同向、同一个目标）；
+ *   手动模式的值 = 参数——叫热水箱取 heat_tgt、叫冷水箱取 cool_tgt（in->cool_tgt / heat_tgt）。
  * 原先这里显示的是参数 0x01 / 0x02（tc1_set / tc2_set，默认 25.0），没有任何控制路径读它们，
  * 调参页也不再编辑它们——显示它们就是显示一个不生效的数。ch = 0 / 1。*/
 #define UI_TGT_AUTO_COOL  15.0f     /* = 主控 control.h 的 TEC_COOL_TARGET_C（屏端 control.h 同值）*/

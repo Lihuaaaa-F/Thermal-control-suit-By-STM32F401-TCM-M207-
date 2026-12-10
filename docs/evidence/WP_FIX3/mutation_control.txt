@@ -1,0 +1,507 @@
+[current] PASS=537 FAIL=0
+[old impl] rc=1 PASS=294 FAIL=243 (W2- fails: 20)
+    red: zone 0 too hot -> COOL
+    red: cool target 15.0 on BOTH TECs (常量；两路同向)
+    red: both TECs switched on in the same step (never one cooling while the other heats)
+    red: no valve open -> exit COOL
+    red: both TEC off on exit
+    red: fan off on exit
+    red: actual == target + 1.5: the open valve holds
+    red: heat target 45.0 on BOTH TECs (常量)
+    red: HEAT: both sources on, same direction
+    red: cooling -> heating: both TECs are switched off first, then on (4 TEC writes)
+    red: no valve open -> exit HEAT
+    red: manual fan-off honoured in SAFE
+    red: SAFE re-assert keeps the user's fan-off
+    red: fan toggle works in SAFE (back on)
+    red: comm fault auto-recovers (no ack)
+    red: valid body sample -> HEAT
+    red: sensor open cleared+ack -> SAFE left at once (auto resumes HEAT)
+    red: W2-1 fan restored to pre-fault state
+    red: W2-3 TEC2 restored after body-sensor-only fault
+    red: W2-4 fan restored after module fault
+    red: W2-5 precondition: COOL fan on
+    red: W2-6 SAFE exited and COOL resumed
+    red: W2-6 fan and TEC1 on again (the zone rule's doing)
+    red: W2-7 SAFE re-assert every 500ms (2 in 1000ms)
+    red: W2-8 ack path restores the fan
+    red: W2-9 fan restored, TEC2 stays off
+    red: W2-11 fan back to pre-estop (manual) state
+    red: W2-12 auto evaluation runs on the very tick SAFE is left
+    red: W2-14 precondition: COOL fan on
+    red: W2-15 resumes COOL on the very tick SAFE is left
+    red: W2-20 auto mode: TEC2 restored, fan decided by state machine (off in band)
+    red: W2-22 screen mode switch is tagged screen
+    red: W2-22 old entry point is tagged console
+    red: W2-22 estop's forced-manual carries the estop's own source (was console)
+    red: W2-23 param_set(mode=1) refused while estop latched
+    red: W2-23 cmd 5 refused while estop latched
+    red: W2-23 auto refused while overtemp latched
+    red: N1 ack clears ALM_ESTOP without body probe (unarmed)
+    red: N1 ack clears the safety latch
+    red: N1 ack -> IDLE
+    red: N1 after release: fan back to pre-estop state (off)
+    red: N3 unarmed: M207 back + ack -> released
+    red: N4 unarmed: cooled + ack -> IDLE
+    red: N4 both cleared
+    red: K1 precondition: HEAT, TEC2 on
+    red: K1 outputs follow the zone rule (heating phase: both TECs on), not the body reading
+    red: K10 [WP-ZONE] a moving body reading does not keep the output on: the valves decide
+    red: K6 frozen water + TC1 on for 600 s -> SAFE
+    red: K6 ALM_SENSOR_OPEN raised (water channel)
+    red: K6 TC1 off
+    red: K17 precondition: COOL with water frozen at 30.0
+    red: K17 frozen water: no trip before 600 s
+    red: K17 frozen water while cooling for 600 s -> SAFE even though the body reading is live
+    red: K17 water channel blamed, not body
+    red: K9c prefrozen water trips exactly when the 30 s window expires (300 polls after the turn-on stamp)
+    red: K24b precondition: COOL with the water frozen
+    red: K24b frozen water: no trip before 600 s
+    red: K24b water frozen for its full 10-minute window -> STUCK
+    red: K24b the water reading is blamed, the body is not
+    red: K24b both TEC off
+    red: K24b ack cannot release while the water is still frozen (no output resumes)
+    red: K24b ALM_SENSOR_OPEN survives the ack (the only visible reason for this SAFE)
+    red: K24b the water moving again -> self-heals out of SAFE and COOL resumes
+    red: K24b exit exactly 2000 ms after the first live poll
+    red: K28 precondition: STUCK latched
+    red: K13 precondition: STUCK latched
+    red: K16 a STUCK bit found in storage is dropped at boot
+    red: K22 TC2 water over 48 latches OVERTEMP
+    red: K22 ALM_OVERTEMP raised
+    red: K22 both TEC off and SAFE (the same shape as a TC1 overtemp)
+    red: K22 both 'off' went out through the safety channel
+    red: K22 ack cannot clear while the TC2 water is still over 48
+    red: K22 still SAFE while the TC2 water is over 48
+    red: K23 frozen TC2 water + TC2 on for 600 s -> SAFE
+    red: K23 the water channel is blamed (ALM_SENSOR_OPEN), not the body
+    red: K23 both TEC off
+    red: K23 ack cannot clear while the TC2 reading is still frozen
+    red: K25 prefrozen TC2 water trips exactly when the 30 s window expires
+    red: K25 ALM_SENSOR_OPEN visible before ack (TC2 is the only blamed channel)
+    red: K25 ack cannot clear the latch while the TC2 reading is still frozen
+    red: K25 [R8-01] ALM_SENSOR_OPEN survives the ack (the only visible reason for this SAFE)
+    red: P9-1 SAFE turns both TEC off through the force channel, not the queue
+    red: P9-2 SAFE re-assert uses the force channel every 500ms (2 x 2 channels in 1 s)
+    red: P9-2 re-assert never touches the normal queue
+    red: P9-4 cmd 11 stops both TEC through the force channel
+    red: P9-5 precondition: HEAT
+    red: P9-5 the state machine's 'on' never uses the force channel
+    red: P9-6 'off' reaches the actuator channel within 3 s even with the link down
+    red: P9-6 the shutdown keeps going through the force channel every 500ms while the link is down
+    red: P9-6 while the module is offline the TEC state is UNKNOWN, not 'off'
+    red: P9-6 link back -> TEC state known again
+    red: P9-6 after reconnect the off is still pushed every 500ms
+    red: K18 command intent and module echo are two different quantities
+    red: K18 a late 'off' echo cannot hide a frozen water reading while TC1 is commanded on (600 s)
+    red: K19 a command does not forge the echo: the module has not answered yet
+    red: K19 the echo follows the module's read-back
+    red: K19 'told to turn off' is not 'it is off': act still says on until the module answers
+    red: K19 the echo field is independent of the shared g_tcs.tecN_on
+    red: K22 with the injection off a frozen water reading trips after the 10-minute window
+    red: Z1 overtemp: both 'off' went out through the safety channel
+    red: Z2 precondition: auto COOL with TC1 on
+    red: P0 order: estop queues both TCSW=0 before persisting the latch
+    red: P0 order: overtemp queues both TCSW=0 before persisting the latch
+    red: lanes busy: latch persist deferred until the safe-off frames are handed off
+    red: lanes busy: still deferred inside the 500ms window
+    red: P0 auto: state machine writes cool target 15
+    red: P0 auto: tc1_set write rejected while the FSM owns the target
+    red: P0 auto: rejected write has no registry/value side effect and no M207 target write
+    red: P0 auto: tc2_set write rejected as well
+    red: P0 auto: same-value redo rejected (redo path also writes TCADJTEMP)
+    red: P1 auto: next tick opens both once the targets are accepted
+    red: P1 manual: next tick opens once the target is accepted
+    red: P1 fan-link precondition: linkage turned the fan on
+    red: P1 fan-link: the user may turn the fan off while manual TEC runs
+    red: P1 fan-link: stays off on the next poll (not forced back on)
+    red: P0 manual: tc1_set rejected while the channel is driven by TEC1_MANUAL
+    red: R7-02a the estop path persists mode=manual at once (no debounce tick in between)
+    red: R7-02b boot with an estop latch forces manual mode (mode, latch, state)
+    red: R7-02b the forced manual mode is persisted right at boot
+    red: R7-02b after the ack: no output at all (the user never re-selected auto)
+    red: R7-02c a reboot 0~3 s after the estop always comes back manual + estop + SAFE
+    red: pump: boot default = both off, both AUTO, no warning
+    red: pump setup: auto COOL turns TEC1 on
+    red: both pumps are switched on by the same step that switches the two TECs on (same direction)
+    red: exactly one pump write per pump
+    red: pump1 keeps running right after TEC1 switches off
+    red: pump1 still running 29.0 s into the lag
+    red: pump1 still running at 29.5 s (lag not complete)
+    red: pump setup: COOL again, pump1 on
+    red: cmd 14 (pump1 force off) accepted
+    red: force off stops pump1 but leaves TEC1 running (user ruling)
+    red: force off while TEC1 runs raises the pump1 warning
+    red: cmd 12 (pump1 auto) accepted
+    red: auto resumes pump1 and clears the warning
+    red: cmd 13 (pump1 force on) accepted
+    red: force on runs pump1 with TEC1 off, no warning
+    red: manual TEC2 on switches pump2 on in the same call
+    red: manual TEC2 off: pump2 keeps running (lag)
+    red: cmd 17 (pump2 force off) accepted
+    red: cmd 15 / 16 (pump2 auto / on) accepted
+    red: pump setup: both pumps back in AUTO before the estop (so that 'stops after the lag' is meaningful)
+    red: estop forces both pumps on
+    red: pumps stay forced while SAFE is latched (untouched)
+    red: SAFE accepts the pump1 command (user's choice)
+    red: SAFE accepts the manual pump2 call
+    red: SAFE accepts pump1 back on
+    red: SAFE: only the pump the user turned on runs
+    red: pump2 back to AUTO in SAFE
+    red: SAFE: AUTO hands the pump back to the rule (forced on)
+    red: pump1 back to AUTO in SAFE (end of the user-override part)
+    red: SAFE: both pumps forced on again, both settings AUTO
+    red: (setup) TEC1 running, pump1 on
+    red: estop cuts TEC1; pump1 is forced on
+    red: still forced on 10 s into SAFE
+    red: ack 10 s after the cut: pump1 keeps running (the run-on is not over)
+    red: 25 s after the cut: still inside the 30 s run-on
+    red: (setup) TEC1 running again
+    red: still latched, pump1 still forced on
+    red: pump1 force on with no TEC working
+    red: the user's force on runs pump1
+    red: pump1 back to auto
+    red: sensor-loss SAFE also forces both pumps on
+    red: UC7: the user turns the fan off while latched
+    red: UC7: re-assert keeps it off
+    red: UC2p: the user switches pump1 off in the first SAFE
+    red: UC2p: a later fault-SAFE forces pump1 on again (the user's earlier choice is forgotten)
+    red: UC5 setup: estop, both pumps forced on
+    red: UC5: the user switches both pumps off
+    red: UC8 setup: estop, pump1 forced on
+    red: UC8: pump1 off for 1 s (console-style TTL)
+    red: UC8: within the TTL pump1 is off
+    red: UC8: TTL over: mode back to AUTO
+    red: UC8: TTL over: pump1 is forced on again (handed back to the rule)
+    red: UC8: stays forced on
+    red: pump1 force on with a 1 s TTL
+    red: within the TTL: pump1 forced on
+    red: TTL over: mode back to AUTO
+    red: pump2 force on requested while the driver fails
+    red: write failure: state says OFF, the request is kept, the driver was called
+    red: write failure: retried on the next tick
+    red: driver back: pump2 switches on
+    red: boot with a stored estop latch: first tick forces fan and both pumps on
+    red: ZA-1 a zone too hot and another too cold -> cooling wins (never COOL_AND_HEAT)
+    red: ZA-1 TEC1 + TEC2 + fan on, both cooling
+    red: ZA-1 both TECs get the SAME target (15.0): one direction for both
+    red: ZA-1 both pumps follow their own TEC
+    red: ZA-1 the view carries the valves (the cold zone's hot valve is NOT opened), the simulated temps and the flag
+    red: ZA-1 once no cold valve is left both TECs heat
+    red: ZA-1 cooling -> heating: both switched off first, then both get 45.0
+    red: ZA-1 now both cold zones' hot valves are open, no cold valve
+    red: ZA-1 only cooling left: both TECs cooling
+    red: ZA-1 only heating left: both TECs heating
+    red: ZA-1 (heating after cooling) both TECs were switched off before the new direction
+    red: ZA-2 the new target is used on the very next evaluation
+    red: ZA-2 the cold valve of zone 0 is the one that opened
+    red: ZA-3 auto COOL: the fan toggle is refused and the fan stays on
+    red: ZA-3 no auto output -> fan off
+    red: ZA-3 auto IDLE: the fan toggle is refused and the fan stays off
+    red: ZA-3 a fan switched off elsewhere is turned back on within one poll
+    red: ZA-3 leaving auto leaves the valves alone
+    red: ZA-3b precondition: auto COOL, fan on
+    red: ZA-4 precondition: manual heat on TEC1, fan on
+    red: ZA-4 the rule now owns TEC1 (cooling)
+    red: ZA-4 the cool target is written to both TECs before they are switched on again (same direction)
+    red: ZA-5 manual mode: valves toggle
+    red: ZA-5 pump1 zone0 (bit0) + pump2 zone3 (bit7) open
+    red: ZA-5 an open valve runs its pump although no TEC is on
+    red: ZA-5 valve toggles are refused while the estop is latched (-2 -> BUSY)
+    red: ZA-5 zone +- and reset are accepted even while the estop is latched
+    red: ZA-5 released: valve toggles accepted again
+    red: ZA-5 only the newly toggled valve is open
+    red: ZA-5 a comm-type SAFE leaves the valves as they were
+    red: ZA-5 a valve toggle is accepted in a comm-type SAFE
+    red: ZA-6 pump2 zone0 valve opened
+    red: ZA-6 the open valve alone switches pump2 on
+    red: ZA-6 pump2 forced off
+    red: ZA-6 forcing the pump off while a valve is open raises the pump2 warning
+    red: ZA-6 back to auto: pump2 on, warning gone
+    red: ZA-6 valve closed again
+    red: ZA-6 valve closed: pump2 keeps running through the lag
+    red: ZA-7 cmd 24: zone 1 +0.1
+    red: ZA-7 only zone 1 changed
+    red: ZA-7 cmd 20 twice
+    red: ZA-7 zone 1 is 36.4
+    red: ZA-7 zone 4: 36.5 -> 42.0 takes 55 steps
+    red: ZA-7 at 42.0 the + key reports CLAMP (1)
+    red: ZA-7 zone 4 stops at 42.0
+    red: ZA-7 42.0 -> 30.0 takes 120 steps, then CLAMP
+    red: ZA-7 cmd 36: back to defaults
+    red: ZA-7 all zones back to 36.5
+    red: ZA-7 in auto mode the valves belong to the rule: toggle refused (-2)
+    red: ZA-7 manual: cmd 28 / 32 toggle pump1 / pump2 zone 0
+    red: ZA-7 cmd 28 -> bit0, cmd 32 -> bit4
+    red: ZA-7 manual: cmd 31 / 35
+    red: ZA-7 cmd 31 -> bit3, cmd 35 -> bit7
+    red: ZA-7 toggling again closes them
+    red: ZA-7 zone 1: 16 steps up to 38.1
+    red: ZA-7 the + key drives the rule: zone 1 is now too hot
+    red: ZA-7 its own cold valve (zone 1 = bit0) is the one that opened
+    red: ZA-8 rule-driven channels report the phase (cooling wins when both are wanted)
+    red: ZA-8 heating phase: both report heat
+    red: ZA-8 a channel opened by a legacy command still reports EXT
+    red: ZA-9 evaluated on the 500ms tick
+[pre-zone impl] rc=1 PASS=395 FAIL=142 (ZA-/K1 /K2  fails: 65)
+    red: zone 0 too hot -> COOL
+    red: cool target 15.0 on BOTH TECs (常量；两路同向)
+    red: both TECs switched on in the same step (never one cooling while the other heats)
+    red: no valve open -> exit COOL
+    red: both TEC off on exit
+    red: fan off on exit
+    red: actual == target + 1.5: the open valve holds
+    red: heat target 45.0 on BOTH TECs (常量)
+    red: HEAT: both sources on, same direction
+    red: cooling -> heating: both TECs are switched off first, then on (4 TEC writes)
+    red: no valve open -> exit HEAT
+    red: manual fan-off honoured in SAFE
+    red: SAFE re-assert keeps the user's fan-off
+    red: fan toggle works in SAFE (back on)
+    red: recovered+ack -> IDLE
+    red: comm fault auto-recovers (no ack)
+    red: recovered -> auto exit
+    red: valid body sample -> HEAT
+    red: W2-5 precondition: COOL fan on
+    red: W2-6 SAFE exited and COOL resumed
+    red: W2-6 fan and TEC1 on again (the zone rule's doing)
+    red: W2-12 auto evaluation runs on the very tick SAFE is left
+    red: W2-14 precondition: COOL fan on
+    red: W2-15 resumes COOL on the very tick SAFE is left
+    red: K1 precondition: HEAT, TEC2 on
+    red: K1 frozen body at the old 30 s mark: still HEAT
+    red: K1 [WP-ZONE] a frozen body reading no longer trips the stuck check (60 s of HEAT)
+    red: K1 [WP-ZONE] no stuck alarm from the body reading
+    red: K1 outputs follow the zone rule (heating phase: both TECs on), not the body reading
+    red: K2 [WP-ZONE] unarmed: frozen body, no SAFE at the old 30 s mark
+    red: K2 unarmed: no ALM_BODY_SENSOR
+    red: K10 [WP-ZONE] a moving body reading does not keep the output on: the valves decide
+    red: K3 live water readings: no trip after 60 s of HEAT
+    red: K17 precondition: COOL with water frozen at 30.0
+    red: K17 frozen water: no trip before 600 s
+    red: K17 frozen water while cooling for 600 s -> SAFE even though the body reading is live
+    red: K17 water channel blamed, not body
+    red: K9 [WP-ZONE] a body reading frozen shortly before TEC turn-on is not a stuck trip
+    red: K9b [WP-ZONE] a long-frozen body reading never trips (the body criterion is retired)
+    red: K24b precondition: COOL with the water frozen
+    red: K24b frozen water: no trip before 600 s
+    red: K24b the water reading is blamed, the body is not
+    red: K24b the water moving again -> self-heals out of SAFE and COOL resumes
+    red: K24b exit exactly 2000 ms after the first live poll
+    red: P9-5 precondition: HEAT
+    red: P9-5 the state machine's 'on' never uses the force channel
+    red: Z2 precondition: auto COOL with TC1 on
+    red: P0 auto: state machine writes cool target 15
+    red: P1 auto: next tick opens both once the targets are accepted
+    red: P1 fan-link: the user may turn the fan off while manual TEC runs
+    red: P1 fan-link: stays off on the next poll (not forced back on)
+    red: pump setup: auto COOL turns TEC1 on
+    red: both pumps are switched on by the same step that switches the two TECs on (same direction)
+    red: exactly one pump write per pump
+    red: pump1 keeps running right after TEC1 switches off
+    red: pump1 still running 29.0 s into the lag
+    red: pump1 still running at 29.5 s (lag not complete)
+    red: pump1 stops once the 30 s lag is over
+    red: pump setup: COOL again, pump1 on
+    red: force off stops pump1 but leaves TEC1 running (user ruling)
+    red: force off while TEC1 runs raises the pump1 warning
+    red: auto resumes pump1 and clears the warning
+    red: SAFE accepts the pump1 command (user's choice)
+    red: SAFE accepts the manual pump2 call
+    red: SAFE: pumps the user switched off stay off
+    red: SAFE re-assert keeps the user's pump setting
+    red: SAFE accepts pump1 back on
+    red: SAFE: only the pump the user turned on runs
+    red: pump2 back to AUTO in SAFE
+    red: pump1 back to AUTO in SAFE (end of the user-override part)
+    red: (setup) TEC1 running, pump1 on
+    red: 25 s after the cut: still inside the 30 s run-on
+    red: (setup) TEC1 running again
+    red: UC7: the user turns the fan off while latched
+    red: UC7: re-assert keeps it off
+    red: UC7: after ack the fan follows the user's SAFE-time choice (off), not the pre-fault state
+    red: UC2p: the user switches pump1 off in the first SAFE
+    red: UC2p: pump1 off in the first SAFE
+    red: UC2p: ack leaves the first SAFE (pump1 still the user's off)
+    red: UC5: the user switches both pumps off
+    red: UC5: both pumps off
+    red: UC5: still off after 1.6 s in SAFE
+    red: UC8: pump1 off for 1 s (console-style TTL)
+    red: UC8: within the TTL pump1 is off
+    red: ZA-1 a zone too hot and another too cold -> cooling wins (never COOL_AND_HEAT)
+    red: ZA-1 TEC1 + TEC2 + fan on, both cooling
+    red: ZA-1 both TECs get the SAME target (15.0): one direction for both
+    red: ZA-1 both pumps follow their own TEC
+    red: ZA-1 the view carries the valves (the cold zone's hot valve is NOT opened), the simulated temps and the flag
+    red: ZA-1 once no cold valve is left both TECs heat
+    red: ZA-1 cooling -> heating: both switched off first, then both get 45.0
+    red: ZA-1 now both cold zones' hot valves are open, no cold valve
+    red: ZA-1 only cooling left: both TECs cooling
+    red: ZA-1 only heating left: both TECs heating
+    red: ZA-1 (heating after cooling) both TECs were switched off before the new direction
+    red: ZA-2 the new target is used on the very next evaluation
+    red: ZA-2 the cold valve of zone 0 is the one that opened
+    red: ZA-3 auto COOL: the fan toggle is refused and the fan stays on
+    red: ZA-3 no auto output -> fan off
+    red: ZA-3 auto IDLE: the fan toggle is refused and the fan stays off
+    red: ZA-3 a fan switched off elsewhere is turned back on within one poll
+    red: ZA-3 leaving auto leaves the valves alone
+    red: ZA-3b precondition: auto COOL, fan on
+    red: ZA-4 the rule now owns TEC1 (cooling)
+    red: ZA-4 the cool target is written to both TECs before they are switched on again (same direction)
+    red: ZA-5 manual mode: valves toggle
+    red: ZA-5 pump1 zone0 (bit0) + pump2 zone3 (bit7) open
+    red: ZA-5 an open valve runs its pump although no TEC is on
+    red: ZA-5 valve toggles are refused while the estop is latched (-2 -> BUSY)
+    red: ZA-5 zone +- and reset are accepted even while the estop is latched
+    red: ZA-5 released: valve toggles accepted again
+    red: ZA-5 only the newly toggled valve is open
+    red: ZA-5 a comm-type SAFE leaves the valves as they were
+    red: ZA-5 a valve toggle is accepted in a comm-type SAFE
+    red: ZA-6 pump2 zone0 valve opened
+    red: ZA-6 the open valve alone switches pump2 on
+    red: ZA-6 forcing the pump off while a valve is open raises the pump2 warning
+    red: ZA-6 back to auto: pump2 on, warning gone
+    red: ZA-6 valve closed again
+    red: ZA-6 valve closed: pump2 keeps running through the lag
+    red: ZA-7 cmd 24: zone 1 +0.1
+    red: ZA-7 only zone 1 changed
+    red: ZA-7 cmd 20 twice
+    red: ZA-7 zone 1 is 36.4
+    red: ZA-7 zone 4: 36.5 -> 42.0 takes 55 steps
+    red: ZA-7 at 42.0 the + key reports CLAMP (1)
+    red: ZA-7 zone 4 stops at 42.0
+    red: ZA-7 42.0 -> 30.0 takes 120 steps, then CLAMP
+    red: ZA-7 cmd 36: back to defaults
+    red: ZA-7 all zones back to 36.5
+    red: ZA-7 in auto mode the valves belong to the rule: toggle refused (-2)
+    red: ZA-7 manual: cmd 28 / 32 toggle pump1 / pump2 zone 0
+    red: ZA-7 cmd 28 -> bit0, cmd 32 -> bit4
+    red: ZA-7 manual: cmd 31 / 35
+    red: ZA-7 cmd 31 -> bit3, cmd 35 -> bit7
+    red: ZA-7 toggling again closes them
+    red: ZA-7 zone 1: 16 steps up to 38.1
+    red: ZA-7 the + key drives the rule: zone 1 is now too hot
+    red: ZA-7 its own cold valve (zone 1 = bit0) is the one that opened
+    red: ZA-8 rule-driven channels report the phase (cooling wins when both are wanted)
+    red: ZA-8 heating phase: both report heat
+    red: ZA-9 evaluated on the 500ms tick
+[mut] M01 手动模式退出 SAFE 风扇一律关                        CAUGHT by 5 checks, e.g. W2-1 fan restored to pre-fault state
+[mut] M02 退出 SAFE 不复原 TEC2                         CAUGHT by 2 checks, e.g. W2-3 TEC2 restored after body-sensor-only fault
+[mut] M03 模块掉线不作废 TEC2 复原                          CAUGHT by 1 checks, e.g. W2-10 no TEC2 restore if module dropped meanwhile
+[mut] M04 重申间隔跟节拍变密                                CAUGHT by 4 checks, e.g. W2-7 SAFE re-assert every 500ms (2 in 1000ms)
+[mut] M05 急停不再区分自动被切手动                             CAUGHT by 1 checks, e.g. W2-5 fan off after estop reset (auto was forced to manual)
+[mut] M06 不记忆故障前模式                                 CAUGHT by 5 checks, e.g. W2-1 fan restored to pre-fault state
+[mut] M07 每次重申都重记故障前输出                             CAUGHT by 3 checks, e.g. W2-2 fan stays off
+[mut] M08 退出后不强制当拍评估                               CAUGHT by 1 checks, e.g. W2-12 auto evaluation runs on the very tick SAFE is left
+[mut] M09 上电首拍不重申                                  CAUGHT by 6 checks, e.g. P0-08 trip persists latch
+[mut] M10 急停不记忆故障前输出（直接进 SAFE）                     CAUGHT by 1 checks, e.g. W2-11 fan back to pre-estop (manual) state
+[mut] UC01 急停进入沿不清掉先前的手动设定（急停前风扇关着 → 急停后风扇不开）      CAUGHT by 1 checks, e.g. N1 estop: fan on
+[mut] UC02 enter_safe 进入沿不清掉先前的手动设定                CAUGHT by 2 checks, e.g. UC2: entering SAFE by a fault turns the fan on although the user had it off
+[mut] UC03 进安全态那一拍风扇不按安全侧开                         CAUGHT by 14 checks, e.g. SAFE fan on
+[mut] UC04 安全态重申把用户关掉的风扇又打开                        CAUGHT by 3 checks, e.g. SAFE re-assert keeps the user's fan-off
+[mut] UC05 安全态的强制泵不看用户设定（用户关掉的泵又被打开）               CAUGHT by 4 checks, e.g. UC2p: pump1 off in the first SAFE
+[mut] UC06 安全态里泵的用户设定不生效（策略仍按强制运行走）                CAUGHT by 8 checks, e.g. SAFE: pumps the user switched off stay off
+[mut] UC07 退出安全态不带出用户的风扇设定                         CAUGHT by 1 checks, e.g. UC7: after ack the fan follows the user's SAFE-time choice (off), not the pre-fault state
+[mut] UC08 泵 TTL 到期不交还给规则（用户记号留着，安全态里不再强制运行）       CAUGHT by 2 checks, e.g. UC8: TTL over: pump1 is forced on again (handed back to the rule)
+[mut] UC11 TTL 到点那一拍的强制判据用了旧记号（强制开晚一拍）             CAUGHT by 1 checks, e.g. UC8: TTL over: pump1 is forced on again (handed back to the rule)
+[mut] UC09 手动模式下风扇切换在安全态又被拒（回到修前）                  CAUGHT by 2 checks, e.g. fan toggle works in SAFE (back on)
+[mut] UC10 泵命令在安全态又被拒（回到修前）                        CAUGHT by 10 checks, e.g. SAFE accepts the pump1 command (user's choice)
+[mut] M11 自动模式退出 SAFE 复原故障前风扇（P1-1 回归）             survives as expected (等价：leave_safe 末尾必调 auto_evaluate（M12 钉住），评估拍当拍把风扇同步成规则的结果——先归零与先复原故障前的选择都被它盖掉；两道一起删见 D03)
+[mut] M12 自动模式退出 SAFE 不当拍评估                        CAUGHT by 4 checks, e.g. sensor open cleared+ack -> SAFE left at once (auto resumes HEAT)
+[mut] M13 人工确认退出也复原 TEC2（P1-3）                     CAUGHT by 1 checks, e.g. W2-8 ack path does NOT restore TEC2
+[mut] M14 TEC2 复原恒为开                               CAUGHT by 1 checks, e.g. W2-16 TEC2 stays off (was off before the fault)
+[mut] M15 TEC2 故障前值采样恒为开                           CAUGHT by 1 checks, e.g. W2-16 TEC2 stays off (was off before the fault)
+[mut] M16 SAFE 期间探头断线不作废 TEC2 复原                   CAUGHT by 1 checks, e.g. W2-17 no TEC2 restore after probe opened meanwhile
+[mut] M17 自愈时间 2000ms 改 1900ms                     CAUGHT by 2 checks, e.g. W2-1 exit exactly 2000ms after the first healthy poll
+[mut] M18 自愈时间 2000ms 改 2100ms                     CAUGHT by 3 checks, e.g. recovered -> auto exit
+[mut] M19 毫秒换算回到 32 位截断（P1-2）                      CAUGHT by 2 checks, e.g. W2-21 ms timestamps continuous across 2^31 us
+[mut] M23 急停/超温锁存期间可以切自动（绕过'复位后单独启动'）              CAUGHT by 3 checks, e.g. W2-23 param_set(mode=1) refused while estop latched
+[mut] M24 通信类锁存也拦着不让切自动（过严）                        CAUGHT by 1 checks, e.g. W2-23 auto is NOT blocked by a comm-type latch
+[mut] M25 网页切模式一律记成'控制台'                           CAUGHT by 1 checks, e.g. W2-22 web mode switch is tagged web
+[mut] M26 急停强制切手动一律记成'控制台'                         CAUGHT by 1 checks, e.g. W2-22 estop's forced-manual carries the estop's own source (was console)
+[mut] M20 置位时统一作废 TEC2 复原资格                        survives as expected (等价：SAFE 期间的逐拍检查（M21 的那段）还会作废；两道一起删见 D01)
+[mut] M21 SAFE 期间逐拍检查不再看"别的锁存位"                    survives as expected (等价：safety_trip 置位时已统一作废（M20 的那段）；两道一起删见 D01)
+[mut] M22 急停路径不再显式作废 TEC2 复原                       survives as expected (等价：tcs_emergency_stop 先调 safety_trip(ESTOP)，那里已作废)
+[mut] D01 置位不作废 + 逐拍检查不看别的锁存位（两道防线一起删）             CAUGHT by 1 checks, e.g. W2-18 no TEC2 restore: overtemp was stacked during this SAFE
+[mut] M27 未布防时解除急停仍要求体温源恢复（回到修前的口径）                CAUGHT by 7 checks, e.g. N1 ack clears ALM_ESTOP without body probe (unarmed)
+[mut] M28 未布防时退出 SAFE 仍要求体温源恢复                     CAUGHT by 4 checks, e.g. N1 ack -> IDLE
+[mut] M29 已布防时解除急停不再要求体温源                          CAUGHT by 9 checks, e.g. ack blocked while source not recovered
+[mut] M30 退出 SAFE 时的布防判断写反（未布防才要求体温源）              CAUGHT by 4 checks, e.g. N1 ack -> IDLE
+[mut] M31 卡死窗口无限长（永远判不出卡死）                         CAUGHT by 25 checks, e.g. K6 frozen water + TC1 on for 600 s -> SAFE
+[mut] M32 卡死窗口 30000ms 改 30100ms                   CAUGHT by 5 checks, e.g. K9c prefrozen water trips exactly when the 30 s window expires (300 polls after the turn-on stamp)
+[mut] M83 体温卡死判据恢复（WP-ZONE 回退：自动模式 TEC 开着 + 体温冻满 30 秒又进 SAFE） CAUGHT by 4 checks, e.g. K1 frozen body at the old 30 s mark: still HEAT
+[mut] M34 水温卡死不看 TEC 是否开着                          CAUGHT by 3 checks, e.g. K8 frozen water with TC1 off -> no trip, even after 10 min
+[mut] M51 卡死判据读模块回显（晚到的“关”回显会掩盖卡死；X03-F-08）        CAUGHT by 9 checks, e.g. K6 frozen water + TC1 on for 600 s -> SAFE
+[mut] M35 卡死窗口不把 TEC 开沿算在内（读数冻够了立刻判）               CAUGHT by 2 checks, e.g. K9c [R9-03] prefrozen water is not judged on the turn-on tick (30 s confirmation)
+[mut] M36 源不健康期间不清卡死样本（陈旧读数被当成卡死）                  CAUGHT by 2 checks, e.g. K14 unhealthy source is not a stuck reading
+[mut] M37 STUCK 自愈不看读数是否恢复变化（还冻着也 2s 自清）           CAUGHT by 19 checks, e.g. K6 frozen water + TC1 on for 600 s -> SAFE
+[mut] M39 ack 不看读数是否恢复变化就清 STUCK                   CAUGHT by 6 checks, e.g. K24b ack cannot release while the water is still frozen (no output resumes)
+[mut] M40 STUCK 位落盘                                CAUGHT by 4 checks, e.g. K28 [R9-04] tripping a STUCK-only latch writes nothing
+[mut] M41 上电不丢弃存储里留着的 STUCK 位                      CAUGHT by 1 checks, e.g. K16 a STUCK bit found in storage is dropped at boot
+[mut] M43 SAFE 的关断不走安全关断通道（回到只占普通队列）               CAUGHT by 9 checks, e.g. K22 both 'off' went out through the safety channel
+[mut] M44 cmd 11 的停机不走安全关断通道                       CAUGHT by 1 checks, e.g. P9-4 cmd 11 stops both TEC through the force channel
+[mut] M45 普通的“开”也走安全关断通道（通道不再只留给“关”）               CAUGHT by 3 checks, e.g. P9-5 manual on goes through the normal channel only
+[mut] M46 模块离线时开关状态仍显示“已知”                         CAUGHT by 2 checks, e.g. P9-6 while the module is offline the TEC state is UNKNOWN, not 'off'
+[mut] M57 上电读到急停锁存不把模式置回手动（回到修前：重启带回自动模式）          CAUGHT by 3 checks, e.g. R7-02b boot with an estop latch forces manual mode (mode, latch, state)
+[mut] M58 上电置回手动之后不立刻落盘（等 2 秒防抖）                   CAUGHT by 1 checks, e.g. R7-02b the forced manual mode is persisted right at boot
+[mut] M59 急停路径里模式 = 手动不同步落盘（回到只置脏）                 CAUGHT by 1 checks, e.g. R7-02a the estop path persists mode=manual at once (no debounce tick in between)
+[mut] M60 TC2 超温不锁存（回到只看 tc1_act）                  CAUGHT by 6 checks, e.g. K22 TC2 water over 48 latches OVERTEMP
+[mut] M61 退出 SAFE / 自愈的超温判据只看 TC1                  survives as expected (等价：TC2 超温本身会锁存 OVERTEMP（M60 那道），锁存没清之前到不了这个退出判据；)
+[mut] D02 超温的三道显式判据全按 TC1 算（退出 / ack / 报警位清除；防线一起删） CAUGHT by 1 checks, e.g. K22 ack cannot clear while the TC2 water is still over 48
+[mut] D03 自动模式退出 SAFE 先复原故障前的风扇 + 评估拍不下发风扇（两道一起删：风扇从此不跟规则） CAUGHT by 13 checks, e.g. fan on
+[mut] M66 TEC 开沿不预判「读数早就冻住」（回到 30 秒起步盲窗）           survives as expected (等价：R9-03 起预冻判据的收益被 30 秒确认窗吸收——预冻成立时挂起 30 秒才判，撤掉预冻则走 stuck_is 的 30 秒宽限，两条路径都在开沿 +30 秒判（K9c 的 29.9 s / 30.0 s 两条断言在变异前后一模一样）。预冻路径本身由 M82 钉住。)
+[mut] M77 ack 清借来的报警位只认 TC1（TC2-only 卡死时屏上“没有原因”）  CAUGHT by 1 checks, e.g. K25 [R8-01] ALM_SENSOR_OPEN survives the ack (the only visible reason for this SAFE)
+[mut] M81 只含 STUCK 的锁存也落盘（R9-04 回退：ack+重锁每对 2 次 NVS 写，STUCK 写进去的值从没变过） CAUGHT by 2 checks, e.g. K28 [R9-04] tripping a STUCK-only latch writes nothing
+[mut] M82 水温预冻回到'开沿当拍'判卡死（R9-03 回退：热稳态 10 分钟不动就报探头断线） CAUGHT by 1 checks, e.g. K9c [R9-03] prefrozen water is not judged on the turn-on tick (30 s confirmation)
+[mut] M62 ack 的超温判据只看 TC1                          CAUGHT by 1 checks, e.g. K22 ack cannot clear while the TC2 water is still over 48
+[mut] M63 TC2 卡死判据不参与（回到只判 TC1）                    CAUGHT by 8 checks, e.g. K23 frozen TC2 water + TC2 on for 600 s -> SAFE
+[mut] M64 TC2 卡死不进涉事通道（自愈 / 确认不等它恢复变化）             CAUGHT by 5 checks, e.g. K23 frozen TC2 water + TC2 on for 600 s -> SAFE
+[mut] M65 TC2 卡死不报水路的报警位（屏上说不清为什么停在 SAFE）          CAUGHT by 3 checks, e.g. K23 the water channel is blamed (ALM_SENSOR_OPEN), not the body
+[mut] M47 超温只报警不锁存（回到 P0-01 修前）                    CAUGHT by 23 checks, e.g. P0-01 overtemp -> SAFE
+[mut] M48 锁存不拦在途的“开”（P0-04 门控）                     CAUGHT by 1 checks, e.g. P0-04 gate blocks manual on while IDLE+latched
+[mut] M49 上电丢弃持久化的锁存（复位即解除安全态）                     CAUGHT by 15 checks, e.g. P0-08 latch restored at init
+[mut] M50 超温门控受布防影响                                CAUGHT by 5 checks, e.g. unarmed: overtemp still raises
+[mut] M52 水温卡死窗口等同体温的 30 秒（健康读数会被误判）               CAUGHT by 16 checks, e.g. K1 frozen body at the old 30 s mark: still HEAT
+[mut] M53 水温卡死窗口无限长（水温冻结永远判不出）                     CAUGHT by 25 checks, e.g. K6 frozen water + TC1 on for 600 s -> SAFE
+[mut] M54 水温的长窗口不生效（30 秒一成立就判）                     CAUGHT by 6 checks, e.g. K6 frozen water: no trip before 600 s (589.9 s)
+[mut] M55 模块离线时锁存不再重申关断（离线期不重试，复联后关断补不上）           CAUGHT by 1 checks, e.g. P9-6 the shutdown keeps going through the force channel every 500ms while the link is down
+[mut] M56 模块回显回去读命令与回显混用的字段（控制一下命令，回显就跟着变）         CAUGHT by 3 checks, e.g. K19 a command does not forge the echo: the module has not answered yet
+[mut] M74 水温注入在生效也照判卡死（恒定水温的台架流程被自己打断）             CAUGHT by 1 checks, e.g. K22 an injected water reading is exempt from the stuck check (630 s frozen, still running)
+[mut] M76 豁免恒成立（交付档也豁免：真实读数冻结判不出来）                 CAUGHT by 25 checks, e.g. K6 frozen water + TC1 on for 600 s -> SAFE
+[mut] ZC01 自动规则不跑（阀不摆、两路都不开）                       CAUGHT by 86 checks, e.g. zone 0 too hot -> COOL
+[mut] ZC01b 相位只看阀、不把阀收成同向（冷热阀能同时开着）                CAUGHT by 1 checks, e.g. ZA-1 the view carries the valves (the cold zone's hot valve is NOT opened), the simulated temps and the flag
+[mut] ZC02 第二路不跟相位（TEC2 永远不开）                      CAUGHT by 23 checks, e.g. cool target 15.0 on BOTH TECs (常量；两路同向)
+[mut] ZC03 相位目标写反（制热相位写 15.0、制冷相位写 45.0）           CAUGHT by 6 checks, e.g. cool target 15.0 on BOTH TECs (常量；两路同向)
+[mut] ZC04 换向不先关（带着输出从制冷直接换制热，目标也不重写）              CAUGHT by 21 checks, e.g. no valve open -> exit COOL
+[mut] ZC04b 相位不记（状态与快照方向永远按制冷报）                    CAUGHT by 41 checks, e.g. no valve open -> exit COOL
+[mut] ZC05 目标不每拍从参数表现取（永远用默认 36.5）                 CAUGHT by 1 checks, e.g. ZA-2 38.6 against 38.0: inside the band, nothing on
+[mut] ZC06 进 / 退自动与退出安全态的收尾不关 TEC（auto_release）    CAUGHT by 1 checks, e.g. ZA-3 leaving auto turns the automatic outputs off
+[mut] ZC06b 相位换向 / 回待机时两路不关（auto_stop_both 只清记账；2026-12-10 两路同向） CAUGHT by 12 checks, e.g. both TEC off on exit
+[mut] ZC07 进 / 退自动的收尾不关风扇                          CAUGHT by 2 checks, e.g. ZA-3 leaving auto turns the automatic outputs off
+[mut] ZC08 评估拍不下发风扇（风扇不跟自动输出走）                     CAUGHT by 13 checks, e.g. fan on
+[mut] ZC09 自动输出期间每拍重申风扇删掉（别处关了要等下一个评估拍）            CAUGHT by 1 checks, e.g. ZA-3 a fan switched off elsewhere is turned back on within one poll
+[mut] ZC10 自动模式不再拒绝切风扇                             CAUGHT by 2 checks, e.g. ZA-3 auto COOL: the fan toggle is refused and the fan stays on
+[mut] ZC11 急停 / 超温的安全态不全关阀                         CAUGHT by 6 checks, e.g. Z2 estop: every valve closed
+[mut] ZC12 通信类安全态也关阀（过严：自愈后规则要重新开阀、泵要重新起）          CAUGHT by 1 checks, e.g. ZA-5 a comm-type SAFE leaves the valves as they were
+[mut] ZC13 急停 / 超温锁存期间切阀不拒绝                        CAUGHT by 3 checks, e.g. ZA-5 valve toggles are refused while the estop is latched (-2 -> BUSY)
+[mut] ZC14 自动模式下切阀不拒绝（阀不归规则）                       CAUGHT by 4 checks, e.g. ZA-7 in auto mode the valves belong to the rule: toggle refused (-2)
+[mut] ZC15 泵的自动只看 TEC、不看阀                          CAUGHT by 5 checks, e.g. ZA-5 an open valve runs its pump although no TEC is on
+[mut] ZC16 两路泵看的是对方那一路的阀                           CAUGHT by 4 checks, e.g. ZA-6 the open valve alone switches pump2 on
+[mut] ZC17 阀命令的泵号算反（28..31 落到泵 2、32..35 落到泵 1）     CAUGHT by 7 checks, e.g. ZA-5 pump1 zone0 (bit0) + pump2 zone3 (bit7) open
+[mut] ZC18 分区加减命令的区号写死成分区 1                        CAUGHT by 2 checks, e.g. ZA-7 zone 4: 36.5 -> 42.0 takes 55 steps
+[mut] ZC19 到范围端点不报告（屏 / 网页把夹住当成功）                  CAUGHT by 3 checks, e.g. ZA-7 zone 4: 36.5 -> 42.0 takes 55 steps
+[mut] ZC20 上电不回默认（分区体温与阀留着上一次的）                    CAUGHT by 15 checks, e.g. P0-01 ack path returns IDLE (smoke)
+[mut] ZC21 快照方向：相位报反（制冷的报制热、制热的报制冷）                CAUGHT by 2 checks, e.g. ZA-8 rule-driven channels report the phase (cooling wins when both are wanted)
+[mut] ZC22 快照方向：制热相位也报制冷                           CAUGHT by 1 checks, e.g. ZA-8 heating phase: both report heat
+[mut] ZC23 快照方向：自动模式的方向整段不报（规则开的通道被当成网页旧命令）        CAUGHT by 2 checks, e.g. ZA-8 rule-driven channels report the phase (cooling wins when both are wanted)
+[mut] ZC24 制热相位的状态不报 HEAT                          CAUGHT by 19 checks, e.g. zone 1 too cold -> HEAT
+[mut] ZC24b 两路都关时状态不回 IDLE                         CAUGHT by 18 checks, e.g. no valve open -> exit COOL
+[mut] ZC25 评估节拍闸失效（每 100ms 都评估）                    CAUGHT by 2 checks, e.g. ZA-9 100ms after the change: not evaluated yet
+[mut] ZC26 没有有效体温样本时自动照常出力（M06-F-06 联锁去掉）          CAUGHT by 2 checks, e.g. no body sample -> IDLE (unarmed)
+[mut] ZC27 退回手动时不收自动输出                             CAUGHT by 2 checks, e.g. ZA-3 leaving auto turns the automatic outputs off
+[mut] ZC28 要开的那一路不看目标有没有被受理                        CAUGHT by 7 checks, e.g. cool target 15.0 on BOTH TECs (常量；两路同向)
+[mut] ZC29 相位回待机时不关两路（auto_stop_both 的调用只在换向时有，回待机时没有） CAUGHT by 17 checks, e.g. no valve open -> exit COOL
+[mut] ZC30 通道被别处关了仍算'规则开着'（不重开）                    CAUGHT by 4 checks, e.g. W2-6 fan and TEC1 on again (the zone rule's doing)
+mutation_control: ALL AS EXPECTED
+exit=0

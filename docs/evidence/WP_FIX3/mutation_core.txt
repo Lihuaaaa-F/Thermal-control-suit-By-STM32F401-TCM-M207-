@@ -1,0 +1,53 @@
+[current] PASS=102 FAIL=0
+[mut] C01 不校验 CRC（只看魔数 / 版本 / 长度）                  CAUGHT by 2 checks, e.g. B4 every single-bit flip in the first 24 bytes invalidates the record
+[mut] C02 不校验版本                                    CAUGHT by 1 checks, e.g. B5 unknown version is rejected even with a matching CRC
+[mut] C03 不校验记录长度                                  CAUGHT by 1 checks, e.g. B5 wrong size is rejected even with a matching CRC
+[mut] C04 不校验魔数                                    CAUGHT by 1 checks, e.g. B5 wrong magic is rejected even with a matching CRC
+[mut] C05 四道校验一起删（随机内容当记录）                         CAUGHT by 8 checks, e.g. B1 first run: seq=1, no previous record
+[mut] C06 刷新后不重算 CRC（刷新即坏记录）                       CAUGHT by 5 checks, e.g. B3 second boot: seq=2, previous record found
+[mut] C07 刷新不记运行时长                                 CAUGHT by 1 checks, e.g. B3 previous uptime survived the reset (1264 s)
+[mut] C08 上一轮的记录不抄出（永远当作首次运行）                      CAUGHT by 1 checks, e.g. B3 second boot: seq=2, previous record found
+[mut] C09 启动序号不递增                                  CAUGHT by 2 checks, e.g. B3 second boot: seq=2, previous record found
+[mut] C10 正常软复位也当成异常结束                             CAUGHT by 1 checks, e.g. B7 intended reset reasons are not crashes
+[mut] C11 PANIC 不算异常结束                             CAUGHT by 2 checks, e.g. B3 the current boot sees that the previous run crashed
+[mut] C12 CRC 多项式走样                                CAUGHT by 2 checks, e.g. B9 CRC-32 check value for "123456789"
+[mut] C13 不保存本次启动的复位原因                             CAUGHT by 3 checks, e.g. B1 new record is valid and carries this boot's reset reason
+[mut] C14 上一轮的报警位不抄出                               CAUGHT by 1 checks, e.g. B3 previous alarm / latch / control state survived
+[mut] C15 上一轮的运行时长不抄出                              CAUGHT by 1 checks, e.g. B3 previous uptime survived the reset (1264 s)
+[mut] C16 status 的“上次”字段恒写成“没有记录”                  CAUGHT by 1 checks, e.g. B10 previous-run fields: prst / pup / palm / plat / pseq / nvalm / cd
+[mut] C17 status 不带上一轮的运行时长                        CAUGHT by 1 checks, e.g. B10 previous-run fields: prst / pup / palm / plat / pseq / nvalm / cd
+[mut] C18 status 不带上一轮的报警位                         CAUGHT by 1 checks, e.g. B10 previous-run fields: prst / pup / palm / plat / pseq / nvalm / cd
+[mut] C20 报警位的反码不校验                                CAUGHT by 1 checks, e.g. N3 every single-bit flip in a v2 record is rejected
+[mut] C21 v2 记录解不出报警位                              CAUGHT by 1 checks, e.g. N1 decode round-trip keeps latch AND alarm
+[mut] C22 坏记录被当成“无锁存”                              CAUGHT by 2 checks, e.g. N3 bad record reports 'unknown' latch, not 'no latch'
+[mut] C23 不认 v1 老记录                                CAUGHT by 1 checks, e.g. N2 v1 record still decodes (alarm unknown = 0)
+[mut] C24 锁存的反码不校验                                 CAUGHT by 2 checks, e.g. N3 every single-bit flip in a v2 record is rejected
+[mut] C25 截断的 v2 记录也认                              CAUGHT by 1 checks, e.g. N4 truncated v2 record rejected
+[mut] C26 报警位反码写错                                  CAUGHT by 2 checks, e.g. N1 v2 layout: alarm lo/hi and their complements
+[mut] C30 启动失败不置位                                  CAUGHT by 7 checks, e.g. S2 failed mask is returned (the caller raises ALM_SERVICE on it)
+[mut] C31 有失败也打成功行                                 CAUGHT by 2 checks, e.g. S2 never says 'all up' when something failed
+[mut] C32 报错行不说谁失败了                                CAUGHT by 2 checks, e.g. S2 error line names exactly the failed services
+[mut] C33 未核实项不提示                                  CAUGHT by 1 checks, e.g. S5 each unverified service gets a warning naming it
+[mut] C34 未核实项被当成失败                                CAUGHT by 3 checks, e.g. S5 unverified is not a failure
+[mut] C35 成功行把未核实项也说成已起                            CAUGHT by 1 checks, e.g. S5 info line lists only the verified ones (not link / web)
+[mut] C36 报告不返回失败位                                 CAUGHT by 1 checks, e.g. S2 failed mask is returned (the caller raises ALM_SERVICE on it)
+[mut] C37 名字表错位（m207 报成 ctrl）                      CAUGHT by 5 checks, e.g. S1 info line lists every service and says all up
+[mut] C38 坏位也被登记                                   CAUGHT by 1 checks, e.g. S3 bad bits / null status are rejected
+[mut] C40 模块没受理也回成功                                CAUGHT by 2 checks, e.g. P1 module did not take it: value stored, rv=2 (not 0)
+[mut] C41 apply_err 不留给回调（回执只能说成功）                 CAUGHT by 1 checks, e.g. P1 apply_err is visible to the broadcast callback (the receipt)
+[mut] C42 同值重写被相等短路（回到修前）                          CAUGHT by 3 checks, e.g. P3 same-value rewrite of an M207 param is re-sent to the module
+[mut] C43 同值重写补发后仍当作变更广播                           CAUGHT by 2 checks, e.g. P3 same-value rewrite is not broadcast as a change
+[mut] C44 同值补发时模块没受理也回成功                           CAUGHT by 1 checks, e.g. P3 rewrite while the module is away reports rv=2 (no fake success)
+[mut] D01 全部回退到修前写法（不上抛 + 同值短路）                    CAUGHT by 5 checks, e.g. P1 module did not take it: value stored, rv=2 (not 0)
+[mut] C45 落盘失败不计数（commit 失败那一处）                    CAUGHT by 1 checks, e.g. E1 a failed commit is counted
+[mut] C46 首次上电也报 EEPROM 报警                         CAUGHT by 2 checks, e.g. E2 first boot (no image) is not an EEPROM alarm
+[mut] C50 类型不符的记录也采信                               CAUGHT by 3 checks, e.g. V2 type mismatch: record skipped and counted
+[mut] C51 不该持久化的参数的记录也采信                           CAUGHT by 2 checks, e.g. V3 a record for a non-persistent parameter is skipped
+[mut] C52 跨参数反序不校验                                 CAUGHT by 3 checks, e.g. V5 cold >= hot in the image: whole image rejected
+[mut] C53 NaN 不拒                                   CAUGHT by 1 checks, e.g. V4 NaN is rejected
+[mut] C54 跳过的记录不计数                                 CAUGHT by 3 checks, e.g. V2 type mismatch: record skipped and counted
+[mut] C55 跨参数失败只回退那一对                              CAUGHT by 1 checks, e.g. V5 everything back to defaults
+[mut] C56 镜像被拒仍算完好                                 CAUGHT by 1 checks, e.g. G4 an image with a rejected record is not intact
+[mut] C57 落盘成功后镜像不恢复为完好                            CAUGHT by 1 checks, e.g. G6 one successful save makes the stored image good again
+mutation_core: ALL AS EXPECTED
+exit=0

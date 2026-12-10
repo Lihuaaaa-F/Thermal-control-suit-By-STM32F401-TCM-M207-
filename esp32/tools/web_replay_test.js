@@ -68,19 +68,33 @@ exp.body = exp.stValues.filter((s) => (s.body_ok !== 0) === exp.bodyOk).map((s) 
 //（WP-ZONE 加 Z 段时在页面脚本里直接写了 st.zone，真机转储一跑就是 "ReferenceError: st is not defined"，整段检查 0 条）。
 exp.hasZone = st.zone !== undefined;
 // 2026-12-10 起水箱卡的"设定"= 这一路水箱当前的目标温度：手动模式按水箱身份取 0x10 制热目标 / 0x0F 制冷目标，
-// 自动模式是 15 / 45；不再是 st 的 tc*_set。水箱身份按 st 里最后一次真方向记，没出现过方向时左冷右热（与页面同一条规则）。
+// 自动模式是 15 / 45；不再是 st 的 tc*_set。设定跟着**显示的名字**走，名字与页面（app.js 的 namesForMode / tankName /
+// pumpName）是同一条规则：
+//   手动模式：各路按 st 里最后一次真方向记，没出现过方向时左冷右热；
+//   自动模式（两路 TEC 同向，2026-12-10 晚，用户："只能一起加热或制冷，不能一正一反"）：跟相位——哪一路在制冷两块都叫
+//   冷水箱、哪一路在制热都叫热水箱，都没开停在最后一个相位；相位只在自动模式的 st 里记（手动时反着用过不带入）。
+//   泵与阀在自动模式下按角色叫（1 号冷水、2 号热水）——两块水箱同名之后不能再都随水箱叫。
 {
   const dir0 = [1, 2];
+  let autoDir = 0;                                           // 自动模式的相位记忆：0 还没出现过 / 1 都在制冷 / 2 都在制热
   exp.stValues.forEach((s) => {
     const d = Number(s.tec_dir) || 0, d1 = d & 0x0F, d2 = (d >> 4) & 0x0F;
     if (d1 === 1 || d1 === 2) dir0[0] = d1;
     if (d2 === 1 || d2 === 2) dir0[1] = d2;
+    if (Number(s.mode) === 1) {
+      if (d1 === 1 || d2 === 1) autoDir = 1;
+      else if (d1 === 2 || d2 === 2) autoDir = 2;
+    }
   });
   const regDef = (id) => { const p = reg.find((x) => x.id === id); return p ? Number(p.def) : NaN; };
   const lastSt = exp.stValues[exp.stValues.length - 1];
+  const auto = Number(lastSt.mode) === 1;
+  exp.tankName = [1, 2].map((ch) => (auto ? (autoDir === 1 ? '冷水' : autoDir === 2 ? '热水' : (ch === 2 ? '热水' : '冷水'))
+                                          : (dir0[ch - 1] === 2 ? '热水' : '冷水')));
+  exp.pumpName = [1, 2].map((ch) => (auto ? (ch === 2 ? '热水' : '冷水') : (dir0[ch - 1] === 2 ? '热水' : '冷水')));
   exp.tgt = [1, 2].map((ch) => {
-    if (Number(lastSt.mode) === 1) return (ch === 2 ? 45 : 15).toFixed(1);
-    const v = dir0[ch - 1] === 2 ? regDef(0x10) : regDef(0x0F);
+    if (auto) return (exp.tankName[ch - 1] === '热水' ? 45 : 15).toFixed(1);
+    const v = exp.tankName[ch - 1] === '热水' ? regDef(0x10) : regDef(0x0F);
     return isFinite(v) ? v.toFixed(1) : String(lastSt['tc' + ch + '_set']);   // 老固件的注册表里没有这两个参数：退回 st 的值
   });
 }
@@ -117,7 +131,7 @@ async function pageChecks(exp) {
   T('B3 体温卡：探头在线 = 真机 st.body，失联 = 状态文字而不是 0.00',
     exp.bodyOk ? exp.body.some((v) => vbody.indexOf(v) === 0) : /失联|未接|断线|未知|—/.test(vbody),
     vbody + (exp.bodyOk ? ' ∈ ' + exp.body.join('/') : '（探头失联）'));
-  T('B4 设定值 = 这一路水箱的目标温度（手动按水箱身份取 0x0F / 0x10，自动 15 / 45）',
+  T('B4 设定值 = 这一路水箱的目标温度（按显示的名字：手动取 0x0F / 0x10，自动跟相位 15 / 45）',
     (txt('[data-testid="sub-tc1"]') || '').indexOf(exp.tgt[0]) >= 0 &&
     (txt('[data-testid="sub-tc2"]') || '').indexOf(exp.tgt[1]) >= 0,
     txt('[data-testid="sub-tc1"]') + ' / ' + txt('[data-testid="sub-tc2"]') + '，应为 ' + exp.tgt.join(' / '));
@@ -136,17 +150,11 @@ async function pageChecks(exp) {
       vb.length === 8 && vb.every((b, k) => exp.stValues.some((s) =>
         (((Number(s.valve) >> k) & 1) === 1) === (b.getAttribute('aria-pressed') === 'true'))),
       vb.map((b) => b.getAttribute('aria-pressed') === 'true' ? 1 : 0).join(''));
-    // 水箱的名字跟各自 TEC 的方向走：按 st 的先后顺序记最后一次真方向，没出现过方向时左冷右热
-    const dir = [1, 2];
-    exp.stValues.forEach((s) => {
-      const d = Number(s.tec_dir) || 0, d1 = d & 0x0F, d2 = (d >> 4) & 0x0F;
-      if (d1 === 1 || d1 === 2) dir[0] = d1;
-      if (d2 === 1 || d2 === 2) dir[1] = d2;
-    });
-    const nm = (ch) => (dir[ch - 1] === 2 ? '热水' : '冷水');
-    T('Z4 水箱 / 水泵的名字跟各自 TEC 的方向走', txt('[data-testid="name-tc1"]') === nm(1) + '箱' &&
-      txt('[data-testid="name-tc2"]') === nm(2) + '箱' && txt('[data-testid="name-pump1"]') === nm(1) + '泵' &&
-      txt('[data-testid="name-pump2"]') === nm(2) + '泵',
+    // 名字（期望值在上面按页面的同一条规则算好：exp.tankName / exp.pumpName）：手动模式跟各自 TEC 的方向走
+    //（按 st 的先后顺序记最后一次真方向，没出现过方向时左冷右热）；自动模式水箱跟相位（两路同向）、泵按角色
+    T('Z4 名字：手动跟各自 TEC 的方向走；自动模式水箱跟相位（两路同向）、泵按角色',
+      txt('[data-testid="name-tc1"]') === exp.tankName[0] + '箱' && txt('[data-testid="name-tc2"]') === exp.tankName[1] + '箱' &&
+      txt('[data-testid="name-pump1"]') === exp.pumpName[0] + '泵' && txt('[data-testid="name-pump2"]') === exp.pumpName[1] + '泵',
       [txt('[data-testid="name-tc1"]'), txt('[data-testid="name-tc2"]'), txt('[data-testid="name-pump1"]'), txt('[data-testid="name-pump2"]')].join('/'));
   }
 

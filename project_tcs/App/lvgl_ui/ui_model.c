@@ -675,11 +675,28 @@ const char *ui_pump_name(uint8_t hot, int ch)
     return is_hot ? "热水泵" : "冷水泵";
 }
 
-uint8_t ui_tank_hot_show(uint8_t hot, uint8_t auto_mode)
+/* 自动模式的相位记忆（两路 TEC 同向，见 ui_model.h 的 UI_TANK_AUTO_HOT）：哪一路在制冷，两块都记成冷水箱；
+ * 哪一路在制热，都记成热水箱；都没开（暂停 / 未知 / 不是模式页设的）不动。
+ * 只看"哪一路"而不要求两路都是：换向的那一拍模块先关后开，或者其中一路目标没被受理，相位仍然说得清。*/
+uint8_t ui_tank_auto_remember(uint8_t auto_hot, ui_tec_dir_t dir1, ui_tec_dir_t dir2)
 {
-    /* 自动模式：冷源 / 热源两路固定左冷右热，不按手动方向的记忆叫（见 ui_model.h 的 UI_TANK_AUTO_HOT）。
-     * 只管显示，不动记忆——记忆由 ui_tank_remember 每拍照常跟着真实方向走。*/
-    if (auto_mode) return UI_TANK_AUTO_HOT;
+    uint8_t h = (uint8_t)(auto_hot & 0x03u);
+    if (dir1 == UI_TD_COOL || dir2 == UI_TD_COOL) h = 0x00u;
+    else if (dir1 == UI_TD_HEAT || dir2 == UI_TD_HEAT) h = 0x03u;
+    return h;
+}
+
+/* 每拍的用法：只有自动模式才动相位记忆。手动模式里两路可以一冷一热，记进去的话再切自动，待机时的名字会被手动那次带偏。*/
+uint8_t ui_tank_auto_tick(uint8_t auto_hot, uint8_t auto_mode, ui_tec_dir_t dir1, ui_tec_dir_t dir2)
+{
+    if (!auto_mode) return (uint8_t)(auto_hot & 0x03u);
+    return ui_tank_auto_remember(auto_hot, dir1, dir2);
+}
+
+uint8_t ui_tank_hot_show(uint8_t hot, uint8_t auto_mode, uint8_t auto_hot)
+{
+    /* 自动模式 = 相位记忆，手动模式 = 各自方向的记忆；只管显示，不动记忆（记忆由 tui.c 每拍先更新）*/
+    if (auto_mode) return (uint8_t)(auto_hot & 0x03u);
     return (uint8_t)(hot & 0x03u);
 }
 
@@ -687,10 +704,10 @@ float ui_tank_target(const ui_in_t *in, int ch)
 {
     uint8_t is_hot;
     if (ch < 0 || ch > 1) return 0.0f;
-    /* 自动模式：主控的分区规则固定 TEC1 制冷（冷源）、TEC2 制热（热源），目标是安全常量 */
-    if (in->mode != 0u) return ch ? UI_TGT_AUTO_HEAT : UI_TGT_AUTO_COOL;
-    /* 手动模式：按这一路水箱的身份（冷水箱 / 热水箱）取参数——主控写进 M207 的就是它 */
+    /* 跟着这一块显示的名字走（冷水箱 / 热水箱 = in->tank_hot）——名字和设定永远对得上 */
     is_hot = (uint8_t)((ch ? (in->tank_hot >> 1) : in->tank_hot) & 0x01u);
+    /* 自动模式 = 主控的安全常量（两路同向、同一个目标）；手动模式 = 参数，主控写进 M207 的就是它 */
+    if (in->mode != 0u) return is_hot ? UI_TGT_AUTO_HEAT : UI_TGT_AUTO_COOL;
     return is_hot ? in->heat_tgt : in->cool_tgt;
 }
 

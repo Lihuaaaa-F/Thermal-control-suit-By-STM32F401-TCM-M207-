@@ -5,10 +5,13 @@
  * 传感器丢失任意态→SAFE；SAFE 人工确认才回 IDLE；手动模式不联动但安全态仍生效。
  * WP-ZONE（2026-12-10，老师新要求）：自动模式的判据换成"分区模拟体温 → 冷热阀 → 冷源 / 热源两路"
  * （zone_sim.h）：某区实际 > 目标 + 1.5 → 该区冷阀开、热阀关，冷源那一路（TEC1）制冷；实际 < 目标 − 1.0 →
- * 热阀开、冷阀关，热源那一路（TEC2）制热；中间保持；每 500ms 判一次。
+ * 热阀开、冷阀关；中间保持；每 500ms 判一次。
+ * 2026-12-10 晚（用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：两路 TEC 同向——规则摆完阀再定
+ * 相位（zone_sim_phase）：冷阀有开着的 → 两路都制冷 15.0；否则热阀有开着的 → 两路都制热 45.0；冷热都要时
+ * 制冷优先。状态只有 IDLE / COOL / HEAT（COOL_AND_HEAT 不再出现）；制冷 ↔ 制热换向时两路先关再开。
  * 上面那组单点体温阈值不再驱动任何输出（参数留在表里）：原先靠"体温高于 / 低于阈值"摆出 COOL / HEAT 的用例
  * 改用 zone_demand() 摆出同样的输出，安全态、复原、时序那些断言原样保留；HEAT 的载体从"TEC1 制热"换成
- * "TEC2 制热"（自动模式固定左冷右热）。
+ * "两路一起制热"。
  * 体温读数的卡死判据随判据更换一起停用（模拟体温是内存里的数，TEC 一开就恒定不变）：相关用例改成反向的
  * "冻住也不判"；水温两路的判据没动，用例只换了载体。接线用例见文末 ZA 段。
  */
@@ -36,6 +39,7 @@ static void set_armed(uint8_t a)
 static int fan_calls, tec_calls, temp_calls;
 static uint8_t last_fan; static uint8_t last_tec_on, last_tec_ch;
 static float last_temp_v; static uint8_t last_temp_ch;
+static float g_temp_of[3];                             /* 每一路最近一次收到的目标（两路同向后两路都会被写）*/
 static int temp_fail;                                  /* 2026-11-28：模拟"目标写没被模块受理" */
 static int g_persist_tec_calls = -1;                   /* 落盘回调看到时，已经发出过多少条 tec 命令 */
 static int g_persist_calls;                            /* 落盘回调被调用的次数 */
@@ -44,7 +48,7 @@ static int g_lanes_busy;                               /* 1 = m207 旁路槽还�
 static void stub_fan(uint8_t on)        { fan_calls++; last_fan = on; }
 static int tec_on_calls;                               /* X06-F-03：到过执行器的"开"次数 */
 static void stub_tec(uint8_t ch, uint8_t on)  { tec_calls++; last_tec_ch = ch; last_tec_on = on; if (on) tec_on_calls++; }
-static int stub_temp(uint8_t ch, float v)     { temp_calls++; last_temp_ch = ch; last_temp_v = v; return temp_fail; }
+static int stub_temp(uint8_t ch, float v)     { temp_calls++; last_temp_ch = ch; last_temp_v = v; if (ch <= 2u) g_temp_of[ch] = v; return temp_fail; }
 /* WP-PUMP 用：泵输出桩。pump_fail = 1 时模拟"驱动没写进去"（回 -1，控制侧不得记成已运行）*/
 static int pump_calls, pump_fail;
 static uint8_t last_pump_ch, last_pump_on;
@@ -116,6 +120,8 @@ static void poll100(void) { s_now += 100u; s_stub_now_ms = s_now; control_poll(s
 static int s_flick;
 #define tick100_tc1_live() do { g_tcs.tc1_act = (s_flick++ & 1) ? 24.99f : 25.01f; tick100(); } while (0)
 #define tick_tc1_live()    do { g_tcs.tc1_act = (s_flick++ & 1) ? 24.99f : 25.01f; tick(); } while (0)
+/* 两路 TEC 同向后自动模式两路都开着：两路水温都得动，才不会被判卡死 */
+#define tick100_water_live() do { g_tcs.tc1_act = (s_flick++ & 1) ? 24.99f : 25.01f; g_tcs.tc2_act = (s_flick & 1) ? 23.99f : 24.01f; tick100(); } while (0)
 
 static void enter_auto_healthy(void)
 {
@@ -236,20 +242,24 @@ static void bcast_rec(param_desc_t *p, uint8_t src) { g_bc_id = p->id; g_bc_src 
 
 int main(void)
 {
-    /* ====== WP-ZONE：分区规则 → 两路输出（四个目标都是默认 36.5）====== */
+    /* ====== WP-ZONE：分区规则 → 两路输出（四个目标都是默认 36.5）。
+     * 2026-12-10 晚（用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：两路同向——制冷相位
+     * TEC1、TEC2 都写 15.0 再开；制热相位都写 45.0；冷热都要时制冷优先。====== */
     enter_auto_healthy();
-    zone_demand(1, 0);                   /* 分区 0 实际 38.1 > 目标 + 1.5：冷阀开 → 冷源那一路制冷 */
+    zone_demand(1, 0);                   /* 分区 0 实际 38.1 > 目标 + 1.5：冷阀开 → 制冷相位 */
     tick();
     CHECK(control_state() == CTRL_COOL, "zone 0 too hot -> COOL");
-    CHECK(last_temp_ch == 1 && last_temp_v == 15.0f, "cool target 15.0 on TEC1 (常量)");
-    CHECK(last_tec_ch == 1 && last_tec_on == 1, "tec1 on");
+    CHECK(g_temp_of[1] == 15.0f && g_temp_of[2] == 15.0f && temp_calls == 2,
+          "cool target 15.0 on BOTH TECs (常量；两路同向)");
+    CHECK(g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1 && tec_calls == 2 && last_tec_on == 1,
+          "both TECs switched on in the same step (never one cooling while the other heats)");
     CHECK(last_fan == 1, "fan on");
 
     /* 阀全关（四区回目标）→ 退制冷 */
     zone_demand(0, 0);
     tick();
     CHECK(control_state() == CTRL_IDLE, "no valve open -> exit COOL");
-    CHECK(last_tec_on == 0, "tec off on exit");
+    CHECK(last_tec_on == 0 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "both TEC off on exit");
     CHECK(last_fan == 0, "fan off on exit");
     /* 中间带保持：分区 0 回到 38.0（= 目标 + 1.5，不算"大于"）→ 冷阀不动，仍在制冷 */
     zone_demand(1, 0);
@@ -258,13 +268,15 @@ int main(void)
     tick();
     CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "actual == target + 1.5: the open valve holds");
 
-    /* 分区 1 实际 35.4 < 目标 − 1.0：热阀开 → 热源那一路（TEC2）制热 */
+    /* 分区 1 实际 35.4 < 目标 − 1.0：热阀开、没有冷阀 → 制热相位：两路都写 45.0。
+     * 上一拍还在制冷 → 这是制冷 → 制热的换向：两路先关、再按新方向开（不带着输出换向）*/
     zone_demand(0, 1);
+    reset_stubs();
     tick();
     CHECK(control_state() == CTRL_HEAT, "zone 1 too cold -> HEAT");
-    CHECK(last_temp_ch == 2 && last_temp_v == 45.0f, "heat target 45.0 on TEC2 (常量)");
-    CHECK(last_tec_on == 1, "tec2 on");
-    CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 1, "HEAT: cold source off, hot source on");
+    CHECK(g_temp_of[1] == 45.0f && g_temp_of[2] == 45.0f && temp_calls == 2, "heat target 45.0 on BOTH TECs (常量)");
+    CHECK(g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1, "HEAT: both sources on, same direction");
+    CHECK(tec_calls == 4, "cooling -> heating: both TECs are switched off first, then on (4 TEC writes)");
     CHECK(last_fan == 1, "fan on heat");
     /* 热阀也关 → 退制热 */
     zone_demand(0, 0);
@@ -1051,8 +1063,8 @@ g_tcs.body_temp = 37.0f;                           /* 体温读数现在不驱�
               "K1 [WP-ZONE] a frozen body reading no longer trips the stuck check (60 s of HEAT)");
         CHECK(tcs_alarm_active(ALM_BODY_SENSOR) == 0 && tcs_alarm_active(ALM_SENSOR_OPEN) == 0,
               "K1 [WP-ZONE] no stuck alarm from the body reading");
-        CHECK(g_tcs.tec2_on == 1 && g_tcs.tec1_on == 0 && g_tcs.fan_on == 1,
-              "K1 outputs follow the zone rule (hot source on), not the body reading");
+        CHECK(g_tcs.tec2_on == 1 && g_tcs.tec1_on == 1 && g_tcs.fan_on == 1,
+              "K1 outputs follow the zone rule (heating phase: both TECs on), not the body reading");
 
         /* K2 未布防同样不判（原先：卡死判据不受布防门控，未布防也进 SAFE）*/
         enter_auto_healthy();
@@ -1266,6 +1278,7 @@ g_tcs.body_temp = 37.0f;                           /* 体温读数现在不驱�
             int n = 0;
             while (control_state() == CTRL_SAFE && n < 40) {
                 g_tcs.tc1_act = (n & 1) ? 24.99f : 25.01f;
+                g_tcs.tc2_act = (n & 1) ? 23.99f : 24.01f;   /* 两路同向：TEC2 也开着，它的水温也得动才放行 */
                 tick100();
                 n++;
             }
@@ -1932,7 +1945,7 @@ g_tcs.body_temp = 37.0f;                           /* 体温读数现在不驱�
         g_tcs.tec1_on = g_tcs.tec2_on = 0; g_tcs.fan_on = 0;   /* 清上一段用例留下的输出状态 */
         s_now = 10000u;
         (void)param_set(PARAM_ID_MODE, 1.0f, PARAM_SRC_WEB);
-zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TEC2 制热（WP-ZONE）*/
+zone_demand(0, 1);                          /* 分区 1 要热：规则想开两路 TEC 制热（WP-ZONE，两路同向）*/
         temp_fail = -2;                                /* 目标写被模块拒收 */
         reset_stubs();
         tick();
@@ -1940,8 +1953,8 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
               "P1 auto: rejected target must not open TCSW (stays IDLE)");
         temp_fail = 0;
         tick();
-        CHECK(control_state() == CTRL_HEAT && tec_on_calls == 1,
-              "P1 auto: next tick opens once the target is accepted");
+        CHECK(control_state() == CTRL_HEAT && tec_on_calls == 2 && g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1,
+              "P1 auto: next tick opens both once the targets are accepted");
 
         /* 手动通道同口径 */
         (void)param_set(PARAM_ID_MODE, 0.0f, PARAM_SRC_TOUCH);
@@ -2114,9 +2127,9 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     zone_demand(1, 0);                          /* 分区 0 要冷 → 自动 COOL：TC1 开（旧用例是体温 > 37.7）*/
     tick();                                    /* COOL：TC1 开 */
     CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "pump setup: auto COOL turns TEC1 on");
-    CHECK(g_tcs.pump1_on == 1 && last_pump_ch == 1 && last_pump_on == 1,
-          "pump1 is switched on by the same step that switches TEC1 on");
-    CHECK(g_tcs.pump2_on == 0 && pump_calls == 1, "pump2 stays off; exactly one pump write so far");
+    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && last_pump_ch == 2 && last_pump_on == 1,
+          "both pumps are switched on by the same step that switches the two TECs on (same direction)");
+    CHECK(pump_calls == 2, "exactly one pump write per pump");
 
     /* TEC 关 → 泵延停 30 s。延停从"TEC 关之后的第一个控制节拍"起算（泵策略在拍首，先于状态机）
      * WP-ZONE：阀全关、分区 0 回目标 → 冷阀关、TC1 关（规则在中间带是"保持"，不会自己关阀，所以这里把阀
@@ -2145,7 +2158,8 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     tick();
     CHECK(g_tcs.pump1_on == 1 && control_pump_warn() == 0, "auto resumes pump1 and clears the warning");
 
-    /* 强制开：TEC 关着也开；回自动后按延停停 */
+    /* 强制开：TEC 关着也开。回自动：TEC 刚关、延停窗（从 TEC 关的那一步算 30 s）还没走完 → 只走完剩余就停
+     * （2026-12-10 起窗的起点是 TEC 关的那一步，不再从"切回自动"重新起算）*/
     zone_demand(0, 0);
     tick();                                    /* COOL → IDLE：TC1 关 */
     CHECK(g_tcs.tec1_on == 0, "pump setup: TEC1 off");
@@ -2183,6 +2197,9 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     /* 急停：进入的那一拍两泵强制运行。2026-12-10（用户要求：泵要能在手动页面里手动开关，急停后也算）：
      * 安全态里泵的命令与手动入口**不再被拒**——用户点过哪一路，哪一路就按用户的设置走；没点过的那一路
      * 仍然强制运行；"回自动"= 交还给规则（安全态的规则就是强制运行）。原先这里断言的是"被拒 -2"，翻转。*/
+    for (int i = 0; i < 320; i++) poll100();    /* 32 s：两路 TEC 早就关了，延停窗也走完——下面解除后"立即停"才说明问题 */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0,
+          "pump setup: nothing running before the estop");
     tcs_emergency_stop();
     CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1,
           "estop forces both pumps on");
@@ -2205,14 +2222,68 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     poll100();
     CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && control_pump_mode(1) == PUMP_MODE_AUTO
           && control_pump_mode(2) == PUMP_MODE_AUTO, "SAFE: both pumps forced on again, both settings AUTO");
-    /* 确认解除：状态机在下一拍才离开 SAFE。输出全关，但两泵"仍在转"→ 自动模式从这一拍起算延停，不立即停 */
+    /* 确认解除：状态机在下一拍才离开 SAFE。输出全关；两路 TEC 在急停前就没在转、延停窗也早走完了 →
+     * 两泵立即停（2026-12-10 用户："急停恢复之后泵默认都是打开的，这个逻辑不对，没有 TEC 工作的时候泵不应该
+     * 自己打开"。原来这里断言的是"两泵再转 30 秒"：安全态的强制开被当成了"TEC 刚关"）*/
     tcs_alarm_ack();
     poll100();
     CHECK(control_state() != CTRL_SAFE && control_safety_latched() == 0, "pump setup: ack leaves SAFE");
-    CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0,
-          "after SAFE: TEC off, pumps keep running (the lag starts now)");
-    for (int i = 0; i < 310; i++) poll100();    /* 31 s */
-    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "after SAFE: both pumps stop at the end of the lag");
+    CHECK(g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "after SAFE: both TECs off");
+    poll100();                                  /* 解除的那一拍，泵策略跑在状态机之前（仍按安全态走）；这一拍才按规则走 */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0,
+          "after SAFE with no TEC working: both pumps stop at once");
+    for (int i = 0; i < 100; i++) poll100();     /* 再 10 s */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.pump2_on == 0, "and they stay off");
+
+    /* 急停打断正在跑的 TEC：延停从 TEC 被切断那一刻起算，安全态里照走（500ms 重申不会把它清掉）。
+     * 安全态 10 s 就解除 → 解除后再转剩余的约 20 s；到切断后满 30 s 停（带走余热 / 余冷的那 30 s 不能少）。*/
+    enter_auto_healthy();
+    reset_stubs();
+    zone_demand(1, 0);                          /* 自动制冷：TC1 开、泵 1 随之开 */
+    tick();
+    CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1 && g_tcs.pump1_on == 1,
+          "(setup) TEC1 running, pump1 on");
+    tcs_emergency_stop();
+    CHECK(control_state() == CTRL_SAFE && g_tcs.tec1_on == 0 && g_tcs.pump1_on == 1,
+          "estop cuts TEC1; pump1 is forced on");
+    for (int i = 0; i < 100; i++) poll100();    /* 10 s：20 次 500ms 重申 */
+    CHECK(g_tcs.pump1_on == 1, "still forced on 10 s into SAFE");
+    tcs_alarm_ack();
+    poll100();
+    CHECK(control_state() != CTRL_SAFE, "ack 10 s after the cut leaves SAFE");
+    CHECK(g_tcs.pump1_on == 1, "ack 10 s after the cut: pump1 keeps running (the run-on is not over)");
+    for (int i = 0; i < 150; i++) poll100();    /* 距切断约 25 s */
+    CHECK(g_tcs.pump1_on == 1, "25 s after the cut: still inside the 30 s run-on");
+    for (int i = 0; i < 70; i++) poll100();     /* 距切断约 32 s */
+    CHECK(g_tcs.pump1_on == 0, "the run-on ends 30 s after the TEC was cut, not 30 s after the release");
+
+    /* 安全态超过 30 s 才解除：延停早走完了 → 解除即停 */
+    enter_auto_healthy();
+    reset_stubs();
+    zone_demand(1, 0);
+    tick();
+    CHECK(g_tcs.tec1_on == 1 && g_tcs.pump1_on == 1, "(setup) TEC1 running again");
+    tcs_emergency_stop();
+    for (int i = 0; i < 320; i++) poll100();    /* 32 s */
+    CHECK(control_state() == CTRL_SAFE && g_tcs.pump1_on == 1, "still latched, pump1 still forced on");
+    tcs_alarm_ack();
+    poll100();
+    poll100();                                  /* 解除的那一拍泵策略仍按安全态走（见上一段）；这一拍才按规则走 */
+    CHECK(control_state() != CTRL_SAFE && g_tcs.pump1_on == 0,
+          "released after the run-on window: pump1 stops at once");
+
+    /* 手动"开"而 TEC 没在转，切回"自动"：立即停（同一条原则：没有 TEC 在工作，泵不自己开）*/
+    enter_auto_healthy();
+    (void)param_set(PARAM_ID_MODE, 0.0f, 4);     /* 手动 */
+    reset_stubs();
+    for (int i = 0; i < 320; i++) poll100();     /* 32 s：全停 */
+    CHECK(g_tcs.pump1_on == 0 && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0, "(setup) nothing running");
+    CHECK(control_apply_cmd(TCS_CMD_P1_ON) == 0, "pump1 force on with no TEC working");
+    poll100();
+    CHECK(g_tcs.pump1_on == 1, "the user's force on runs pump1");
+    CHECK(control_apply_cmd(TCS_CMD_P1_AUTO) == 0, "pump1 back to auto");
+    poll100();
+    CHECK(g_tcs.pump1_on == 0, "back to auto with no TEC working: pump1 stops at once (no 30 s run-on)");
 
     /* 通信类故障进的安全态（不是急停）同样强制开 */
     enter_auto_healthy();
@@ -2311,7 +2382,8 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     for (int i = 0; i < 6; i++) poll100();        /* 越过重申 */
     CHECK(g_tcs.pump1_on == 1, "UC8: stays forced on");
 
-    /* TTL：到点回自动（console 临时手动用的口径）；回自动后走延停，不突停 */
+    /* TTL：到点回自动（console 临时手动用的口径）；到点即停——TEC 没在转就没有延停
+     * （2026-12-10 前是再转 30 秒；与"急停恢复后泵不该自己开着"同一条原则）*/
     enter_auto_healthy();
     reset_stubs();
     g_tcs.body_temp = 37.0f;                    /* 带内：IDLE */
@@ -2324,7 +2396,7 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
     tick();                                    /* 距设置已过 1.0 s */
     CHECK(control_pump_mode(1) == PUMP_MODE_AUTO && g_tcs.pump1_mode == PUMP_MODE_AUTO,
           "TTL over: mode back to AUTO");
-    CHECK(g_tcs.pump1_on == 1, "TTL over: pump1 keeps running through the lag");
+    CHECK(g_tcs.pump1_on == 0, "TTL over: back to auto with no TEC working -> pump1 stops at once");
 
     /* 驱动写失败：如实记 OFF、请求保留、下一拍重试；驱动恢复后补上 */
     enter_auto_healthy();
@@ -2359,29 +2431,40 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
           "boot with a stored estop latch: first tick forces fan and both pumps on");
 
     /* ====== WP-ZONE（2026-12-10，老师新要求）：分区规则接进控制回路的接线 ======
-     * 规则本体（zone_sim.h）由 test_zone_sim.c 逐条覆盖；这里验的是接线：两路各自独立、目标每拍现取、
+     * 规则本体（zone_sim.h）由 test_zone_sim.c 逐条覆盖；这里验的是接线：两路同向（相位）、目标每拍现取、
      * 进 / 退自动模式的收尾、风扇全自动、500ms 评估节拍、急停阀全关与切阀拒绝、泵的"自动"算上阀、
      * 命令入口（cmd 20..36 与 CLAMP 返回）、快照用的输出方向。判别性见 tests/mutation_control.py 的 Z 段。*/
     {
         zone_view_t zv;
 
-        /* ZA-1 两路各自独立：有区要冷、同时有区要热 → 两路都开（COOL_AND_HEAT），各自的目标写各自那一路 */
+        /* ZA-1 两路同向（2026-12-10 晚，用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：
+         *     有区要冷、同时有区要热 → 制冷优先：两路 TEC 都制冷（同一个目标 15.0），要热那个区的热阀不开；
+         *     冷阀都没了才轮到制热：换向时两路先关再开，目标都是 45.0。永不一冷一热。*/
         enter_auto_healthy();
         reset_stubs();
         zone_demand(1, 1); tick();
-        CHECK(control_state() == CTRL_COOL_AND_HEAT, "ZA-1 a zone too hot and another too cold -> both sources on");
-        CHECK(g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1 && g_tcs.fan_on == 1, "ZA-1 TEC1 + TEC2 + fan on");
-        CHECK(temp_calls == 2 && last_temp_ch == 2 && last_temp_v == 45.0f,
-              "ZA-1 each source gets its own target (15.0 on TEC1, 45.0 on TEC2)");
+        CHECK(control_state() == CTRL_COOL, "ZA-1 a zone too hot and another too cold -> cooling wins (never COOL_AND_HEAT)");
+        CHECK(g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1 && g_tcs.fan_on == 1, "ZA-1 TEC1 + TEC2 + fan on, both cooling");
+        CHECK(temp_calls == 2 && g_temp_of[1] == 15.0f && g_temp_of[2] == 15.0f,
+              "ZA-1 both TECs get the SAME target (15.0): one direction for both");
         CHECK(g_tcs.pump1_on == 1 && g_tcs.pump2_on == 1, "ZA-1 both pumps follow their own TEC");
         (void)control_zone_view(&zv);
-        CHECK(zv.valve == 0x21 && znear(zv.temp_c[0], 38.1f) && znear(zv.temp_c[1], 35.4f)
+        CHECK(zv.valve == 0x01 && znear(zv.temp_c[0], 38.1f) && znear(zv.temp_c[1], 35.4f)
               && znear(zv.temp_c[2], 36.5f) && znear(zv.temp_c[3], 36.5f) && zv.zflags == TCS_ZFLAG_SIM,
-              "ZA-1 the view carries the valves, the simulated temps and the flag");
+              "ZA-1 the view carries the valves (the cold zone's hot valve is NOT opened), the simulated temps and the flag");
+        reset_stubs();
+        control_test_zone_set(0, 354u); tick();      /* 分区 0 也掉到太冷：冷阀全关 → 轮到制热 */
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1, "ZA-1 once no cold valve is left both TECs heat");
+        CHECK(tec_calls == 4 && g_temp_of[1] == 45.0f && g_temp_of[2] == 45.0f,
+              "ZA-1 cooling -> heating: both switched off first, then both get 45.0");
+        (void)control_zone_view(&zv);
+        CHECK(zv.valve == 0x30, "ZA-1 now both cold zones' hot valves are open, no cold valve");
         zone_demand(1, 0); tick();
-        CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1 && g_tcs.tec2_on == 0, "ZA-1 only cooling left");
+        CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1, "ZA-1 only cooling left: both TECs cooling");
+        reset_stubs();
         zone_demand(0, 1); tick();
-        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 1, "ZA-1 only heating left");
+        CHECK(control_state() == CTRL_HEAT && g_tcs.tec1_on == 1 && g_tcs.tec2_on == 1, "ZA-1 only heating left: both TECs heating");
+        CHECK(tec_calls == 4, "ZA-1 (heating after cooling) both TECs were switched off before the new direction");
         zone_demand(0, 0); tick();
         CHECK(control_state() == CTRL_IDLE && g_tcs.tec1_on == 0 && g_tcs.tec2_on == 0 && g_tcs.fan_on == 0,
               "ZA-1 nothing wanted -> everything off");
@@ -2464,8 +2547,8 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
         (void)param_set(PARAM_ID_MODE, 1.0f, 4);
         poll100();
         CHECK(control_state() == CTRL_COOL && g_tcs.tec1_on == 1, "ZA-4 the rule now owns TEC1 (cooling)");
-        CHECK(last_temp_ch == 1 && last_temp_v == 15.0f && last_tec_on == 1,
-              "ZA-4 the cool target is written before TEC1 is switched on again");
+        CHECK(g_temp_of[1] == 15.0f && g_temp_of[2] == 15.0f && last_tec_on == 1 && g_tcs.tec2_on == 1,
+              "ZA-4 the cool target is written to both TECs before they are switched on again (same direction)");
 
         /* ZA-5 手动页点阀 → 这一路泵真的转（TEC 不转）；急停：阀全关、锁存期间切阀与加减的口径 */
         enter_auto_healthy();
@@ -2574,11 +2657,14 @@ zone_demand(0, 1);                          /* 分区 1 要热：规则想开 TE
             CHECK(zv.valve == 0x01, "ZA-7 its own cold valve (zone 1 = bit0) is the one that opened");
         }
 
-        /* ZA-8 快照用的输出方向：规则开着的冷源那一路报制冷、热源那一路报制热；都不是规则开的照旧 */
+        /* ZA-8 快照用的输出方向：规则开着的那一路报当前相位（两路同向：都制冷或都制热）；都不是规则开的照旧 */
         enter_auto_healthy();
         zone_demand(1, 1); tick();
-        CHECK(control_tec_dir(1) == TEC_DIR_COOL && control_tec_dir(2) == TEC_DIR_HEAT,
-              "ZA-8 rule-driven channels report cool / heat");
+        CHECK(control_tec_dir(1) == TEC_DIR_COOL && control_tec_dir(2) == TEC_DIR_COOL,
+              "ZA-8 rule-driven channels report the phase (cooling wins when both are wanted)");
+        zone_demand(0, 1); tick();
+        CHECK(control_tec_dir(1) == TEC_DIR_HEAT && control_tec_dir(2) == TEC_DIR_HEAT,
+              "ZA-8 heating phase: both report heat");
         zone_demand(0, 0); tick();
         CHECK(control_tec_dir(1) == TEC_DIR_PAUSE && control_tec_dir(2) == TEC_DIR_PAUSE, "ZA-8 nothing on -> pause");
         (void)param_set(PARAM_ID_MODE, 0.0f, 4);

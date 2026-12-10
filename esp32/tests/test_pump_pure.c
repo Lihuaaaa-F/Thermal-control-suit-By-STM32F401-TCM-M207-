@@ -3,6 +3,8 @@
  *
  * 覆盖：AUTO 联动、30s 延停、FORCE_ON/OFF、TEC 冲突告警、SAFE 覆盖、
  * 模式切换与延时起点。构建注册见 tests/run_m207_tests.sh。
+ * 2026-12-10（用户：急停恢复后泵不该自己开着——没有 TEC 在工作泵就不该开）：延停只从 TEC 由开变关的
+ * 那一步起算、计真实时间。安全态强制开之后 / 手动"开"切回"自动"而 TEC 没在转 → 立即停。
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -49,18 +51,51 @@ int main(void)
     CHECK(pump_ch_step(&p, 92000, 1, 1) == 1 && p.warn == 0,
           "safety overrides force off -> on, no warn");
 
-    /* 退出 SAFE、TEC 关：AUTO 从"泵在转"起算延停 */
+    /* 先让 TEC 停下来、延停走完（泵已停）*/
+    CHECK(pump_ch_step(&p, 93000, 0, 0) == 0 && p.warn == 0, "force off, TEC off");
     pump_ch_set_mode(&p, PUMP_MODE_AUTO);
-    CHECK(pump_ch_step(&p, 100000, 0, 0) == 1, "auto after safety -> lag on");
-    CHECK(pump_ch_step(&p, 100000 + PUMP_RUNON_MS - 1, 0, 0) == 1, "safety lag 29.999s");
-    CHECK(pump_ch_step(&p, 100000 + PUMP_RUNON_MS, 0, 0) == 0, "safety lag expires");
+    CHECK(pump_ch_step(&p, 93000 + PUMP_RUNON_MS, 0, 0) == 0 && p.lag_active == 0,
+          "(setup) run-on over, pump off");
 
-    /* FORCE_ON → AUTO 时泵已停：不凭空延停 */
+    /* TEC 本来就没在转时进安全态：解除后立即停，不再转 30s。
+     * 原来只看"上一拍泵在转而这一拍 TEC 没开"，把安全态的强制开当成了"TEC 刚关"。*/
+    CHECK(pump_ch_step(&p, 200000, 0, 1) == 1, "safety forces the pump on although the TEC is off");
+    CHECK(pump_ch_step(&p, 260000, 0, 0) == 0 && p.lag_active == 0,
+          "safety released, TEC was never on -> pump stops at once");
+    CHECK(pump_ch_step(&p, 270000, 0, 0) == 0, "and it stays off");
+
+    /* 急停打断正在跑的 TEC：延停从 TEC 被切断的那一步起算，安全态里照走。
+     * 安全态 10s 就解除 → 解除后只补完剩余；到切断后满 30s 停（不是解除后再转 30s）。*/
+    CHECK(pump_ch_step(&p, 300000, 1, 0) == 1, "(setup) TEC on -> pump on");
+    CHECK(pump_ch_step(&p, 310000, 0, 1) == 1 && p.lag_active == 1,
+          "estop cuts the TEC: pump forced on, run-on counted from this step");
+    CHECK(pump_ch_step(&p, 320000, 0, 1) == 1, "still in SAFE 10 s later");
+    CHECK(pump_ch_step(&p, 320000, 0, 0) == 1, "SAFE released 10 s after the cut: pump keeps running (run-on left)");
+    CHECK(pump_ch_step(&p, 310000 + PUMP_RUNON_MS - 1, 0, 0) == 1, "run-on still on 29.999 s after the cut");
+    CHECK(pump_ch_step(&p, 310000 + PUMP_RUNON_MS, 0, 0) == 0, "run-on ends 30 s after the cut");
+
+    /* 安全态超过 30s 才解除：延停早走完了，解除即停 */
+    CHECK(pump_ch_step(&p, 400000, 1, 0) == 1, "(setup) TEC on again");
+    CHECK(pump_ch_step(&p, 410000, 0, 1) == 1, "estop again");
+    CHECK(pump_ch_step(&p, 410000 + PUMP_RUNON_MS + 5000, 0, 1) == 1, "SAFE outlasts the run-on: pump still forced on");
+    CHECK(pump_ch_step(&p, 410000 + PUMP_RUNON_MS + 6000, 0, 0) == 0,
+          "SAFE released after the run-on window: pump stops at once");
+
+    /* 手动"开"而 TEC 没在转，切回"自动"：没有 TEC 工作过，不延停，立即停（同一条原则）*/
     pump_ch_set_mode(&p, PUMP_MODE_ON);
-    CHECK(pump_ch_step(&p, 140000, 0, 0) == 1, "force on");
+    CHECK(pump_ch_step(&p, 500000, 0, 0) == 1, "force on");
     pump_ch_set_mode(&p, PUMP_MODE_AUTO);
-    CHECK(pump_ch_step(&p, 150000, 0, 0) == 1, "force->auto keeps running (lag)");
-    CHECK(pump_ch_step(&p, 150000 + PUMP_RUNON_MS, 0, 0) == 0, "force->auto lag expires");
+    CHECK(pump_ch_step(&p, 510000, 0, 0) == 0 && p.lag_active == 0,
+          "force->auto with the TEC off: pump stops at once (no run-on)");
+
+    /* TEC 刚关、延停窗没走完时强开再回自动：只走完剩余（窗的起点仍是 TEC 关的那一步）*/
+    CHECK(pump_ch_step(&p, 600000, 1, 0) == 1, "(setup) TEC on");
+    CHECK(pump_ch_step(&p, 610000, 0, 0) == 1 && p.lag_active == 1, "(setup) TEC off -> run-on from here");
+    pump_ch_set_mode(&p, PUMP_MODE_ON);
+    CHECK(pump_ch_step(&p, 620000, 0, 0) == 1, "force on during the run-on window");
+    pump_ch_set_mode(&p, PUMP_MODE_AUTO);
+    CHECK(pump_ch_step(&p, 630000, 0, 0) == 1, "back to auto: still inside the window -> pump on");
+    CHECK(pump_ch_step(&p, 610000 + PUMP_RUNON_MS, 0, 0) == 0, "and it ends with the window (20 s later, not 30)");
 
     /* 非法模式回 AUTO */
     pump_ch_set_mode(&p, 9);

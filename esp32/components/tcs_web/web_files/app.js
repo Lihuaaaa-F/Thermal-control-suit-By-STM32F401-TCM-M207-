@@ -93,46 +93,61 @@
    * 按"左冷右热"（TEC1 冷水箱、TEC2 热水箱）。与主控日志（web_status.c 的 web_tank_prefix）和屏幕
    * （ui_tank_remember）是同一条规则。泵、阀随它那一路的水箱叫：冷水泵 / 冷水阀。*/
   const tankDir = [1, 2];                                   // [TEC1, TEC2]：1 制冷 / 2 制热（手动方向的记忆）
-  let autoNames = false;                                    // 自动模式：名字按规则固定左冷右热（不动上面那份记忆）
-  const tankName = (ch) => (autoNames ? (ch === 2 ? '热水' : '冷水') : (tankDir[ch - 1] === 2 ? '热水' : '冷水'));
+  let autoNames = false;                                    // 自动模式：水箱按相位叫（下面那份记忆），泵阀按角色叫
+  let autoDir = 0;                                          // 自动模式的相位记忆：0 还没出现过 / 1 两块都在制冷 / 2 都在制热
+  /* 2026-12-10 晚（用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：自动模式两路 TEC 同向，
+   * 两块水箱是同一个相位——哪一路在制冷，两块都叫冷水箱；哪一路在制热，都叫热水箱；都没开（待机）停在最后一个
+   * 相位，还没出现过相位时按两路的角色（左冷右热）。相位记忆只在自动模式里记（手动时反着用过再切自动，名字不被
+   * 带偏）；设定跟着名字走（tankTarget），永远对得上。屏幕 ui_tank_auto_remember / ui_tank_hot_show 同一条规则。*/
+  const tankName = (ch) => (autoNames ? (autoDir === 1 ? '冷水' : autoDir === 2 ? '热水' : (ch === 2 ? '热水' : '冷水'))
+                                     : (tankDir[ch - 1] === 2 ? '热水' : '冷水'));
+  /* 泵与它的阀：手动模式随它那一路的水箱叫；自动模式按两路的角色（泵1 = 冷源那一路，泵2 = 热源那一路）。
+   * 两块水箱同名之后泵阀不能再随水箱叫——否则同一分区的两个阀都叫冷水阀。*/
+  const pumpName = (ch) => (autoNames ? (ch === 2 ? '热水' : '冷水') : (tankDir[ch - 1] === 2 ? '热水' : '冷水'));
   function rememberTanks(tecDir) {
     const d1 = tecDir & 0x0F, d2 = (tecDir >> 4) & 0x0F;
     if (d1 === 1 || d1 === 2) tankDir[0] = d1;
     if (d2 === 1 || d2 === 2) tankDir[1] = d2;
   }
   /* 2026-12-10（用户要求）：
-   * ① 自动模式下名字固定左冷右热——主控的分区规则就是 TEC1 制冷（冷源）、TEC2 制热（热源）。手动时反着用过再切自动，
-   *    名字原先停在"热水箱 / 冷水箱"，要与下面固定左冷右热的设定温度对不上（屏幕 ui_tank_hot_update 同一条规则）。
+   * ① 自动模式下名字与设定对得上：设定跟着显示的名字走（制冷相位两块 15 °C、制热相位两块 45 °C）。手动时反着用过
+   *    再切自动，名字不会被手动那次带偏（相位记忆只记自动模式里见过的方向）。
    * ② 水箱卡的"设定"= 这一路水箱当前的目标温度（主控写进 M207 的那个值），不再显示参数 0x01 / 0x02
    *    （tc1_set / tc2_set：没有控制路径读它们，默认 25.0）。手动模式按水箱身份取参数 0x0F 制冷目标 / 0x10 制热目标；
    *    自动模式是主控的安全常量（冷源 15 °C、热源 45 °C）。转储 / 老固件的注册表里没有这两个参数时退回 st 的 tc*_set
    *    （与屏幕 ui_tank_target 同一条规则）。*/
   const TGT_COOL_ID = 0x0F, TGT_HEAT_ID = 0x10, TGT_AUTO = { 1: 15, 2: 45 };
   function namesForMode(s) {
-    rememberTanks(num(s.tec_dir, 0));
+    const td = num(s.tec_dir, 0), d1 = td & 0x0F, d2 = (td >> 4) & 0x0F;
+    rememberTanks(td);
     autoNames = num(s.mode) === 1;
+    // 自动模式（两路 TEC 同向）：哪一路在制冷 → 两块都叫冷水箱；哪一路在制热 → 都叫热水箱；都没开不动
+    if (autoNames) {
+      if (d1 === 1 || d2 === 1) autoDir = 1;
+      else if (d1 === 2 || d2 === 2) autoDir = 2;
+    }
   }
   function tankTarget(ch, s) {
-    if (num(s.mode) === 1) return TGT_AUTO[ch];
+    if (num(s.mode) === 1) return TGT_AUTO[tankName(ch) === '热水' ? 2 : 1];   // 跟着显示的名字：制冷相位 15、制热相位 45
     const v = val(tankName(ch) === '热水' ? TGT_HEAT_ID : TGT_COOL_ID, NaN);
     return isFinite(v) ? v : num(s['tc' + ch + '_set'], NaN);
   }
   let tankKey = '';
   function renderNames() {
-    const n1 = tankName(1), n2 = tankName(2), key = n1 + n2;
+    const n1 = tankName(1), n2 = tankName(2), p1 = pumpName(1), p2 = pumpName(2), key = n1 + n2 + p1 + p2;
     if (key === tankKey) return;                           // 同文不重设（与其它文字节点同一口径）
     tankKey = key;
     txt($('name-tc1'), n1 + '箱'); txt($('name-tc2'), n2 + '箱');
     txt($('name-tec1'), n1 + '箱 TEC'); txt($('name-tec2'), n2 + '箱 TEC');
-    txt($('name-pump1'), n1 + '泵'); txt($('name-pump2'), n2 + '泵');
+    txt($('name-pump1'), p1 + '泵'); txt($('name-pump2'), p2 + '泵');
     txt($('lg-tc1'), n1 + '箱'); txt($('lg-tc2'), n2 + '箱');
     $('card-tc1').setAttribute('aria-label', n1 + '箱，查看温度曲线');
     $('card-tc2').setAttribute('aria-label', n2 + '箱，查看温度曲线');
     store.series[0].name = n1 + '箱'; store.series[1].name = n2 + '箱';
   }
-  // WP-ZONE 命令 20..36 的名字（阀随它那一路的水箱叫冷水阀 / 热水阀）：用在"设备未确认 …"一类的提示里
+  // WP-ZONE 命令 20..36 的名字（阀随它那一路的泵叫冷水阀 / 热水阀）：用在"设备未确认 …"一类的提示里
   const zoneCmdName = (c) => (c >= 20 && c <= 27) ? '分区' + ((c - 20) % 4 + 1) + ' 体温' + (c < 24 ? ' −0.1' : ' +0.1')
-    : (c >= 28 && c <= 35) ? tankName(c <= 31 ? 1 : 2) + '阀' + ((c - 28) % 4 + 1) + ' 切换'
+    : (c >= 28 && c <= 35) ? pumpName(c <= 31 ? 1 : 2) + '阀' + ((c - 28) % 4 + 1) + ' 切换'
     : (c === 36) ? '分区体温恢复默认' : '';
   /* 分区面板：四个分区（腋下 / 前胸 / 后背 / 手臂）。分区体温是主控内存里的模拟值（30.0–42.0，步进 0.1，
    * 命令 20..27 = 减 / 加）；目标是参数 0x0B..0x0E（走 set，与参数页同一条路）；阀是模拟的开关（命令 28..35 =
@@ -178,8 +193,8 @@
       for (let p2 = 1; p2 <= 2; p2++) {
         const on = fresh && ((valve >> ((p2 - 1) * 4 + z)) & 1) === 1, b = r.v[p2 - 1];
         b.setAttribute('aria-pressed', on);
-        txt(b, (on ? '● ' : '○ ') + tankName(p2) + '阀');
-        b.title = tankName(p2) + '箱那一泵在' + ZONE_NAME[z] + '的阀（模拟）；' + (auto ? '自动模式下由规则接管' : '点一下切换开 / 关');
+        txt(b, (on ? '● ' : '○ ') + pumpName(p2) + '阀');
+        b.title = pumpName(p2) + '箱那一泵在' + ZONE_NAME[z] + '的阀（模拟）；' + (auto ? '自动模式下由规则接管' : '点一下切换开 / 关');
         b.disabled = locked || !fresh || auto;                  // 阀进锁：这里写全，免得把 setLocked 刚禁用的又放开
       }
       txt(r.tgt, ok ? show.toFixed(1) : '—');
@@ -188,7 +203,7 @@
     });
     vis($('zone-sim'), fresh && (num(s.zflags, 0) & 1) === 1);
     txt($('zone-hint'), auto
-      ? '自动模式：每 0.5 秒比较分区体温与目标——高出 1.5 °C 开冷水阀，低于 1.0 °C 开热水阀；阀由规则接管，切到手动后才能点。'
+      ? '自动模式：每 0.5 秒比较分区体温与目标——高出 1.5 °C 开冷水阀，低于 1.0 °C 开热水阀；两个 TEC 只同向工作，既要冷又要热时先制冷；阀由规则接管，切到手动后才能点。'
       : '手动模式：分区体温用 − / ＋ 调（模拟值，30.0–42.0 °C），阀点一下切换；切到自动后由规则接管。');
   }
 
@@ -392,7 +407,7 @@
   let almKey = '';
   function renderStatus() {
     const s = store.st || {}, safe = num(s.state) === 3;
-    namesForMode(s);                                     // WP-ZONE：水箱的名字跟 TEC 的方向走（自动模式固定左冷右热）
+    namesForMode(s);                                     // WP-ZONE：水箱的名字跟 TEC 的方向走（自动模式 = 两路同向的相位）
     renderNames();
     FIELDS.forEach((f) => set(f[0], f[1](s)));
     /* 风扇键的文字只说 开 / 关（2026-12-10 起手动模式下安全态里也能手动开关风扇，原先安全态写死的"全速"不再成立）*/

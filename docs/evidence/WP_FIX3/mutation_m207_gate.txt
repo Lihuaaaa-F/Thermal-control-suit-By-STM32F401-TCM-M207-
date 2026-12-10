@@ -1,0 +1,10 @@
+[current] PASS=47 FAIL=0
+[mut] G01 闸不拦 m207_tec 的开                          CAUGHT by 10 checks, e.g. TEC1 ON dropped (-3)
+[mut] G02 闸不拦 raw 帧里的开                             CAUGHT by 11 checks, e.g. raw TCSW=1 dropped
+[mut] G03 上电不重新落下闸                                 CAUGHT by 2 checks, e.g. init re-arms the gate
+[mut] G04 闸把"关"也拦了                                 CAUGHT by 3 checks, e.g. OFF still accepted
+[mut] G05 闸拦下但不计数                                  CAUGHT by 4 checks, e.g. both drops counted
+[mut] G06 raw 判定认不出小写的 TCSW                        CAUGHT by 3 checks, e.g. lower-case raw TCSW=1 dropped too
+[mut] G07 raw 判定只看有没有数字、不看是不是 0                    CAUGHT by 11 checks, e.g. raw TCSW=1 dropped
+mutation_m207_gate: ALL AS EXPECTED
+exit=0

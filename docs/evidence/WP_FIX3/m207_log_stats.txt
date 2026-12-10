@@ -1,0 +1,46 @@
+总行 39767，M207P 行 3836
+I (23421) M207: [M207P] tick_max=240ous (fsm_max=93ous; budget 1000/300) tx=25 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1516W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+tcs I (33421) M207: [M207P] tick_max=250ous (fsm_max=94ous; budget 1000/300) tx=35 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1516W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+tcs I (313423) M207: [M207P] tick_max=1507ous (fsm_max=91ous; budget 1000/300) tx=2030 rxline=2030 perr=1 nak=0 vok=182 rsend=0 off=0 qdrop=0 wdrop=0 stk=1148W | unexpected=4 txdrop=0 linedrop=0 lat_max=50ms lat_avg=50ms lat_n=39
+I (323423) M207: [M207P] tick_max=444ous (fsm_max=141ous; budget 1000/300) tx=2081 rxline=2081 perr=1 nak=0 vok=182 rsend=0 off=0 qdrop=0 wdrop=0 stk=1148W | unexpected=4 txdrop=0 linedrop=0 lat_max=50ms lat_avg=49ms lat_n=40
+  3836  lat_avg/lat_max = nomatch
+其它 M207 相关种类 62
+   4229  I (449271) M207: verify OK ch=TC1 TCSW=0.000 (want 0.000)
+    434  W (302523) M207: module ch2 TCACTCUR out of range (-0.001) — ignored
+    235  tcs I (467321) M207: verify OK ch=TC2 TCSW=0.000 (want 0.000)
+     77  tcs I (8020373) M207: module TCADJTEMP ch=1 = 26.00 (cache mirror at R5)
+     53  I (308473) M207: module TCADJTEMP ch=1 = 26.00 (cache mirror at R5)
+     35  tcs W (310073) M207: module ch2 TCACTCUR out of range (-0.001) — ignored
+     29  I (267723) M207: verify OK ch=TC1 TCADJTEMP=1.000 (want 1.000)
+     28  tcs I (352523) M207: safe-off ch=1: superseded 0 queued + 1 unconfirmed TCSW write(s)
+     20  tcs I (282823) M207: verify OK ch=TC1 TCADJTEMP=40.000 (want 40.000)
+     18  I (3276) M207: [M207LB] int parse 4/12 PASS (CMD:REPLY=0)
+     15  tcs I (257073) M207: reply ch=1 TCPIDP=0.400
+     15  I (411773) M207: safe-off ch=2: superseded 0 queued + 1 unconfirmed TCSW write(s)
+     10  tcs I (8311373) M207: reply ch=1 TCPIDTI=80.000
+     10  tcs I (8312223) M207: reply ch=1 TCPIDTD=0.100
+======
+日志时长 177.1 分钟；out-of-range 434 条；not-supported 0 条
+读数分布（通道, 参数, 值）: 条数
+   ch2 TCACTCUR -0.001 : 429
+   ch1 TCACTCUR -0.001 : 5
+out-of-range 按 10 分钟桶：
+   0:17 1:43 2:41 3:27 4:29 5:19 6:27 7:20 8:15 9:29 10:41 11:24 12:24 13:18 14:9 15:18 16:23 17:10
+M207P 行 3836 | 带 lat 的 3835 | lat_max=0（窗内没有查询） 693
+  lat_max=0ms: 693
+  lat_max=50ms: 3076
+  lat_max=51ms: 9
+  lat_max=52ms: 6
+  lat_max=53ms: 10
+  lat_max=54ms: 12
+  lat_max=55ms: 25
+  lat_max=100ms: 4
+0 < lat_max <= 55ms: 3138 | > 55ms: 4
+qdrop/txdrop/linedrop 非零的窗: 11
+evidence file chars 2244
+
+[补记 2026-12-10 晚：上面 "qdrop/txdrop/linedrop 非零的窗: 11" 的读法]
+那三个是累计计数器，每个 10 s 窗原样打印。11 个窗非零 = linedrop 累计 1 次（t = 693–793 s，那一段 off=1 模块离线）；
+qdrop / txdrop 全程为 0。带时延的 3835 个窗里 3138 个 0 < lat_max <= 55 ms，4 个到 100 ms，其余 693 个窗内没有查询（lat_max = 0）。
+日志里 TCSW 的回读是 0.000（verify OK ch=TC1 TCSW=0.000）——采样期间 TEC 输出是关着的，正是模块回 -0.001 的那种状态。
+

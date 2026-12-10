@@ -60,11 +60,11 @@ static portMUX_TYPE s_qmux = portMUX_INITIALIZER_UNLOCKED;
 #define M207_ELEC_REPLY_TICKS 2u /* 电学量应答窗 100ms（2 拍；只借温度空档，不能占满温度窗）*/
 #define M207_FAIL_LIMIT  5       /* 5 连败离线（F5）*/
 #define M207_PROBE_TICKS 20u     /* 离线探测 1s */
-/* 电学量(V/I)最小间隔 500ms：4 个量轮转 → 每个值约 2s 刷新一次。
- * 2026-12-02 用户要求放慢；上限受 M207_ELEC_STALE_MS=3s 约束，不能再慢。
+/* 电学量(V/I)最小间隔（2026-11-26 起是 500ms：4 个量轮转 → 每个值约 2s 刷新一次）。
+ * 2026-12-02 用户要求放慢到下面的 800ms；间隔的上限受 M207_ELEC_STALE_MS 约束，不能再慢。
  * （试过 1s 间隔：温度应答窗把空档吃掉，实测掉到 ~11s/值 → 功率显示变未知，已回退。）*/
-#define M207_ELEC_POLL_TICKS 16u /* 电学量(V/I)最小间隔 800ms：4 个量轮转 → 每个值约 3.2s
-                                  * （受 M207_ELEC_STALE_MS=5s 约束，不能再慢）*/
+#define M207_ELEC_POLL_TICKS 16u /* 电学量(V/I)最小间隔 800ms：4 个量轮转 → 每个值约 3.5s
+                                  * （M207_ELEC_STALE_MS=10s；没应答的那一条下次空档原样重问一次）*/
 #define M207_Q_LEN       16
 #define M207_CMD_MAX     40
 #define M207_OPEN_DEBOUNCE 3   /* 连续 =2 次数达标才判断线（防交错误归属）*/
@@ -216,9 +216,13 @@ static uint32_t s_next_status_tick;       /* 下一次状态轮询的拍号；0=
  * 只借温度轮询的空档：温度查询的应答到了之后、下一次温度轮询之前才问，而且应答窗必须在下一次
  * 温度轮询之前结束——温度轮询（500ms 交替）与应答截止不被拖慢，回码也不会被误归给温度查询
  * （errcode=2 同时是"传感器开路"的码）。电学查询的超时 / 被拒不计链路失败（轴分离：
- * comm fail 只由温度轮询的应答窗超时判定）。连续 3 次没拿到就判"模块不支持"、停止轮询，
- * 只留一条日志；复联后清零重试。取值经 m207_elec_get()，带数据龄（太旧按未知，见 M207_ELEC_STALE_MS）。*/
-#define M207_ELEC_FAIL_LIMIT   3     /* 连续无应答 / 被拒这么多次 → 模块不支持，停发 */
+ * comm fail 只由温度轮询的应答窗超时判定）。模块明说不认（回 CMD:REPLY=2）连续 3 次 → 判
+ * "模块不支持"、停止轮询，只留一条日志，复联后清零重试。只是没应答不算不支持：那一条下次
+ * 空档原样重问一次（最多一次）；连续 3 次没应答 → 退避 30s 再试（2026-12-10：原来无应答也
+ * 永久停发，一时丢帧就让功率一直"未知"到复联）。应答到了但数值不可用（坏值）算应过，不计失败。
+ * 取值经 m207_elec_get()，带数据龄（太旧按未知，见 M207_ELEC_STALE_MS）。*/
+#define M207_ELEC_FAIL_LIMIT   3     /* 连续被拒这么多次 → 模块不支持，停发；连续无应答这么多次 → 退避 */
+#define M207_ELEC_BACKOFF_TICKS 600u /* 连续无应答达上限后的退避（30s），到点再试 */
 typedef struct {
     float    volt, cur;                /* 最近值；V（制热为负）/ A（非负）*/
     uint32_t vms, cms;                 /* 各自最近一次取到的真实毫秒 */
@@ -231,6 +235,7 @@ static uint32_t s_elec_deadline;       /* 应答截止拍号 */
 static uint32_t s_elec_next_tick;      /* 最早可发下一条的拍号 */
 static uint32_t s_elec_issued_tick;    /* 在途那一条发出的拍号 */
 static uint8_t  s_elec_fail;           /* 连续失败次数 */
+static uint8_t  s_elec_retry;          /* 0=无；1=下一次空档原样重问刚问的那条；2=在途 / 刚问的这条就是重问 */
 static uint8_t  s_elec_unsupported;    /* 1 = 模块不认这两条，已停发（复联后清零重试）*/
 static const char s_elec_q[4][18] = {
     "TC1:TCACTVOL?\r", "TC1:TCACTCUR?\r", "TC2:TCACTVOL?\r", "TC2:TCACTCUR?\r",
@@ -497,6 +502,8 @@ static void m207_go_online(const char *why)
     M207_LOGI("online (%s)", why);
     s_next_status_tick = 0;                /* X04-F-05：复联后马上读一次模块保护状态 */
     s_elec_unsupported = 0;                /* m1（模式页）：复联后重新试电学量查询 */
+    s_elec_fail = 0;
+    s_elec_retry = 0;                      /* 离线期间记下的失败与重问一并作废 */
     /* 复联重同步（E-08 预研）：目标温度只读回；TEC 该关的通道经安全关断旁路补发 TCSW=0
      * （X03-F-07：先于只读查询上线路，且自带一次回读确认），该开的通道只读回 TCSW?。
      * 不在这里开环恢复 TEC：模块侧是什么就镜像什么，要不要重开由 control 裁决。
@@ -538,6 +545,8 @@ static void m207_go_offline(void)
     s_stat.offline++;
     s_waiting = 0;
     s_elec_wait = 0;                     /* m1（模式页）：在途的电学查询随离线作废（不计失败）*/
+    s_elec_fail = 0;
+    s_elec_retry = 0;
     tcs_alarm_raise(ALM_M207);           /* F5：粘滞至人工 ack（tcs_alarm_ack）*/
     M207_LOGW("OFFLINE (%u fails) → ALM_M207, writes halted, SAFE by control",
               (unsigned)s_fail);
@@ -602,23 +611,27 @@ int m207_module_status(uint8_t ch, m207_mod_status_t *out)
 }
 
 /* ====== 电学量：入缓存的纯化、轮询子状态机与取值（m1"模式"页"）====== */
-/* 应答数值入缓存前的纯化：负零吃掉（真机电流回 -0.000）；电流恒为正，负值按坏值处理；
+/* 应答数值入缓存前的纯化：负零吃掉（真机电流回 -0.000）；电流恒为正，负值按坏值处理——
+ * 但 0 附近的负值是关着时的读数抖动，按 0 收下（真机 2026-12-10：TC2 的 TCACTCUR 在输出关着时
+ * 约 15~25% 的应答是 -0.001，按坏值丢掉后该值停更、5s 后功率画"未知"）；
  * 非有限值、明显超出量程的值按坏值处理（电压制热为负；量程上限远高于模块的 TCMAXV，
  * 只用来挡住垃圾值——同时也保证 0.01V / 0.01A 的定点打包永远不会溢出）。
  * 返回 1 = 可用（*out 填出），0 = 坏值。*/
 #define M207_ELEC_V_MAX   100.0f
 #define M207_ELEC_I_MAX    50.0f
+#define M207_ELEC_I_ZERO_A 0.01f   /* 电流绝对值不超过它按 0（分辨率 0.001A；比它更负的仍是坏值）*/
 static int m207_elec_sanitize(float v, int is_cur, float *out)
 {
     if (!isfinite(v)) return 0;
     if (v == 0.0f) v = 0.0f;              /* -0.0 → +0.0 */
+    if (is_cur && v < 0.0f && v >= -M207_ELEC_I_ZERO_A) v = 0.0f;
     if (is_cur && v < 0.0f) return 0;
     if (v < -M207_ELEC_V_MAX || v > (is_cur ? M207_ELEC_I_MAX : M207_ELEC_V_MAX)) return 0;
     *out = v;
     return 1;
 }
 
-/* 模块不认这两条：只留一条日志，停止轮询（复联后重试）*/
+/* 模块明说不认这两条（回码拒绝）：只留一条日志，停止轮询（复联后重试）*/
 static void m207_elec_give_up(const char *why)
 {
     s_elec_unsupported = 1;
@@ -632,10 +645,32 @@ static void m207_elec_result(int ok, const char *why)
     s_elec_wait = 0;
     if (ok) {
         s_elec_fail = 0;
+        s_elec_retry = 0;
         return;
     }
+    if (s_elec_retry == 0u) s_elec_retry = 1u;   /* 第一次没拿到：下次空档原样重问一次 */
     if (s_elec_fail < 255u) s_elec_fail++;
-    if (s_elec_fail >= M207_ELEC_FAIL_LIMIT) m207_elec_give_up(why);
+    if (strcmp(why, "rejected") == 0) {
+        if (s_elec_fail >= M207_ELEC_FAIL_LIMIT) m207_elec_give_up(why);
+        return;
+    }
+    if (s_elec_fail >= M207_ELEC_FAIL_LIMIT) {
+        /* 连续没应答：不判"不支持"（可能只是一时丢帧），退避一段时间再试一条；
+         * 退避期间不发，所以这条日志每个退避周期至多一行。*/
+        s_elec_fail = 0;
+        s_elec_next_tick = s_tick + M207_ELEC_BACKOFF_TICKS;
+        M207_LOGW("TCACTVOL/TCACTCUR unanswered x%u: pause %us, then try again "
+                  "(power reads unknown meanwhile)", (unsigned)M207_ELEC_FAIL_LIMIT,
+                  (unsigned)(M207_ELEC_BACKOFF_TICKS * M207_TICK_MS / 1000u));
+    }
+}
+
+/* 应答到了但数值不可用（坏值）：模块是应了的——等待结束、不计失败（这一条不重问，照旧轮转：
+ * 一直回坏值的量重问也是坏值，白占空档、拖慢别的量）。*/
+static void m207_elec_bad_value(void)
+{
+    s_elec_wait = 0;
+    s_elec_fail = 0;
 }
 
 /* 本拍的发送名额给了别的帧：在途的电学等待作废——那一帧的回码不能被当成电学查询的应答。
@@ -665,12 +700,18 @@ static const char *m207_elec_poll(void)
     /* 空档要放得下一个应答窗：截止拍必须早于下一次温度轮询（温度轮询永不被它挤后，
      * 它的回码也永远不会落进温度查询的等待窗）*/
     if (s_tick + M207_ELEC_REPLY_TICKS >= s_next_poll) return NULL;
-    q = (uint8_t)((s_elec_idx + 1u) % 4u);
+    if (s_elec_retry == 1u) {             /* 上一条没拿到：原样重问一次（记成 2：它再没拿到就轮转走）*/
+        q = s_elec_idx;
+        s_elec_retry = 2u;
+    } else {
+        q = (uint8_t)((s_elec_idx + 1u) % 4u);
+        s_elec_retry = 0u;
+    }
     s_elec_idx = q;
     s_elec_wait = 1;
     s_elec_issued_tick = s_tick;
     s_elec_deadline = s_tick + M207_ELEC_REPLY_TICKS;
-    s_elec_next_tick = s_tick + M207_ELEC_POLL_TICKS;   /* 电学量限速：每个值约 2s */
+    s_elec_next_tick = s_tick + M207_ELEC_POLL_TICKS;   /* 电学量限速：每个值约 3.5s */
     return s_elec_q[q];
 }
 
@@ -935,8 +976,8 @@ static void m207_handle_line(const char *line)
         }
     } else if (r.kind == M207_KIND_REPLY &&
                (strcmp(r.param, "TCACTVOL") == 0 || strcmp(r.param, "TCACTCUR") == 0)) {
-        /* m1（模式页）：电学量应答（只读状态）。数值入缓存；真机电流可回 -0.000（负零吃掉）。
-         * 不报警、不进 SAFE、不计链路失败。*/
+        /* m1（模式页）：电学量应答（只读状态）。数值入缓存；真机电流可回 -0.000 / -0.001
+         * （0 附近的负值按 0 收下）。不报警、不进 SAFE、不计链路失败。*/
         m207_elec_st_t *e = &s_elec[r.module];
         int is_cur = (strcmp(r.param, "TCACTCUR") == 0);
         float v;
@@ -944,6 +985,7 @@ static void m207_handle_line(const char *line)
             s_stat.parse_err++;
             M207_LOGW("module ch%u %s out of range (%.3f) — ignored",
                       (unsigned)r.module, r.param, (double)r.value);
+            if (s_elec_wait) m207_elec_bad_value();   /* 模块应了：别等超时，也别记它一笔失败 */
         } else {
             if (is_cur) { e->cur = v;   e->cms = s_now_ms; e->chave = 1; }
             else        { e->volt = v;  e->vms = s_now_ms; e->vhave = 1; }
@@ -1311,6 +1353,7 @@ void m207_core_init(const m207_core_io_t *io)
     s_elec_next_tick = 0;
     s_elec_issued_tick = 0;
     s_elec_fail = 0;
+    s_elec_retry = 0;
     s_elec_unsupported = 0;
 #if CONFIG_TCS_SIM
     memset(s_wsim, 0, sizeof(s_wsim));   /* S 线 i3：台架水温注入从头开始 */

@@ -1,0 +1,12 @@
+[current] test_pump_pure PASS=38 FAIL=0
+[current] test_control_esp32 PASS=537 FAIL=0
+[mut] P01 只要“泵在转而 TEC 没开”就起算延停（改坏前的老规则）                CAUGHT by pumppure: 8 条，如 lag expires at 30s；control: 12 条，如 pump1 stops once the 30 s lag is over（急停恢复后泵又转 30s）
+[mut] P02 延停窗永不结束（TEC 关后泵一直转）                          CAUGHT by pumppure: 9 条，如 lag expires at 30s；control: 9 条，如 pump1 stops once the 30 s lag is over
+[mut] P03 不记上一拍的 tec_on（永远看不到 TEC 由开变关）                CAUGHT by pumppure: 10 条，如 auto tec off -> lag on；control: 4 条，如 pump1 still running 29.0 s into the lag（TEC 关后没有延停）
+[mut] P04 TEC 由开变关也不起算延停                               CAUGHT by pumppure: 10 条，如 auto tec off -> lag on；control: 4 条，如 pump1 still running 29.0 s into the lag
+[mut] P05 自动档不看延停窗                                     CAUGHT by pumppure: 9 条，如 auto tec off -> lag on；control: 4 条，如 pump1 still running 29.0 s into the lag
+[mut] P06 安全态不强制开泵（按规则走）                               CAUGHT by pumppure: 2 条，如 safety forces the pump on although the TEC is off；control: 3 条，如 SAFE: AUTO hands the pump back to the rule (forced on)
+[mut] P07 安全态期间把延停计时清掉（急停切断了 TEC，解除后余下的一段不转了）          CAUGHT by pumppure: 3 条，如 estop cuts the TEC: pump forced on, run-on counted from this step；control: 1 条，如 25 s after the cut: still inside the 30 s run-on
+[mut] P08 pumps_force_on 把延停计时清掉（500ms 重申一次，计时永远走不完）   CAUGHT by control: 1 条，如 25 s after the cut: still inside the 30 s run-on
+mutation_pump_policy: ALL AS EXPECTED
+exit=0

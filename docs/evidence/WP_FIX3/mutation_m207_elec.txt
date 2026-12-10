@@ -1,0 +1,15 @@
+[current] PASS=99 FAIL=0
+[mut] E01 0 附近的负电流仍按坏值丢                            CAUGHT by 3 checks, e.g. current -0.001 (real module, output off) is taken as 0.0 A, not dropped (got 1.000000)
+[mut] E02 负电流一概按 0 收（坏值也收）                         CAUGHT by 1 checks, e.g. negative current ignored, last good value kept (got 0.000000)
+[mut] E03 没应答不重问                                   CAUGHT by 6 checks, e.g. after a lost reply the same query is asked again (got TC2:TCACTVOL?)
+[mut] E04 重问没拿到还接着重问（在一条上打转）                       CAUGHT by 1 checks, e.g. no second re-ask: the rotation moves on (got TC1:TCACTCUR?)
+[mut] E05 成功的应答不取消排下的重问                            CAUGHT by 1 checks, e.g. a reply that arrives late cancels the queued re-ask (got TC1:TCACTCUR?)
+[mut] E06 没应答 3 次又回到永久停发                           CAUGHT by 5 checks, e.g. timeouts are NOT read as 'module does not support them'
+[mut] E07 模块回码拒绝也不停发                               CAUGHT by 4 checks, e.g. marked unsupported
+[mut] E08 连续没应答不退避                                 CAUGHT by 2 checks, e.g. no attempts during the 30 s pause
+[mut] E09 退避期没等满                                   CAUGHT by 2 checks, e.g. no attempts during the 30 s pause
+[mut] E10 坏值应答仍等超时、记失败                             CAUGHT by 6 checks, e.g. (setup) TC2 current 1.0 cached
+[mut] E11 陈旧判据退回 5s                                CAUGHT by 3 checks, e.g. still valid with a data age of about 7 s (one lost rotation; age 8500)
+[mut] E12 陈旧判据放宽到永不过期                              CAUGHT by 2 checks, e.g. a channel whose values are all bad reads unknown once stale
+mutation_m207_elec: ALL AS EXPECTED
+exit=0

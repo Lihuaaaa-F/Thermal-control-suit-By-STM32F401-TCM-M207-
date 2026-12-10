@@ -88,6 +88,29 @@ MUTATIONS = [
      "等价（平台相关）：本机 lroundf(NaN) 回 LONG_MIN，被下面的夹限压成下限，结果与设防后相同；ARM 上不保证，设防保留"),
     ("Z33 标志：不说体温是模拟值", [("    return (uint8_t)TCS_ZFLAG_SIM;", "    return 0;")], ""),
     ("Z34 体温：十分之一度换算写错", [("    return (float)t_tenths / (float)ZONE_TENTHS;", "    return (float)t_tenths * (float)ZONE_TENTHS;")], ""),
+    # ---- 两路 TEC 同向（2026-12-10 晚，用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：
+    #      zone_sim_phase 把规则摆完的阀收成同一个方向。规则本体 zone_sim_auto 的变异（Z16–Z28）不变 ----
+    ("Z35 相位：冷阀开着也不进制冷（回待机，两路都不开）",
+     [("    if (tcs_valve_any(z->valve, ZONE_PUMP_COLD)) {\n        z->valve = (uint8_t)(z->valve & 0x0Fu);",
+       "    if (0) {\n        z->valve = (uint8_t)(z->valve & 0x0Fu);")], ""),
+    ("Z36 相位：制冷时不关热阀（两路又能一冷一热）",
+     [("        z->valve = (uint8_t)(z->valve & 0x0Fu);", "        ;")], ""),
+    ("Z37 相位：制冷时关掉的是冷阀",
+     [("        z->valve = (uint8_t)(z->valve & 0x0Fu);", "        z->valve = (uint8_t)(z->valve & 0xF0u);")], ""),
+    ("Z38 相位：热阀优先于冷阀（冷热都要时去制热）",
+     [("    if (tcs_valve_any(z->valve, ZONE_PUMP_COLD)) {\n"
+       "        z->valve = (uint8_t)(z->valve & 0x0Fu);   /* 制冷相位：热阀（bit4-7）全关 */\n"
+       "        return ZONE_PHASE_COOL;\n"
+       "    }\n"
+       "    if (tcs_valve_any(z->valve, ZONE_PUMP_HOT)) return ZONE_PHASE_HEAT;",
+       "    if (tcs_valve_any(z->valve, ZONE_PUMP_HOT)) {\n"
+       "        z->valve = (uint8_t)(z->valve & 0xF0u);   /* 制热相位：冷阀（bit0-3）全关 */\n"
+       "        return ZONE_PHASE_HEAT;\n"
+       "    }\n"
+       "    if (tcs_valve_any(z->valve, ZONE_PUMP_COLD)) return ZONE_PHASE_COOL;")], ""),
+    ("Z39 相位：只有热阀开着也回待机（要热的区永远等不到）",
+     [("    if (tcs_valve_any(z->valve, ZONE_PUMP_HOT)) return ZONE_PHASE_HEAT;", "    ;")], ""),
+    ("Z40 相位：空指针不设防", [("    if (!z) return ZONE_PHASE_IDLE;\n", "")], ""),
 ]
 
 

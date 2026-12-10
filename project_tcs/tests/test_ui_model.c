@@ -725,7 +725,10 @@ int main(void)
     /* ====== G. 主页每张水箱卡的"设定"= 这一层水箱当前的目标温度（2026-12-10，用户要求）======
      * "调参数应该是要直接改变 M207 对应的参数""手动制冷 / 制热的目标分别为 1 度和 45 度"。
      * 手动模式按水箱身份取参数 0x0F / 0x10（主控写进 M207 的就是它）；自动模式是主控的安全常量 15 / 45。
-     * 原先显示的是参数 0x01 / 0x02（没有控制路径读它们、默认 25.0）。====== */
+     * 原先显示的是参数 0x01 / 0x02（没有控制路径读它们、默认 25.0）。
+     * 2026-12-10 晚（用户："自动模式两个 TEC 只能一起加热或制冷，不能一正一反"）：设定跟着显示的名字走——
+     * 自动模式两块的名字是同一个相位（都在制冷 → 都叫冷水箱 15.0；都在制热 → 都叫热水箱 45.0），
+     * 不再固定左冷右热。====== */
     {
         ui_in_t in = in_up(10000u, 100u);
         in.tank_hot = UI_TANK_BOOT_HOT;                  /* 左冷水箱、右热水箱 */
@@ -738,28 +741,61 @@ int main(void)
         in.tank_hot = 0x01u;                             /* 反过来：TEC1 叫热水箱、TEC2 叫冷水箱 */
         CHECK(ui_tank_target(&in, 0) == 45.0f && ui_tank_target(&in, 1) == 6.0f,
               "G 手动：设定跟着水箱身份走，不跟着 TEC 编号走");
-        in.mode = 1; in.tank_hot = 0x01u;                /* 自动模式：固定左冷右热，目标是安全常量 */
+        in.mode = 1; in.tank_hot = 0x00u;                /* 自动模式、制冷相位：两块都叫冷水箱 */
+        CHECK(ui_tank_target(&in, 0) == UI_TGT_AUTO_COOL && ui_tank_target(&in, 1) == UI_TGT_AUTO_COOL,
+              "G 自动（制冷相位）：两块都是 15.0（主控的安全常量，不看参数）");
+        in.tank_hot = 0x03u;                             /* 制热相位：两块都叫热水箱 */
+        CHECK(ui_tank_target(&in, 0) == UI_TGT_AUTO_HEAT && ui_tank_target(&in, 1) == UI_TGT_AUTO_HEAT,
+              "G 自动（制热相位）：两块都是 45.0");
+        in.tank_hot = UI_TANK_AUTO_HOT;                  /* 待机：按角色左冷右热 */
         CHECK(ui_tank_target(&in, 0) == UI_TGT_AUTO_COOL && ui_tank_target(&in, 1) == UI_TGT_AUTO_HEAT,
-              "G 自动：TEC1 15.0、TEC2 45.0（主控的安全常量，不看参数、不看名字记忆）");
+              "G 自动（待机）：左冷水箱 15.0、右热水箱 45.0");
         CHECK(UI_TGT_AUTO_COOL == 15.0f && UI_TGT_AUTO_HEAT == 45.0f,
               "G 自动模式的两个常量 = 主控 control.h 的 TEC_COOL_TARGET_C / TEC_HEAT_TARGET_C");
         CHECK(ui_tank_target(&in, 2) == 0.0f && ui_tank_target(&in, -1) == 0.0f, "G 下标越界回 0");
-        /* 名字：显示 = 自动模式固定左冷右热（ui_tank_hot_show），手动模式用记忆；记忆本身每拍照常跟着真实方向走
-         * （ui_tank_remember 原规则不变，自动模式里规则开着的那一路也是真实方向）——与网页 app.js 同一条规则 */
-        CHECK(UI_TANK_AUTO_HOT == 0x02u && UI_TANK_BOOT_HOT == 0x02u, "G 自动模式的名字 = 左冷水箱、右热水箱");
-        CHECK(ui_tank_hot_show(0x01u, 1u) == UI_TANK_AUTO_HOT,
-              "G 自动模式：显示固定左冷右热（不沿用手动时反着的记忆）");
-        CHECK(ui_tank_hot_show(0x01u, 0u) == 0x01u && ui_tank_hot_show(0x00u, 0u) == 0x00u,
-              "G 手动模式：显示就是记忆");
-        CHECK(ui_tank_hot_show(0x07u, 0u) == 0x03u && ui_tank_hot_show(0x07u, 2u) == UI_TANK_AUTO_HOT,
-              "G 显示只用低两位；非 0 都算自动模式");
-        /* tui.c 每拍的用法：先 remember（记忆跟真实方向走），再问显示——自动模式里 TEC1 真的在制冷，回到手动后仍叫冷水箱 */
+        /* 名字：手动模式 = 各自方向的记忆（ui_tank_remember）；自动模式 = 相位记忆（ui_tank_auto_remember：
+         * 哪一路在制冷两块都记成冷水箱、哪一路在制热都记成热水箱、都没开不动）——与网页 app.js 同一条规则 */
+        CHECK(UI_TANK_AUTO_HOT == 0x02u && UI_TANK_BOOT_HOT == 0x02u, "G 待机 / 开机的名字 = 左冷水箱、右热水箱");
+        CHECK(ui_tank_hot_show(0x01u, 0u, 0x00u) == 0x01u && ui_tank_hot_show(0x00u, 0u, 0x03u) == 0x00u,
+              "G 手动模式：显示就是各自方向的记忆（不看相位记忆）");
+        CHECK(ui_tank_hot_show(0x01u, 1u, 0x00u) == 0x00u && ui_tank_hot_show(0x03u, 2u, 0x03u) == 0x03u,
+              "G 自动模式：显示相位记忆（不沿用手动时各自方向的记忆）；非 0 都算自动模式");
+        CHECK(ui_tank_hot_show(0x07u, 0u, 0x07u) == 0x03u && ui_tank_hot_show(0x07u, 1u, 0x07u) == 0x03u,
+              "G 显示只用低两位");
+        CHECK(ui_tank_auto_remember(UI_TANK_AUTO_HOT, UI_TD_PAUSE, UI_TD_PAUSE) == UI_TANK_AUTO_HOT &&
+              ui_tank_auto_remember(UI_TANK_AUTO_HOT, UI_TD_UNKNOWN, UI_TD_EXT) == UI_TANK_AUTO_HOT,
+              "G 相位记忆：没开 / 未知 / 不是模式页设的 → 不动");
+        CHECK(ui_tank_auto_remember(0x03u, UI_TD_COOL, UI_TD_PAUSE) == 0x00u &&
+              ui_tank_auto_remember(0x03u, UI_TD_PAUSE, UI_TD_COOL) == 0x00u,
+              "G 相位记忆：哪一路在制冷 → 两块都是冷水箱（另一路还没开 / 开不起来也一样）");
+        CHECK(ui_tank_auto_remember(0x00u, UI_TD_HEAT, UI_TD_PAUSE) == 0x03u &&
+              ui_tank_auto_remember(0x00u, UI_TD_PAUSE, UI_TD_HEAT) == 0x03u,
+              "G 相位记忆：哪一路在制热 → 两块都是热水箱");
+        CHECK(ui_tank_auto_remember(0x03u, UI_TD_COOL, UI_TD_HEAT) == 0x00u, "G 相位记忆：冷热同时出现按制冷画");
+        /* tui.c 每拍的用法：手动记忆每拍更新；相位记忆只在自动模式里更新（手动时怎么用都不带偏它） */
         {
-            uint8_t mem = 0x01u;                        /* 手动时 TEC1 制热过 */
-            CHECK(ui_tank_hot_show(mem, 1u) == UI_TANK_AUTO_HOT, "G 自动模式中显示左冷右热，记忆不动");
-            mem = ui_tank_remember(mem, UI_TD_COOL, UI_TD_HEAT);   /* 自动模式里规则把两路都开着 */
-            CHECK(mem == UI_TANK_AUTO_HOT && ui_tank_hot_show(mem, 1u) == UI_TANK_AUTO_HOT, "G 自动模式里记忆跟着真实方向走");
-            CHECK(ui_tank_hot_show(mem, 0u) == 0x02u, "G 回到手动：按最后一次真实方向叫（冷水箱 / 热水箱）");
+            uint8_t mem = UI_TANK_BOOT_HOT, amem = UI_TANK_AUTO_HOT;   /* 开机：左冷水箱、右热水箱 */
+            /* 手动模式：TEC1 制热过、TEC2 制冷过。相位记忆不动（ui_tank_auto_tick 在手动模式原样返回）*/
+            mem = ui_tank_remember(mem, UI_TD_HEAT, UI_TD_COOL);
+            amem = ui_tank_auto_tick(amem, 0u, UI_TD_HEAT, UI_TD_COOL);
+            CHECK(mem == 0x01u && amem == UI_TANK_AUTO_HOT && ui_tank_hot_show(mem, 0u, amem) == 0x01u,
+                  "G 手动：按各自的真实方向叫（TEC1 热水箱、TEC2 冷水箱）；相位记忆还是开机那份");
+            /* 进自动模式、制冷相位（两路都在制冷）*/
+            mem = ui_tank_remember(mem, UI_TD_COOL, UI_TD_COOL);
+            amem = ui_tank_auto_tick(amem, 1u, UI_TD_COOL, UI_TD_COOL);
+            CHECK(mem == 0x00u && amem == 0x00u && ui_tank_hot_show(mem, 1u, amem) == 0x00u,
+                  "G 自动模式中显示相位（两块都是冷水箱），手动记忆照常跟着真实方向走");
+            /* 自动待机（两路都暂停）：名字停在最后一个相位（换向的那一拍不闪）*/
+            amem = ui_tank_auto_tick(amem, 1u, UI_TD_PAUSE, UI_TD_PAUSE);
+            CHECK(amem == 0x00u && ui_tank_hot_show(mem, 1u, amem) == 0x00u,
+                  "G 自动待机：名字停在最后一个相位");
+            /* 回到手动：两路都真的制冷过 → 两块都叫冷水箱 */
+            CHECK(ui_tank_hot_show(mem, 0u, amem) == 0x00u, "G 回到手动：按最后一次真实方向叫（都制冷过 → 都是冷水箱）");
+            /* 手动模式里把 TEC1 反过来制热：相位记忆不动（各记各的），再切自动仍停在制冷相位 */
+            mem = ui_tank_remember(mem, UI_TD_HEAT, UI_TD_PAUSE);
+            amem = ui_tank_auto_tick(amem, 0u, UI_TD_HEAT, UI_TD_PAUSE);
+            CHECK(mem == 0x01u && amem == 0x00u && ui_tank_hot_show(mem, 1u, amem) == 0x00u,
+                  "G 手动时反着用不带入自动：再切自动仍停在最后一个相位（冷水箱）");
         }
     }
 

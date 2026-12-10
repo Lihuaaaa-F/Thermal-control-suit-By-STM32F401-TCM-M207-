@@ -73,4 +73,13 @@ rm esp32/tests/exp_elec_sched.c                                 # 用完删掉�
 | `r2/artifacts.txt` | 七档产物的哈希与版本串（没烧） |
 
 主控 9 个变异脚本这一轮没有重跑（它们的源文件自 `820a223` 起没改），上面那 9 份 `mutation_*.txt` 仍然有效。
-真机的证据还没有：这一轮 ESP32 的 USB 没接上，两端都没烧（见 `docs/results/WP_FIX3_结果.md` §11.4）。
+真机的证据见下一节 `r2/device/`（23:18 两块板接上后已烧；三条修复的真机验证被模块离线挡住）。
+
+### r2/device/（2026-12-10 23:18–23:33 上机）
+
+| 文件 | 是什么 |
+|---|---|
+| `r2/device/device_transcript.txt` | 上机记录整理稿：两次成对烧录、主控 `status` / `ack` / `mstat`、交付套运行核对、真机帧说明、没验到的 |
+| `r2/device/pair_flash_A_diag_bench.txt`、`pair_flash_B_default_prod.txt` | 成对烧录脚本的原始输出（esptool 校验、屏 6 点回读、屏版本串） |
+| `r2/device/esp_console_log_A.txt` | 验证套期间主控串口日志原文（`[M207P]`：发帧在涨、`rxline=0` = 模块离线；`status` / `ack` / `mstat` 回显） |
+| `r2/device/bench_home.png`、`bench_curve.png`、`bench_mode.png`、`prod_home.png` | 真机帧（1024×600）。曲线页图例 = 贴身水箱 / 环境水箱 / 体温；都带着安全态横幅（模块离线） |

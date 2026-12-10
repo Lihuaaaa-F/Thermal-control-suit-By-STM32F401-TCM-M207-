@@ -1,0 +1,138 @@
+
+[bridge] opened COM7 @ 23:21:30 (ESP32 resets on open)
+I (124603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=600 delta=158 drop=0 skip=0
+I (133503) M207: [M207P] tick_max=217ous (fsm_max=101ous; budget 1000/300) tx=135 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (134603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=650 delta=173 drop=0 skip=0
+I (143503) M207: [M207P] tick_max=217ous (fsm_max=91ous; budget 1000/300) tx=145 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (144603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=700 delta=185 drop=0 skip=0
+I (153453) TMP117: [TMP117P] tick_max=2346us (budget 500) err=0 samples=297 lost=0 rec=0 sim=0
+I (153503) M207: [M207P] tick_max=210ous (fsm_max=91ous; budget 1000/300) tx=155 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (154603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=750 delta=194 drop=0 skip=0
+
+>>> status
+status
+tc1=0.00 tc2=0.00 body=16.83(ok=1) fan=100% p1=1/auto p2=1/auto warn=0 mode=0 m207=0 alarm=0x0006 armed=0 state=3 sim=0 latch=0x08 heap=8471592 up=162s rst=11 prst=1 pup=433s palm=0x0006 plat=0x08 pseq=1 nvalm=0x0004 cd=0 tecgate=1 blk=0 tecsw=00
+tcs I (163503) M207: [M207P] tick_max=218ous (fsm_max=91ous; budget 1000/300) tx=165 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (164603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=800 delta=207 drop=0 skip=0
+I (173503) M207: [M207P] tick_max=217ous (fsm_max=92ous; budget 1000/300) tx=175 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (174603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=850 delta=222 drop=0 skip=0
+I (183503) M207: [M207P] tick_max=218ous (fsm_max=91ous; budget 1000/300) tx=185 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (184603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=900 delta=235 drop=0 skip=0
+I (193503) M207: [M207P] tick_max=217ous (fsm_max=91ous; budget 1000/300) tx=195 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (194603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=950 delta=248 drop=0 skip=0
+I (203453) TMP117: [TMP117P] tick_max=2350us (budget 500) err=0 samples=397 lost=0 rec=0 sim=0
+I (203503) M207: [M207P] tick_max=217ous (fsm_max=95ous; budget 1000/300) tx=205 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (204603) SNAP: [SNAPP] enc_max=685us (budget 500) late_max=0ms (period 200ms) snap=1000 delta=264 drop=0 skip=0
+I (213503) M207: [M207P] tick_max=210ous (fsm_max=91ous; budget 1000/300) tx=215 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (214603) SNAP: [SNAPP] enc_max=686us (budget 500) late_max=0ms (period 200ms) snap=1050 delta=273 drop=0 skip=0
+I (223503) M207: [M207P] tick_max=217ous (fsm_max=91ous; budget 1000/300) tx=225 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (224603) SNAP: [SNAPP] enc_max=689us (budget 500) late_max=0ms (period 200ms) snap=1100 delta=288 drop=0 skip=0
+I (233503) M207: [M207P] tick_max=218ous (fsm_max=91ous; budget 1000/300) tx=235 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (234603) SNAP: [SNAPP] enc_max=689us (budget 500) late_max=0ms (period 200ms) snap=1150 delta=305 drop=0 skip=0
+I (243503) M207: [M207P] tick_max=238ous (fsm_max=91ous; budget 1000/300) tx=245 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (244603) SNAP: [SNAPP] enc_max=689us (budget 500) late_max=0ms (period 200ms) snap=1200 delta=320 drop=0 skip=0
+I (253453) TMP117: [TMP117P] tick_max=2350us (budget 500) err=0 samples=497 lost=0 rec=0 sim=0
+I (253503) M207: [M207P] tick_max=238ous (fsm_max=91ous; budget 1000/300) tx=255 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (254603) SNAP: [SNAPP] enc_max=689us (budget 500) late_max=0ms (period 200ms) snap=1250 delta=336 drop=0 skip=0
+I (263503) M207: [M207P] tick_max=237ous (fsm_max=87ous; budget 1000/300) tx=265 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (264603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1300 delta=350 drop=0 skip=0
+I (273503) M207: [M207P] tick_max=236ous (fsm_max=86ous; budget 1000/300) tx=275 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (274603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1350 delta=364 drop=0 skip=0
+I (283503) M207: [M207P] tick_max=246ous (fsm_max=94ous; budget 1000/300) tx=285 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (284603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1400 delta=378 drop=0 skip=0
+I (293503) M207: [M207P] tick_max=245ous (fsm_max=95ous; budget 1000/300) tx=295 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (294603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1450 delta=391 drop=0 skip=0
+I (298753) wifi:new:<6,0>, old:<6,2>, ap:<6,0>, sta:<255,255>, prof:6, snd_ch_cfg:0x0
+I (298753) wifi:station: 72:9d:87:fc:ed:89 join, AID=1, bgn, 20
+I (299623) esp_netif_lwip: DHCP server assigned IP to a client, IP is: 192.168.4.2
+I (302033) wifi:station: 72:9d:87:fc:ed:89 leave, AID = 1, reason = 1, bss_flags is 691299, bss:0x3fcbb258
+I (302053) wifi:new:<6,2>, old:<6,0>, ap:<6,2>, sta:<255,255>, prof:6, snd_ch_cfg:0x0
+I (303453) TMP117: [TMP117P] tick_max=2350us (budget 500) err=0 samples=597 lost=0 rec=0 sim=0
+I (303503) M207: [M207P] tick_max=292ous (fsm_max=93ous; budget 1000/300) tx=305 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (304603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1500 delta=406 drop=0 skip=0
+I (313503) M207: [M207P] tick_max=300ous (fsm_max=126ous; budget 1000/300) tx=315 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (314603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1550 delta=421 drop=0 skip=0
+I (323503) M207: [M207P] tick_max=236ous (fsm_max=89ous; budget 1000/300) tx=325 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (324603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1600 delta=437 drop=0 skip=0
+I (333503) M207: [M207P] tick_max=245ous (fsm_max=96ous; budget 1000/300) tx=335 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (334603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1650 delta=450 drop=0 skip=0
+I (343503) M207: [M207P] tick_max=237ous (fsm_max=87ous; budget 1000/300) tx=345 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (344603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1700 delta=463 drop=0 skip=0
+I (353453) TMP117: [TMP117P] tick_max=2350us (budget 500) err=0 samples=697 lost=0 rec=0 sim=0
+I (353503) M207: [M207P] tick_max=237ous (fsm_max=87ous; budget 1000/300) tx=355 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (354603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1750 delta=478 drop=0 skip=0
+I (357273) wifi:new:<6,0>, old:<6,2>, ap:<6,0>, sta:<255,255>, prof:6, snd_ch_cfg:0x0
+I (357273) wifi:station: 72:9d:87:fc:ed:89 join, AID=1, bgn, 20
+I (357523) esp_netif_lwip: DHCP server assigned IP to a client, IP is: 192.168.4.2
+I (360363) wifi:[ADDBA]RX DELBA, reason:37, delete tid:0, initiator:0(recipient)
+I (363503) M207: [M207P] tick_max=252ous (fsm_max=94ous; budget 1000/300) tx=365 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (364603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1800 delta=493 drop=0 skip=0
+I (372303) wifi:station: 72:9d:87:fc:ed:89 leave, AID = 1, reason = 1, bss_flags is 691299, bss:0x3fcbb258
+I (372323) wifi:new:<6,2>, old:<6,0>, ap:<6,2>, sta:<255,255>, prof:6, snd_ch_cfg:0x0
+I (373503) M207: [M207P] tick_max=239ous (fsm_max=88ous; budget 1000/300) tx=375 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (374603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1850 delta=507 drop=0 skip=0
+I (383503) M207: [M207P] tick_max=237ous (fsm_max=87ous; budget 1000/300) tx=385 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (384603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1900 delta=523 drop=0 skip=0
+I (393503) M207: [M207P] tick_max=245ous (fsm_max=95ous; budget 1000/300) tx=395 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (394603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=1950 delta=538 drop=0 skip=0
+I (398383) wifi:new:<6,0>, old:<6,2>, ap:<6,0>, sta:<255,255>, prof:6, snd_ch_cfg:0x0
+I (398383) wifi:station: 72:9d:87:fc:ed:89 join, AID=1, bgn, 20
+I (398843) esp_netif_lwip: DHCP server assigned IP to a client, IP is: 192.168.4.2
+I (398853) wifi:<ba-add>idx:2 (ifx:1, 72:9d:87:fc:ed:89), tid:0, ssn:22, winSize:64
+I (403453) TMP117: [TMP117P] tick_max=2350us (budget 500) err=0 samples=797 lost=0 rec=0 sim=0
+I (403473) wifi:station: 72:9d:87:fc:ed:89 leave, AID = 1, reason = 1, bss_flags is 691299, bss:0x3fcbb258
+I (403473) wifi:<ba-del>idx:2, tid:0
+I (403483) wifi:new:<6,2>, old:<6,0>, ap:<6,2>, sta:<255,255>, prof:6, snd_ch_cfg:0x0
+I (403503) M207: [M207P] tick_max=239ous (fsm_max=91ous; budget 1000/300) tx=405 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (404603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2000 delta=554 drop=0 skip=0
+
+>>> status
+status
+tc1=0.00 tc2=0.00 body=16.82(ok=1) fan=100% p1=1/auto p2=1/auto warn=0 mode=0 m207=0 alarm=0x0006 armed=0 state=3 sim=0 latch=0x08 heap=8463656 up=410s rst=11 prst=1 pup=433s palm=0x0006 plat=0x08 pseq=1 nvalm=0x0004 cd=0 tecgate=1 blk=0 tecsw=00
+tcs 
+>>> mstat
+mstat
+TC1 errstat=65535(0xFF) otpstat=? fault=0x00(none) age=? valid=0
+TC2 errstat=65535(0xFF) otpstat=? fault=0x00(none) age=? valid=0
+stuck: body max=3000ms water TC1 max=0ms water TC2 max=0ms (longest bit-identical run, current one included)
+note: TCERRORSTATUS 含上电锁存位（模块断电才清）——fault!=0 不等于此刻有故障；本命令只读
+tcs I (413503) M207: [M207P] tick_max=237ous (fsm_max=87ous; budget 1000/300) tx=415 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (414603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2050 delta=569 drop=0 skip=0
+I (423503) M207: [M207P] tick_max=238ous (fsm_max=87ous; budget 1000/300) tx=425 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (424603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2100 delta=584 drop=0 skip=0
+I (433503) M207: [M207P] tick_max=240ous (fsm_max=89ous; budget 1000/300) tx=435 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (434603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2150 delta=598 drop=0 skip=0
+I (443503) M207: [M207P] tick_max=238ous (fsm_max=90ous; budget 1000/300) tx=445 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (444603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2200 delta=608 drop=0 skip=0
+I (453453) TMP117: [TMP117P] tick_max=2350us (budget 500) err=0 samples=897 lost=0 rec=0 sim=0
+I (453503) M207: [M207P] tick_max=215ous (fsm_max=91ous; budget 1000/300) tx=455 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (454603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2250 delta=622 drop=0 skip=0
+I (463503) M207: [M207P] tick_max=215ous (fsm_max=91ous; budget 1000/300) tx=465 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (464603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2300 delta=638 drop=0 skip=0
+I (473503) M207: [M207P] tick_max=217ous (fsm_max=91ous; budget 1000/300) tx=475 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (474603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2350 delta=652 drop=0 skip=0
+I (483503) M207: [M207P] tick_max=218ous (fsm_max=93ous; budget 1000/300) tx=485 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (484603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2400 delta=669 drop=0 skip=0
+I (493503) M207: [M207P] tick_max=237ous (fsm_max=88ous; budget 1000/300) tx=495 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (494603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2450 delta=679 drop=0 skip=0
+I (503453) TMP117: [TMP117P] tick_max=2398us (budget 500) err=0 samples=997 lost=0 rec=0 sim=0
+I (503503) M207: [M207P] tick_max=238ous (fsm_max=87ous; budget 1000/300) tx=505 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (504603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2500 delta=693 drop=0 skip=0
+I (513503) M207: [M207P] tick_max=300ous (fsm_max=98ous; budget 1000/300) tx=515 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (514603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2550 delta=710 drop=0 skip=0
+
+>>> status
+status
+tc1=0.00 tc2=0.00 body=16.81(ok=1) fan=100% p1=1/auto p2=1/auto warn=0 mode=0 m207=0 alarm=0x0006 armed=0 state=3 sim=0 latch=0x08 heap=8463656 up=514s rst=11 prst=1 pup=433s palm=0x0006 plat=0x08 pseq=1 nvalm=0x0004 cd=0 tecgate=1 blk=0 tecsw=00
+tcs 
+>>> ack
+ack
+ack: alarm=0x0006 armed=0 state=3
+tcs 
+>>> status
+status
+tc1=0.00 tc2=0.00 body=16.82(ok=1) fan=100% p1=1/auto p2=1/auto warn=0 mode=0 m207=0 alarm=0x0006 armed=0 state=3 sim=0 latch=0x08 heap=8463656 up=514s rst=11 prst=1 pup=433s palm=0x0006 plat=0x08 pseq=1 nvalm=0x0004 cd=0 tecgate=1 blk=0 tecsw=00
+tcs I (523503) M207: [M207P] tick_max=243ous (fsm_max=93ous; budget 1000/300) tx=525 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (524603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2600 delta=725 drop=0 skip=0
+I (533503) M207: [M207P] tick_max=237ous (fsm_max=87ous; budget 1000/300) tx=535 rxline=0 perr=0 nak=0 vok=0 rsend=0 off=1 qdrop=0 wdrop=0 stk=1504W | unexpected=0 txdrop=0 linedrop=0 lat_max=0ms lat_avg=0ms lat_n=0
+I (534603) SNAP: [SNAPP] enc_max=700us (budget 500) late_max=0ms (period 200ms) snap=2650 delta=743 drop=0 skip=0

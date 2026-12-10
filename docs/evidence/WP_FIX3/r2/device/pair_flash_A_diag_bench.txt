@@ -1,0 +1,28 @@
+[pair2 fix3bA] start 23:19:04
+[pair2 fix3bA] app sha256(before)=368b3fea65e02991  esptool starts 23:19:17
+[pair2 fix3bA] esp32 in download mode=1 23:19:18 → H743 download starts
+[pair2 fix3bA] h743 rc=0 esp32 rc=0 sha256(after)=368b3fea65e02991 same end 23:21:13
+--- esp32:
+Hash of data verified.
+Wrote 1210176 bytes (763171 compressed) at 0x00020000 in 6.3 seconds (effective 1535.3 kbit/s)...
+Hash of data verified.
+Wrote 3072 bytes (129 compressed) at 0x00008000 in 0.0 seconds (effective 1015.0 kbit/s)...
+Hash of data verified.
+Wrote 8192 bytes (31 compressed) at 0x0000f000 in 0.0 seconds (effective 1755.8 kbit/s)...
+Hash of data verified.
+Hard resetting via RTS pin...
+--- h743 (tail):
+     Finished in 89.23s
+== 复位 ==
+== 多点回读校验（Flash 内容对 ELF 的 bin）==
+  0x08000000  OK
+  0x08020000  OK
+  0x08040000  OK
+  0x08060000  OK
+  0x08078000  OK
+  0x080B8A1C  OK
+== 运行态核对（版本串 + 主循环计数）==
+tcs v1.6.0 build=2026-12-10 14:15 UTC git=d9dc5f520 params=v1(8+0x100resv) proto=v4
+tc1=0.0 tc2=0.0 body=16.8 tec1=0 tec2=0 fan=1 mode=0 alarm=0x0006 m207=0 sensor=1 esp=1 ctrl=0 arm=0(0x08=0) loop=1296 drops=0
+lrx=5921 snap=63 gapmax=462 gaplast=260 echo=0 wdir=0 arq=1 txfail=0 vr=0 vrlast=4 ackbad=0 wbad=0 wclamp=0 wbusy=0 fresh=65535 bdg=0 stl=1
+[flash] PASS
